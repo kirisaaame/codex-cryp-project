@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:securegamelink:protocol:1:client-message",
+  "title": "SecureGameLink v1 ClientMessage",
+  "description": "Structural contract only; connection identity, lifecycle, ownership and battle rules are checked by the server.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol_version", "command_id", "server_instance_id", "room_id", "battle_id", "round", "type", "payload"],
+  "properties": {
+    "protocol_version": {"const": 1},
+    "command_id": {"$ref": "#/$defs/uuid"},
+    "server_instance_id": {"$ref": "#/$defs/nullable_uuid"},
+    "room_id": {"$ref": "#/$defs/nullable_uuid"},
+    "battle_id": {"$ref": "#/$defs/nullable_uuid"},
+    "round": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 1000000}, {"type": "null"}]},
+    "type": {"enum": ["Hello", "JoinRoom", "SetReady", "StartBattle", "PlayCard", "EndTurn", "RestartBattle", "SyncState", "LeaveRoom"]},
+    "payload": {"type": "object"}
+  },
+  "$defs": {
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "nullable_uuid": {"anyOf": [{"$ref": "#/$defs/uuid"}, {"type": "null"}]},
+    "empty_payload": {"type": "object", "additionalProperties": false, "maxProperties": 0},
+    "lobby_generation": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "target": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "entity_id"],
+      "properties": {
+        "kind": {"enum": ["self", "player", "enemy"]},
+        "entity_id": {"$ref": "#/$defs/uuid"}
+      }
+    },
+    "instance_only": {
+      "properties": {
+        "server_instance_id": {"$ref": "#/$defs/uuid"},
+        "room_id": {"type": "null"},
+        "battle_id": {"type": "null"},
+        "round": {"type": "null"}
+      }
+    },
+    "room_only": {
+      "properties": {
+        "server_instance_id": {"$ref": "#/$defs/uuid"},
+        "room_id": {"$ref": "#/$defs/uuid"},
+        "battle_id": {"type": "null"},
+        "round": {"type": "null"}
+      }
+    },
+    "battle_context": {
+      "properties": {
+        "server_instance_id": {"$ref": "#/$defs/uuid"},
+        "room_id": {"$ref": "#/$defs/uuid"},
+        "battle_id": {"$ref": "#/$defs/uuid"},
+        "round": {"type": "integer", "minimum": 1, "maximum": 1000000}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "Hello"}}},
+      "then": {
+        "properties": {
+          "server_instance_id": {"type": "null"}, "room_id": {"type": "null"},
+          "battle_id": {"type": "null"}, "round": {"type": "null"},
+          "payload": {
+            "type": "object", "additionalProperties": false, "required": ["client_version"],
+            "properties": {"client_version": {"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[A-Za-z0-9.+_-]+$"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "JoinRoom"}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/instance_only"}],
+        "properties": {
+          "payload": {
+            "type": "object", "additionalProperties": false,
+            "required": ["mode", "target_room_id", "display_name", "experiment_run_id"],
+            "properties": {
+              "mode": {"enum": ["create", "join"]},
+              "target_room_id": {"$ref": "#/$defs/nullable_uuid"},
+              "display_name": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"},
+              "experiment_run_id": {"$ref": "#/$defs/nullable_uuid"}
+            },
+            "allOf": [
+              {"if": {"properties": {"mode": {"const": "create"}}}, "then": {"properties": {"target_room_id": {"type": "null"}}}},
+              {"if": {"properties": {"mode": {"const": "join"}}}, "then": {"properties": {"target_room_id": {"$ref": "#/$defs/uuid"}}}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "SetReady"}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/room_only"}],
+        "properties": {
+          "payload": {
+            "type": "object", "additionalProperties": false, "required": ["ready", "lobby_generation"],
+            "properties": {"ready": {"type": "boolean"}, "lobby_generation": {"$ref": "#/$defs/lobby_generation"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "StartBattle"}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/room_only"}],
+        "properties": {
+          "payload": {
+            "type": "object", "additionalProperties": false, "required": ["lobby_generation"],
+            "properties": {"lobby_generation": {"$ref": "#/$defs/lobby_generation"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "PlayCard"}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/battle_context"}],
+        "properties": {
+          "payload": {
+            "type": "object", "additionalProperties": false, "required": ["card_instance_id", "target"],
+            "properties": {"card_instance_id": {"$ref": "#/$defs/uuid"}, "target": {"$ref": "#/$defs/target"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "EndTurn"}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/battle_context"}],
+        "properties": {"payload": {"$ref": "#/$defs/empty_payload"}}
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "RestartBattle"}}},
+      "then": {
+        "properties": {
+          "server_instance_id": {"$ref": "#/$defs/uuid"}, "room_id": {"$ref": "#/$defs/uuid"},
+          "battle_id": {"$ref": "#/$defs/uuid"}, "round": {"type": "null"},
+          "payload": {"$ref": "#/$defs/empty_payload"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"enum": ["SyncState", "LeaveRoom"]}}},
+      "then": {
+        "allOf": [{"$ref": "#/$defs/room_only"}],
+        "properties": {"payload": {"$ref": "#/$defs/empty_payload"}}
+      }
+    }
+  ]
+}

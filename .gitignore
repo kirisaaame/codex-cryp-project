@@ -1,0 +1,16 @@
+node_modules/
+.npm-cache/
+.browser-cache/
+local-data/
+artifacts/
+test-results/
+playwright-report/
+.env
+.env.*
+!.env.example
+!.env.sample
+*.key
+*-key.pem
+*.p12
+*.pfx
+*.log

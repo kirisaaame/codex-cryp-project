@@ -1,0 +1,329 @@
+{
+  "protocol_version": 1,
+  "description": "Documentation contract fixtures, not recorded runtime results. IDs and state are illustrative.",
+  "examples": [
+    {
+      "name": "hello",
+      "expected_schema_valid": true,
+      "note": "Handshake complete; application first message.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000001-1111-4111-8111-111111111111",
+        "server_instance_id": null,
+        "room_id": null,
+        "battle_id": null,
+        "round": null,
+        "type": "Hello",
+        "payload": {
+          "client_version": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "create_room",
+      "expected_schema_valid": true,
+      "note": "Normal endpoint only; server assigns player and room.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000002-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": null,
+        "battle_id": null,
+        "round": null,
+        "type": "JoinRoom",
+        "payload": {
+          "mode": "create",
+          "target_room_id": null,
+          "display_name": "玩家一",
+          "experiment_run_id": null
+        }
+      }
+    },
+    {
+      "name": "join_room",
+      "expected_schema_valid": true,
+      "note": "Target room must exist in Waiting with a free slot.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000003-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": null,
+        "battle_id": null,
+        "round": null,
+        "type": "JoinRoom",
+        "payload": {
+          "mode": "join",
+          "target_room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "display_name": "玩家二",
+          "experiment_run_id": null
+        }
+      }
+    },
+    {
+      "name": "ready",
+      "expected_schema_valid": true,
+      "note": "Current lobby generation is checked by server.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000004-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": null,
+        "round": null,
+        "type": "SetReady",
+        "payload": {
+          "ready": true,
+          "lobby_generation": 1
+        }
+      }
+    },
+    {
+      "name": "start",
+      "expected_schema_valid": true,
+      "note": "Requires host and two ready players.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000005-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": null,
+        "round": null,
+        "type": "StartBattle",
+        "payload": {
+          "lobby_generation": 1
+        }
+      }
+    },
+    {
+      "name": "play_card",
+      "expected_schema_valid": true,
+      "note": "Applied only when server ownership, target, energy and phase checks pass.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      }
+    },
+    {
+      "name": "exact_duplicate",
+      "expected_schema_valid": true,
+      "note": "Same command ID and content; server returns original verdict without reapplying.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      }
+    },
+    {
+      "name": "same_id_different_content",
+      "expected_schema_valid": true,
+      "note": "Structurally valid; semantic COMMAND_ID_CONFLICT after the original play.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+          }
+        }
+      }
+    },
+    {
+      "name": "forged_damage",
+      "expected_schema_valid": false,
+      "note": "UNKNOWN_FIELD at decode; no battle state or revision change.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000007-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "damage": 9999
+        }
+      }
+    },
+    {
+      "name": "forged_energy",
+      "expected_schema_valid": false,
+      "note": "UNKNOWN_FIELD at decode; no battle state or revision change.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000008-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "energy": 9999
+        }
+      }
+    },
+    {
+      "name": "forged_hp",
+      "expected_schema_valid": false,
+      "note": "UNKNOWN_FIELD at decode; no battle state or revision change.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "00000009-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          },
+          "hp": 9999
+        }
+      }
+    },
+    {
+      "name": "end_turn",
+      "expected_schema_valid": true,
+      "note": "May atomically resolve enemy turn and next round.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "0000000a-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "EndTurn",
+        "payload": {}
+      }
+    },
+    {
+      "name": "restart",
+      "expected_schema_valid": true,
+      "note": "Host only after Victory/Defeat; source battle must match.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "0000000b-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": null,
+        "type": "RestartBattle",
+        "payload": {}
+      }
+    },
+    {
+      "name": "sync",
+      "expected_schema_valid": true,
+      "note": "No state mutation or idempotency budget usage.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "0000000c-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": null,
+        "round": null,
+        "type": "SyncState",
+        "payload": {}
+      }
+    },
+    {
+      "name": "leave",
+      "expected_schema_valid": true,
+      "note": "Best-effort receipt followed by connection close.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "0000000d-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": null,
+        "round": null,
+        "type": "LeaveRoom",
+        "payload": {}
+      }
+    },
+    {
+      "name": "unsupported_version",
+      "expected_schema_valid": false,
+      "note": "Version error, never admitted to room processing.",
+      "message": {
+        "protocol_version": 2,
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      }
+    },
+    {
+      "name": "schema_valid_but_runtime_stale_round",
+      "expected_schema_valid": true,
+      "note": "When server is still in round 1, rejects ROUND_MISMATCH; schema validity is not authorization.",
+      "message": {
+        "protocol_version": 1,
+        "command_id": "0000000e-1111-4111-8111-111111111111",
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "round": 2,
+        "type": "PlayCard",
+        "payload": {
+          "card_instance_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "target": {
+            "kind": "enemy",
+            "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+          }
+        }
+      }
+    }
+  ]
+}

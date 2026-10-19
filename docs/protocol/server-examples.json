@@ -1,0 +1,807 @@
+{
+  "protocol_version": 1,
+  "description": "Independent documentation fixtures, not captured runtime traffic. Sequence numbers from different examples are not a complete shared session.",
+  "examples": [
+    {
+      "name": "hello_ack",
+      "expected_schema_valid": true,
+      "note": "Application protocol initialized; does not authenticate a player account.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 1,
+        "type": "HelloAck",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "connection_id": "00000067-2222-4222-8222-222222222222",
+          "ruleset_version": "coop-demo-v1",
+          "scenario": "normal",
+          "experiment_run_id": null
+        }
+      }
+    },
+    {
+      "name": "join_applied",
+      "expected_schema_valid": true,
+      "note": "Successful create result includes personalized Waiting snapshot.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 2,
+        "type": "JoinRoomResult",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "status": "applied",
+          "code": null,
+          "player_id": "00000065-2222-4222-8222-222222222222",
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 1,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000065-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "Waiting",
+            "battle_id": null,
+            "round": null,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": false,
+                "connected": true,
+                "hp": 0,
+                "max_hp": 0,
+                "energy": 0,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 0,
+                "hand_count": 0,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [],
+            "enemy": null,
+            "public_log": []
+          }
+        }
+      }
+    },
+    {
+      "name": "join_rejected",
+      "expected_schema_valid": true,
+      "note": "Independent alternate example; no mutation or join cache entry.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 2,
+        "type": "JoinRoomResult",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "status": "rejected",
+          "code": "ROOM_FULL",
+          "player_id": null,
+          "snapshot": null
+        }
+      }
+    },
+    {
+      "name": "play_applied",
+      "expected_schema_valid": true,
+      "note": "F-NORMAL applied once: enemy 54, energy 2, hand 4, discard 1.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 17,
+        "type": "CommandResult",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "status": "applied",
+          "code": null,
+          "original": null,
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 7,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000065-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "PlayerPhase",
+            "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "round": 1,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 2,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 4,
+                "discard_count": 1
+              },
+              {
+                "player_id": "00000066-2222-4222-8222-222222222222",
+                "seat": 2,
+                "display_name": "玩家二",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 3,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 5,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [
+              {
+                "card_instance_id": "000000c9-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              },
+              {
+                "card_instance_id": "000000ca-2222-4222-8222-222222222222",
+                "definition_id": "iron_guard"
+              },
+              {
+                "card_instance_id": "000000cb-2222-4222-8222-222222222222",
+                "definition_id": "field_mend"
+              },
+              {
+                "card_instance_id": "000000cc-2222-4222-8222-222222222222",
+                "definition_id": "heavy_pulse"
+              }
+            ],
+            "enemy": {
+              "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+              "definition_id": "training_guard",
+              "hp": 54,
+              "max_hp": 60,
+              "block": 0,
+              "intent_damage": 6
+            },
+            "public_log": [
+              {
+                "event_id": "0000012d-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "card_played",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": null
+              },
+              {
+                "event_id": "0000012e-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "damage",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": 6
+              }
+            ]
+          },
+          "events": [
+            {
+              "event_id": "00000190-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "decode",
+              "outcome": "passed",
+              "sequence": 0,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": null,
+              "explanation_key": "decode.passed",
+              "evidence_ref": "000001f4-2222-4222-8222-222222222222"
+            },
+            {
+              "event_id": "00000191-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "authorize",
+              "outcome": "passed",
+              "sequence": 1,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": null,
+              "explanation_key": "authorize.passed",
+              "evidence_ref": "000001f5-2222-4222-8222-222222222222"
+            },
+            {
+              "event_id": "00000192-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "dedup",
+              "outcome": "passed",
+              "sequence": 2,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": null,
+              "explanation_key": "dedup.passed",
+              "evidence_ref": "000001f6-2222-4222-8222-222222222222"
+            },
+            {
+              "event_id": "00000193-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "rule_check",
+              "outcome": "passed",
+              "sequence": 3,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": null,
+              "explanation_key": "rule_check.passed",
+              "evidence_ref": "000001f7-2222-4222-8222-222222222222"
+            },
+            {
+              "event_id": "00000194-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "state_commit",
+              "outcome": "passed",
+              "sequence": 4,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": null,
+              "explanation_key": "state_commit.passed",
+              "evidence_ref": "000001f8-2222-4222-8222-222222222222"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate",
+      "expected_schema_valid": true,
+      "note": "Current snapshot, original verdict; no second commit.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 18,
+        "type": "CommandResult",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "status": "duplicate",
+          "code": "DUPLICATE_COMMAND",
+          "original": {
+            "status": "applied",
+            "code": null,
+            "committed_revision": 7
+          },
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 7,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000065-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "PlayerPhase",
+            "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "round": 1,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 2,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 4,
+                "discard_count": 1
+              },
+              {
+                "player_id": "00000066-2222-4222-8222-222222222222",
+                "seat": 2,
+                "display_name": "玩家二",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 3,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 5,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [
+              {
+                "card_instance_id": "000000c9-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              },
+              {
+                "card_instance_id": "000000ca-2222-4222-8222-222222222222",
+                "definition_id": "iron_guard"
+              },
+              {
+                "card_instance_id": "000000cb-2222-4222-8222-222222222222",
+                "definition_id": "field_mend"
+              },
+              {
+                "card_instance_id": "000000cc-2222-4222-8222-222222222222",
+                "definition_id": "heavy_pulse"
+              }
+            ],
+            "enemy": {
+              "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+              "definition_id": "training_guard",
+              "hp": 54,
+              "max_hp": 60,
+              "block": 0,
+              "intent_damage": 6
+            },
+            "public_log": [
+              {
+                "event_id": "0000012d-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "card_played",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": null
+              },
+              {
+                "event_id": "0000012e-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "damage",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": 6
+              }
+            ]
+          },
+          "events": [
+            {
+              "event_id": "00000196-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "dedup",
+              "outcome": "info",
+              "sequence": 6,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": "DUPLICATE_COMMAND",
+              "explanation_key": "dedup.info",
+              "evidence_ref": "000001fa-2222-4222-8222-222222222222"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "business_rejected",
+      "expected_schema_valid": true,
+      "note": "Independent alternate intent; no revision or state change.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 19,
+        "type": "CommandResult",
+        "command_id": "00000259-2222-4222-8222-222222222222",
+        "payload": {
+          "status": "rejected",
+          "code": "CARD_NOT_OWNED",
+          "original": null,
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 7,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000065-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "PlayerPhase",
+            "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "round": 1,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 2,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 4,
+                "discard_count": 1
+              },
+              {
+                "player_id": "00000066-2222-4222-8222-222222222222",
+                "seat": 2,
+                "display_name": "玩家二",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 3,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 5,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [
+              {
+                "card_instance_id": "000000c9-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              },
+              {
+                "card_instance_id": "000000ca-2222-4222-8222-222222222222",
+                "definition_id": "iron_guard"
+              },
+              {
+                "card_instance_id": "000000cb-2222-4222-8222-222222222222",
+                "definition_id": "field_mend"
+              },
+              {
+                "card_instance_id": "000000cc-2222-4222-8222-222222222222",
+                "definition_id": "heavy_pulse"
+              }
+            ],
+            "enemy": {
+              "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+              "definition_id": "training_guard",
+              "hp": 54,
+              "max_hp": 60,
+              "block": 0,
+              "intent_damage": 6
+            },
+            "public_log": [
+              {
+                "event_id": "0000012d-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "card_played",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": null
+              },
+              {
+                "event_id": "0000012e-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "damage",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": 6
+              }
+            ]
+          },
+          "events": [
+            {
+              "event_id": "00000197-2222-4222-8222-222222222222",
+              "trace_id": "00000259-2222-4222-8222-222222222222",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "rule_check",
+              "outcome": "rejected",
+              "sequence": 7,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000259-2222-4222-8222-222222222222",
+              "code": "CARD_NOT_OWNED",
+              "explanation_key": "rule_check.rejected",
+              "evidence_ref": "000001fb-2222-4222-8222-222222222222"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "peer_state_update",
+      "expected_schema_valid": true,
+      "note": "Different connection: self_hand belongs to player two; player one hand cards are not sent.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 10,
+        "type": "StateUpdate",
+        "command_id": null,
+        "payload": {
+          "reason": "card_played",
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 7,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000066-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "PlayerPhase",
+            "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "round": 1,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 2,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 4,
+                "discard_count": 1
+              },
+              {
+                "player_id": "00000066-2222-4222-8222-222222222222",
+                "seat": 2,
+                "display_name": "玩家二",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 3,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 5,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [
+              {
+                "card_instance_id": "000002bd-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              },
+              {
+                "card_instance_id": "000002be-2222-4222-8222-222222222222",
+                "definition_id": "iron_guard"
+              },
+              {
+                "card_instance_id": "000002bf-2222-4222-8222-222222222222",
+                "definition_id": "field_mend"
+              },
+              {
+                "card_instance_id": "000002c0-2222-4222-8222-222222222222",
+                "definition_id": "heavy_pulse"
+              },
+              {
+                "card_instance_id": "000002c1-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              }
+            ],
+            "enemy": {
+              "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+              "definition_id": "training_guard",
+              "hp": 54,
+              "max_hp": 60,
+              "block": 0,
+              "intent_damage": 6
+            },
+            "public_log": [
+              {
+                "event_id": "0000012d-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "card_played",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": null
+              },
+              {
+                "event_id": "0000012e-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "damage",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": 6
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown_field",
+      "expected_schema_valid": true,
+      "note": "Only runtime decode rejection, no invented rule or TLS failure.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 20,
+        "type": "ProtocolError",
+        "command_id": "00000006-1111-4111-8111-111111111111",
+        "payload": {
+          "code": "UNKNOWN_FIELD",
+          "stage": "decode",
+          "fatal": false,
+          "events": [
+            {
+              "event_id": "00000198-2222-4222-8222-222222222222",
+              "trace_id": "00000006-1111-4111-8111-111111111111",
+              "source": "server_runtime",
+              "producer": "server",
+              "node": "decode",
+              "outcome": "rejected",
+              "sequence": 8,
+              "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+              "command_id": "00000006-1111-4111-8111-111111111111",
+              "code": "UNKNOWN_FIELD",
+              "explanation_key": "decode.rejected",
+              "evidence_ref": "000001fc-2222-4222-8222-222222222222"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "leave",
+      "expected_schema_valid": true,
+      "note": "Best-effort reply, then connection closes.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 21,
+        "type": "LeaveRoomResult",
+        "command_id": "0000025a-2222-4222-8222-222222222222",
+        "payload": {
+          "status": "applied",
+          "code": null
+        }
+      }
+    },
+    {
+      "name": "room_closed",
+      "expected_schema_valid": true,
+      "note": "Final close after Aborted retention expires; preserves last battle for display and releases room.",
+      "message": {
+        "protocol_version": 1,
+        "server_instance_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "message_seq": 11,
+        "type": "RoomClosed",
+        "command_id": null,
+        "payload": {
+          "reason": "expired",
+          "snapshot": {
+            "room_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "revision": 9,
+            "lobby_generation": 1,
+            "host_player_id": "00000065-2222-4222-8222-222222222222",
+            "viewer_player_id": "00000065-2222-4222-8222-222222222222",
+            "scenario": "normal",
+            "experiment_run_id": null,
+            "ruleset_version": "coop-demo-v1",
+            "phase": "Closed",
+            "battle_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "round": 1,
+            "players": [
+              {
+                "player_id": "00000065-2222-4222-8222-222222222222",
+                "seat": 1,
+                "display_name": "玩家一",
+                "ready": true,
+                "connected": false,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 2,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 4,
+                "discard_count": 1
+              },
+              {
+                "player_id": "00000066-2222-4222-8222-222222222222",
+                "seat": 2,
+                "display_name": "玩家二",
+                "ready": true,
+                "connected": true,
+                "hp": 40,
+                "max_hp": 40,
+                "energy": 3,
+                "block": 0,
+                "ended_turn": false,
+                "draw_count": 4,
+                "hand_count": 5,
+                "discard_count": 0
+              }
+            ],
+            "self_hand": [
+              {
+                "card_instance_id": "000000c9-2222-4222-8222-222222222222",
+                "definition_id": "spark_strike"
+              },
+              {
+                "card_instance_id": "000000ca-2222-4222-8222-222222222222",
+                "definition_id": "iron_guard"
+              },
+              {
+                "card_instance_id": "000000cb-2222-4222-8222-222222222222",
+                "definition_id": "field_mend"
+              },
+              {
+                "card_instance_id": "000000cc-2222-4222-8222-222222222222",
+                "definition_id": "heavy_pulse"
+              }
+            ],
+            "enemy": {
+              "entity_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+              "definition_id": "training_guard",
+              "hp": 54,
+              "max_hp": 60,
+              "block": 0,
+              "intent_damage": 6
+            },
+            "public_log": [
+              {
+                "event_id": "0000012d-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "card_played",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": null
+              },
+              {
+                "event_id": "0000012e-2222-4222-8222-222222222222",
+                "trace_id": "00000006-1111-4111-8111-111111111111",
+                "revision": 7,
+                "kind": "damage",
+                "actor_id": "00000065-2222-4222-8222-222222222222",
+                "target_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                "card_definition_id": "spark_strike",
+                "amount": 6
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

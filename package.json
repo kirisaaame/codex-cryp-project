@@ -1,0 +1,23 @@
+{
+  "name": "securegamelink-web-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node web/server/index.mjs",
+    "dev": "node --watch web/server/index.mjs",
+    "test": "node --test web/tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "certs": "node web/scripts/certs.mjs"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1"
+  }
+}

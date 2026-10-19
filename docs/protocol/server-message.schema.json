@@ -1,0 +1,1397 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "server_instance_id",
+    "message_seq",
+    "type",
+    "command_id",
+    "payload"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": 1
+    },
+    "server_instance_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "message_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "type": {
+      "enum": [
+        "HelloAck",
+        "JoinRoomResult",
+        "CommandResult",
+        "StateUpdate",
+        "ProtocolError",
+        "RoomClosed",
+        "LeaveRoomResult"
+      ]
+    },
+    "command_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:securegamelink:protocol:1:server-message",
+  "title": "SecureGameLink v1 ServerMessage",
+  "description": "Structural server response contract. Lifecycle, phase consistency, ownership, conservation and result semantics require runtime checks.",
+  "$defs": {
+    "player_public": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "player_id",
+        "seat",
+        "display_name",
+        "ready",
+        "connected",
+        "hp",
+        "max_hp",
+        "energy",
+        "block",
+        "ended_turn",
+        "draw_count",
+        "hand_count",
+        "discard_count"
+      ],
+      "properties": {
+        "player_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "seat": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[^\u0000-\u001f-]+$"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "hp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "max_hp": {
+          "enum": [
+            0,
+            40
+          ]
+        },
+        "energy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "block": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "ended_turn": {
+          "type": "boolean"
+        },
+        "draw_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "hand_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "discard_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        }
+      }
+    },
+    "teaching_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "trace_id",
+        "source",
+        "producer",
+        "node",
+        "outcome",
+        "sequence",
+        "room_id",
+        "battle_id",
+        "command_id",
+        "code",
+        "explanation_key",
+        "evidence_ref"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "trace_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "source": {
+          "const": "server_runtime"
+        },
+        "producer": {
+          "const": "server"
+        },
+        "node": {
+          "enum": [
+            "command_received",
+            "decode",
+            "authorize",
+            "dedup",
+            "rule_check",
+            "state_commit"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "entered",
+            "passed",
+            "rejected",
+            "info"
+          ]
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "room_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "battle_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "enum": [
+                "FRAME_TOO_LARGE",
+                "FRAME_TIMEOUT",
+                "MALFORMED_MESSAGE",
+                "UNKNOWN_FIELD",
+                "UNSUPPORTED_VERSION",
+                "UNEXPECTED_MESSAGE",
+                "HELLO_REQUIRED",
+                "INSTANCE_MISMATCH",
+                "NOT_JOINED",
+                "ALREADY_JOINED",
+                "ROOM_NOT_FOUND",
+                "ROOM_FULL",
+                "NOT_ROOM_MEMBER",
+                "EXPERIMENT_MISMATCH",
+                "RATE_LIMITED",
+                "SERVER_BUSY",
+                "COMMAND_BUDGET_EXHAUSTED",
+                "COMMAND_ID_CONFLICT",
+                "NOT_HOST",
+                "NOT_READY",
+                "INVALID_PHASE",
+                "LOBBY_MISMATCH",
+                "BATTLE_MISMATCH",
+                "ROUND_MISMATCH",
+                "PLAYER_DEAD",
+                "ALREADY_ENDED",
+                "CARD_NOT_OWNED",
+                "INVALID_TARGET",
+                "INSUFFICIENT_ENERGY",
+                "DUPLICATE_COMMAND",
+                "INTERNAL_ERROR"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explanation_key": {
+          "enum": [
+            "command_received.entered",
+            "command_received.passed",
+            "command_received.rejected",
+            "command_received.info",
+            "decode.entered",
+            "decode.passed",
+            "decode.rejected",
+            "decode.info",
+            "authorize.entered",
+            "authorize.passed",
+            "authorize.rejected",
+            "authorize.info",
+            "dedup.entered",
+            "dedup.passed",
+            "dedup.rejected",
+            "dedup.info",
+            "rule_check.entered",
+            "rule_check.passed",
+            "rule_check.rejected",
+            "rule_check.info",
+            "state_commit.entered",
+            "state_commit.passed",
+            "state_commit.rejected",
+            "state_commit.info"
+          ]
+        },
+        "evidence_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "hand_card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "card_instance_id",
+        "definition_id"
+      ],
+      "properties": {
+        "card_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "definition_id": {
+          "enum": [
+            "spark_strike",
+            "iron_guard",
+            "field_mend",
+            "heavy_pulse"
+          ]
+        }
+      }
+    },
+    "enemy_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entity_id",
+        "definition_id",
+        "hp",
+        "max_hp",
+        "block",
+        "intent_damage"
+      ],
+      "properties": {
+        "entity_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "definition_id": {
+          "const": "training_guard"
+        },
+        "hp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
+        },
+        "max_hp": {
+          "const": 60
+        },
+        "block": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "intent_damage": {
+          "const": 6
+        }
+      }
+    },
+    "public_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "trace_id",
+        "revision",
+        "kind",
+        "actor_id",
+        "target_id",
+        "card_definition_id",
+        "amount"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "trace_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "enum": [
+            "card_played",
+            "damage",
+            "block",
+            "heal",
+            "end_turn",
+            "enemy_action",
+            "round_started",
+            "victory",
+            "defeat",
+            "aborted"
+          ]
+        },
+        "actor_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "card_definition_id": {
+          "anyOf": [
+            {
+              "enum": [
+                "spark_strike",
+                "iron_guard",
+                "field_mend",
+                "heavy_pulse"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room_id",
+        "revision",
+        "lobby_generation",
+        "host_player_id",
+        "viewer_player_id",
+        "scenario",
+        "experiment_run_id",
+        "ruleset_version",
+        "phase",
+        "battle_id",
+        "round",
+        "players",
+        "self_hand",
+        "enemy",
+        "public_log"
+      ],
+      "properties": {
+        "room_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "lobby_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "host_player_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "viewer_player_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "scenario": {
+          "enum": [
+            "normal",
+            "cert_untrusted",
+            "cert_hostname",
+            "duplicate_request",
+            "forged_value"
+          ]
+        },
+        "experiment_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ruleset_version": {
+          "const": "coop-demo-v1"
+        },
+        "phase": {
+          "enum": [
+            "Waiting",
+            "PlayerPhase",
+            "Victory",
+            "Defeat",
+            "Aborted",
+            "Closed"
+          ]
+        },
+        "battle_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "round": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/player_public"
+          },
+          "maxItems": 2,
+          "minItems": 1
+        },
+        "self_hand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hand_card"
+          },
+          "maxItems": 9
+        },
+        "enemy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/enemy_view"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public_log": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/public_action"
+          },
+          "maxItems": 50
+        }
+      }
+    },
+    "original": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "code",
+        "committed_revision"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "applied",
+            "rejected",
+            "noop"
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "enum": [
+                "FRAME_TOO_LARGE",
+                "FRAME_TIMEOUT",
+                "MALFORMED_MESSAGE",
+                "UNKNOWN_FIELD",
+                "UNSUPPORTED_VERSION",
+                "UNEXPECTED_MESSAGE",
+                "HELLO_REQUIRED",
+                "INSTANCE_MISMATCH",
+                "NOT_JOINED",
+                "ALREADY_JOINED",
+                "ROOM_NOT_FOUND",
+                "ROOM_FULL",
+                "NOT_ROOM_MEMBER",
+                "EXPERIMENT_MISMATCH",
+                "RATE_LIMITED",
+                "SERVER_BUSY",
+                "COMMAND_BUDGET_EXHAUSTED",
+                "COMMAND_ID_CONFLICT",
+                "NOT_HOST",
+                "NOT_READY",
+                "INVALID_PHASE",
+                "LOBBY_MISMATCH",
+                "BATTLE_MISMATCH",
+                "ROUND_MISMATCH",
+                "PLAYER_DEAD",
+                "ALREADY_ENDED",
+                "CARD_NOT_OWNED",
+                "INVALID_TARGET",
+                "INSUFFICIENT_ENERGY",
+                "DUPLICATE_COMMAND",
+                "INTERNAL_ERROR"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "committed_revision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "rejected"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "committed_revision": {
+                "type": "null"
+              },
+              "code": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "committed_revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "code": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "HelloAck"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connection_id",
+              "ruleset_version",
+              "scenario",
+              "experiment_run_id"
+            ],
+            "properties": {
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "ruleset_version": {
+                "const": "coop-demo-v1"
+              },
+              "scenario": {
+                "enum": [
+                  "normal",
+                  "cert_untrusted",
+                  "cert_hostname",
+                  "duplicate_request",
+                  "forged_value"
+                ]
+              },
+              "experiment_run_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "JoinRoomResult"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "code",
+              "player_id",
+              "snapshot"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "rejected",
+                  "duplicate"
+                ]
+              },
+              "code": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "FRAME_TOO_LARGE",
+                      "FRAME_TIMEOUT",
+                      "MALFORMED_MESSAGE",
+                      "UNKNOWN_FIELD",
+                      "UNSUPPORTED_VERSION",
+                      "UNEXPECTED_MESSAGE",
+                      "HELLO_REQUIRED",
+                      "INSTANCE_MISMATCH",
+                      "NOT_JOINED",
+                      "ALREADY_JOINED",
+                      "ROOM_NOT_FOUND",
+                      "ROOM_FULL",
+                      "NOT_ROOM_MEMBER",
+                      "EXPERIMENT_MISMATCH",
+                      "RATE_LIMITED",
+                      "SERVER_BUSY",
+                      "COMMAND_BUDGET_EXHAUSTED",
+                      "COMMAND_ID_CONFLICT",
+                      "NOT_HOST",
+                      "NOT_READY",
+                      "INVALID_PHASE",
+                      "LOBBY_MISMATCH",
+                      "BATTLE_MISMATCH",
+                      "ROUND_MISMATCH",
+                      "PLAYER_DEAD",
+                      "ALREADY_ENDED",
+                      "CARD_NOT_OWNED",
+                      "INVALID_TARGET",
+                      "INSUFFICIENT_ENERGY",
+                      "DUPLICATE_COMMAND",
+                      "INTERNAL_ERROR"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snapshot": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/snapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CommandResult"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "code",
+              "original",
+              "snapshot",
+              "events"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "rejected",
+                  "noop",
+                  "duplicate"
+                ]
+              },
+              "code": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "FRAME_TOO_LARGE",
+                      "FRAME_TIMEOUT",
+                      "MALFORMED_MESSAGE",
+                      "UNKNOWN_FIELD",
+                      "UNSUPPORTED_VERSION",
+                      "UNEXPECTED_MESSAGE",
+                      "HELLO_REQUIRED",
+                      "INSTANCE_MISMATCH",
+                      "NOT_JOINED",
+                      "ALREADY_JOINED",
+                      "ROOM_NOT_FOUND",
+                      "ROOM_FULL",
+                      "NOT_ROOM_MEMBER",
+                      "EXPERIMENT_MISMATCH",
+                      "RATE_LIMITED",
+                      "SERVER_BUSY",
+                      "COMMAND_BUDGET_EXHAUSTED",
+                      "COMMAND_ID_CONFLICT",
+                      "NOT_HOST",
+                      "NOT_READY",
+                      "INVALID_PHASE",
+                      "LOBBY_MISMATCH",
+                      "BATTLE_MISMATCH",
+                      "ROUND_MISMATCH",
+                      "PLAYER_DEAD",
+                      "ALREADY_ENDED",
+                      "CARD_NOT_OWNED",
+                      "INVALID_TARGET",
+                      "INSUFFICIENT_ENERGY",
+                      "DUPLICATE_COMMAND",
+                      "INTERNAL_ERROR"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "original": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/original"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snapshot": {
+                "$ref": "#/$defs/snapshot"
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/teaching_event"
+                },
+                "maxItems": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "StateUpdate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason",
+              "snapshot"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "joined",
+                  "ready",
+                  "battle_started",
+                  "card_played",
+                  "turn_ended",
+                  "round_advanced",
+                  "restarted",
+                  "sync",
+                  "peer_left",
+                  "aborted",
+                  "closed"
+                ]
+              },
+              "snapshot": {
+                "$ref": "#/$defs/snapshot"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ProtocolError"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "stage",
+              "fatal",
+              "events"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "FRAME_TOO_LARGE",
+                  "FRAME_TIMEOUT",
+                  "MALFORMED_MESSAGE",
+                  "UNKNOWN_FIELD",
+                  "UNSUPPORTED_VERSION",
+                  "UNEXPECTED_MESSAGE",
+                  "HELLO_REQUIRED",
+                  "INSTANCE_MISMATCH",
+                  "NOT_JOINED",
+                  "ALREADY_JOINED",
+                  "ROOM_NOT_FOUND",
+                  "ROOM_FULL",
+                  "NOT_ROOM_MEMBER",
+                  "EXPERIMENT_MISMATCH",
+                  "RATE_LIMITED",
+                  "SERVER_BUSY",
+                  "COMMAND_BUDGET_EXHAUSTED",
+                  "COMMAND_ID_CONFLICT",
+                  "NOT_HOST",
+                  "NOT_READY",
+                  "INVALID_PHASE",
+                  "LOBBY_MISMATCH",
+                  "BATTLE_MISMATCH",
+                  "ROUND_MISMATCH",
+                  "PLAYER_DEAD",
+                  "ALREADY_ENDED",
+                  "CARD_NOT_OWNED",
+                  "INVALID_TARGET",
+                  "INSUFFICIENT_ENERGY",
+                  "DUPLICATE_COMMAND",
+                  "INTERNAL_ERROR"
+                ]
+              },
+              "stage": {
+                "enum": [
+                  "framing",
+                  "decode",
+                  "version",
+                  "session"
+                ]
+              },
+              "fatal": {
+                "type": "boolean"
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/teaching_event"
+                },
+                "maxItems": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "RoomClosed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason",
+              "snapshot"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "peer_left",
+                  "server_shutdown",
+                  "expired"
+                ]
+              },
+              "snapshot": {
+                "$ref": "#/$defs/snapshot"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "LeaveRoomResult"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "code"
+            ],
+            "properties": {
+              "status": {
+                "const": "applied"
+              },
+              "code": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CommandResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "const": "duplicate"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "const": "DUPLICATE_COMMAND"
+              },
+              "original": {
+                "$ref": "#/$defs/original"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CommandResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "rejected",
+                  "noop"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "original": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CommandResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "noop"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "CommandResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "const": "rejected"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "FRAME_TOO_LARGE",
+                  "FRAME_TIMEOUT",
+                  "MALFORMED_MESSAGE",
+                  "UNKNOWN_FIELD",
+                  "UNSUPPORTED_VERSION",
+                  "UNEXPECTED_MESSAGE",
+                  "HELLO_REQUIRED",
+                  "INSTANCE_MISMATCH",
+                  "NOT_JOINED",
+                  "ALREADY_JOINED",
+                  "ROOM_NOT_FOUND",
+                  "ROOM_FULL",
+                  "NOT_ROOM_MEMBER",
+                  "EXPERIMENT_MISMATCH",
+                  "RATE_LIMITED",
+                  "SERVER_BUSY",
+                  "COMMAND_BUDGET_EXHAUSTED",
+                  "COMMAND_ID_CONFLICT",
+                  "NOT_HOST",
+                  "NOT_READY",
+                  "INVALID_PHASE",
+                  "LOBBY_MISMATCH",
+                  "BATTLE_MISMATCH",
+                  "ROUND_MISMATCH",
+                  "PLAYER_DEAD",
+                  "ALREADY_ENDED",
+                  "CARD_NOT_OWNED",
+                  "INVALID_TARGET",
+                  "INSUFFICIENT_ENERGY",
+                  "INTERNAL_ERROR"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "JoinRoomResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "noop"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "JoinRoomResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "const": "rejected"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "FRAME_TOO_LARGE",
+                  "FRAME_TIMEOUT",
+                  "MALFORMED_MESSAGE",
+                  "UNKNOWN_FIELD",
+                  "UNSUPPORTED_VERSION",
+                  "UNEXPECTED_MESSAGE",
+                  "HELLO_REQUIRED",
+                  "INSTANCE_MISMATCH",
+                  "NOT_JOINED",
+                  "ALREADY_JOINED",
+                  "ROOM_NOT_FOUND",
+                  "ROOM_FULL",
+                  "NOT_ROOM_MEMBER",
+                  "EXPERIMENT_MISMATCH",
+                  "RATE_LIMITED",
+                  "SERVER_BUSY",
+                  "COMMAND_BUDGET_EXHAUSTED",
+                  "COMMAND_ID_CONFLICT",
+                  "NOT_HOST",
+                  "NOT_READY",
+                  "INVALID_PHASE",
+                  "LOBBY_MISMATCH",
+                  "BATTLE_MISMATCH",
+                  "ROUND_MISMATCH",
+                  "PLAYER_DEAD",
+                  "ALREADY_ENDED",
+                  "CARD_NOT_OWNED",
+                  "INVALID_TARGET",
+                  "INSUFFICIENT_ENERGY",
+                  "INTERNAL_ERROR"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "JoinRoomResult"
+          },
+          "payload": {
+            "properties": {
+              "status": {
+                "const": "duplicate"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "code": {
+                "const": "DUPLICATE_COMMAND"
+              },
+              "player_id": {
+                "type": "string"
+              },
+              "snapshot": {
+                "$ref": "#/$defs/snapshot"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
