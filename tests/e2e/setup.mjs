@@ -1,4 +1,4 @@
-import { createApp } from '../server/index.mjs';
+import { createApp } from '../../server/index.mjs';
 
 // In-process ownership avoids shell process-tree termination on Windows.
 export default async function setup() {

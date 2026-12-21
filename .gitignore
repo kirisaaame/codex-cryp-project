@@ -3,6 +3,7 @@ node_modules/
 .browser-cache/
 local-data/
 artifacts/
+/output/
 test-results/
 playwright-report/
 .env

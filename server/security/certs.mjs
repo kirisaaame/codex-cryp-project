@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { generateCertificate } from '../server/tls-lab.mjs';
+import { generateCertificate } from './tls-lab.mjs';
 const directory = resolve('local-data', 'certs');
 await mkdir(directory, { recursive: true });
 generateCertificate(directory, 'localhost', 'localhost');

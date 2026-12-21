@@ -96,15 +96,11 @@ npm audit
 
 浏览器测试在测试进程内自动启动本机服务并在结束时停止，不依赖系统进程树查询或批量结束。运行前停止手动占用 3000 的服务；确需复用时可设置 SGL_E2E_REUSE=1，并确认该服务是当前代码。截图在 artifacts/screenshots，失败 trace 在 test-results。服务端脱敏 JSONL 保存在 artifacts/logs，前端「导出本次事件记录」下载本连接最近 32 条轨迹，不包含原始请求、完整手牌或密钥。
 
-已验证结果和未完成范围详见 [Web 适配与验证](../docs/11-Web初版适配与验证.md)。这些测试不等于原设计所有 53 项已经验收，单次证书毫秒值也不是需求规定的性能基准报告。
+已验证结果和未完成范围详见 [Web 适配与验证](../docs/11-Web初版适配与验证.md)。Web 回归只覆盖现有功能，正式性能验收另行采样。
 
 ## 代码入口
 
-- `server/domain.mjs`：候选状态结算、卡牌和回合规则、接收者投影。
-- `server/game.mjs`：串行会话处理、房间、权限、幂等、AI 与事件。
-- `server/protocol.mjs`：复用原 JSON 请求 Schema、严格解析、规范化比较。
-- `server/tls-lab.mjs`：固定本机测试端点与真实证书探针。
-- `server/index.mjs`：本机 HTTP(S)、静态资源、WebSocket、连接限制与审计。
-- `public/main.mjs`：页面交互、快照镜像、流程播放器、设置和实验注入。
-- `public/schema.mjs`：只读解释已打包回复 Schema，在更新界面前校验服务端消息。
-- `tests` / `e2e`：领域、协议、网络与浏览器回归。
+- [页面初始化](public/main.mjs)加载[交互控制器](game/controller.mjs)和[游戏视图](game/view.mjs)，[播放器](visualization/player.mjs)只处理轨迹、回放和导出。
+- [会话](transport/session.mjs)管理 Hello、回执、超时和请求编号，[WebSocket 适配器](transport/websocket.mjs)只收发文本。
+- [Node 入口](../server/index.mjs)装配[连接](../server/transport/websocket.mjs)、[证书探针](../server/security/tls-lab.mjs)与[房间服务](../server/room/game.mjs)。[协议解析](../protocol/request.mjs)和[战斗规则](../server/game/domain.mjs)分别校验消息结构和牌效。
+- [服务端与网络测试](../tests)和[浏览器回归](../tests/e2e)统一从仓库根目录运行。

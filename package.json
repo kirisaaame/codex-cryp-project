@@ -7,11 +7,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node web/server/index.mjs",
-    "dev": "node --watch web/server/index.mjs",
-    "test": "node --test web/tests/*.test.mjs",
+    "start": "node server/index.mjs",
+    "dev": "node --watch server/index.mjs",
+    "test": "node --test tests/*.test.mjs",
     "test:e2e": "playwright test",
-    "certs": "node web/scripts/certs.mjs"
+    "certs": "node server/security/certs.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",

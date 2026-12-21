@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
-import { GameService } from '../server/game.mjs';
-import { decode, parseStrict } from '../server/protocol.mjs';
-import { applyBattle, snapshot } from '../server/domain.mjs';
-import { matches } from '../public/schema.mjs';
+import { GameService } from '../server/room/game.mjs';
+import { decode, parseStrict } from '../protocol/request.mjs';
+import { applyBattle, snapshot } from '../server/game/domain.mjs';
+import { matches } from '../protocol/schema.mjs';
 
 const load = path => JSON.parse(readFileSync(new URL(path, import.meta.url)));
-const serverSchema = load('../../docs/protocol/server-message.schema.json');
+const serverSchema = load('../protocol/server-message.schema.json');
 const validateServer = new Ajv({ strict: false, allErrors: true }).compile(serverSchema);
 function fixture(options = {}) {
   const game = new GameService({ botDelay: 1, rate: 100000, ...options });
@@ -39,9 +39,9 @@ function fixture(options = {}) {
 }
 
 test('all documented request fixtures and browser response validator match JSON contracts', () => {
-  for (const c of load('../../docs/protocol/examples.json').examples) assert.equal(!decode(JSON.stringify(c.message)).error, c.expected_schema_valid, c.name);
-  for (const c of load('../../docs/protocol/server-examples.json').examples) assert.equal(matches(serverSchema, c.message), c.expected_schema_valid, c.name);
-  const invalid = load('../../docs/protocol/server-examples.json').examples[3].message;
+  for (const c of load('../protocol/examples.json').examples) assert.equal(!decode(JSON.stringify(c.message)).error, c.expected_schema_valid, c.name);
+  for (const c of load('../protocol/server-examples.json').examples) assert.equal(matches(serverSchema, c.message), c.expected_schema_valid, c.name);
+  const invalid = load('../protocol/server-examples.json').examples[3].message;
   invalid.payload.snapshot.players[0].hp = 9999; assert.equal(matches(serverSchema, invalid), false);
   invalid.payload.snapshot.players[0].hp = 40; invalid.payload.secret_key = 'must-not-accept'; assert.equal(matches(serverSchema, invalid), false);
 });

@@ -1,5 +1,5 @@
 import { randomUUID, randomInt } from 'node:crypto';
-import { CARDS, RULESET } from '../shared/cards.mjs';
+import { CARDS, RULESET } from '../../shared/cards.mjs';
 
 export class RuleError extends Error { constructor(code) { super(code); this.code = code; } }
 export const ensure = (condition, code) => { if (!condition) throw new RuleError(code); };

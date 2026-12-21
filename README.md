@@ -2,7 +2,9 @@
 
 多人合作卡牌战斗与通信安全可视化教学系统。
 
-当前已实现本机 Web 初版：Node.js 权威服务端、浏览器卡牌桌面、双窗口联机、AI 队友和三类安全实验。原有 Rust/Bevy/QUIC 桌面方案继续保留为后续实现设计。
+当前已实现本机 Web 初版，支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。下一步让浏览器通过 WebTransport 和 QUIC 直连 Rust 游戏服务端，Bevy 桌面客户端留作扩展。
+
+新组员请先阅读[项目交接与四人分工](docs/13-项目交接与四人分工.md)，了解当前进度、各自的首项任务、运行方法和联调标准。
 
 ## 启动 Web Demo
 
@@ -28,9 +30,13 @@ npm run test:e2e
 
 浏览器测试优先使用本机 Chrome/Edge，可用 `CHROME_PATH` 指定浏览器；没有可用浏览器时先执行 `npx playwright install chromium`。
 
-## 设计文档
+## 协作入口
 
-- [需求分析 v2.2](SecureGameLink_需求分析.md)
-- [软件工程文档入口](docs/README.md)
+| 负责人 | 主要目录 | 负责内容 |
+|---|---|---|
+| A | [protocol](protocol)、[tests](tests) | 消息格式、样例、集成验收 |
+| B | [server/transport](server/transport)、[server/security](server/security)、[web/transport](web/transport) | 连接、传输、证书 |
+| C | [server/game](server/game)、[server/room](server/room)、[shared](shared) | 规则、房间、卡牌 |
+| D | [web/public](web/public)、[web/game](web/game)、[web/visualization](web/visualization) | 界面、对局交互、验证动画 |
 
-继续实现时建议依次阅读总体架构、领域规则、接口协议和测试设计；遇到设计取舍时查阅决策记录。需求分析是需求基线，设计新增数值、错误码和生命周期约定是实施基线。Web 版与原桌面设计的差异统一记录在第 11 章。
+按任务从最新 `main` 建分支，提交合并请求时写明改动、验证命令和结果。目标范围见[需求分析](SecureGameLink_需求分析.md)，设计与验收见[文档索引](docs/README.md)。

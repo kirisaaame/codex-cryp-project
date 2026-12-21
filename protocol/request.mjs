@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
 
-const schema = JSON.parse(readFileSync(new URL('../../docs/protocol/client-message.schema.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('./client-message.schema.json', import.meta.url)));
 const validate = new Ajv({ allErrors: true, strict: false }).compile(schema);
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 

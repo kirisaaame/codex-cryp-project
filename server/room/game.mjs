@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { CARDS, RULESET } from '../shared/cards.mjs';
-import { decode, canonical, uuidPattern, parseStrict } from './protocol.mjs';
-import { ensure, RuleError, startBattle, applyBattle, snapshot, addLog } from './domain.mjs';
+import { CARDS, RULESET } from '../../shared/cards.mjs';
+import { decode, canonical, uuidPattern, parseStrict } from '../../protocol/request.mjs';
+import { ensure, RuleError, startBattle, applyBattle, snapshot, addLog } from '../game/domain.mjs';
 
 const EMPTY = () => ({ hp: 0, max_hp: 0, energy: 0, block: 0, ended_turn: false, draw: [], hand: [], discard: [] });
 const SCENARIOS = new Set(['normal', 'duplicate_request', 'forged_value']);

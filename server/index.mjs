@@ -4,11 +4,28 @@ import { readFile, stat, mkdir } from 'node:fs/promises';
 import { createWriteStream, readFileSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WebSocketServer, WebSocket } from 'ws';
-import { GameService } from './game.mjs';
-import { createTlsLab } from './tls-lab.mjs';
+import { attachWebSocket } from './transport/websocket.mjs';
+import { GameService } from './room/game.mjs';
+import { createTlsLab } from './security/tls-lab.mjs';
 
-const publicRoot = fileURLToPath(new URL('../public/', import.meta.url));
+const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
+const publicRoot = resolve(webRoot, 'public');
+const sharedAssets = new Map([
+  ['/shared/cards.mjs', new URL('../shared/cards.mjs', import.meta.url)],
+  ['/protocol/schema.mjs', new URL('../protocol/schema.mjs', import.meta.url)],
+  ['/protocol/server-message.schema.json', new URL('../protocol/server-message.schema.json', import.meta.url)],
+]);
+
+// Serve browser modules without exposing the repository or the server-side protocol decoder.
+function assetPath(path) {
+  if (sharedAssets.has(path)) return fileURLToPath(sharedAssets.get(path));
+  if (/^\/(game|transport|visualization)\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(path)) {
+    return resolve(webRoot, `.${path}`);
+  }
+  const file = resolve(publicRoot, `.${path === '/' ? '/index.html' : path}`);
+  return file.startsWith(publicRoot + sep) ? file : null;
+}
+
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 export async function createApp({ port = 3000, auditPath = null, lab = true, botDelay = 600, rate = 20, tlsConfig = null } = {}) {
@@ -37,10 +54,8 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
         connections: [...game.clients.values()].filter(c => !c.bot).length, tls_lab: Boolean(tlsLab),
         transport: tlsConfig ? 'wss' : 'ws', audit_available: Boolean(log) && !auditFailed })); return;
     }
-    const special = { '/shared/cards.mjs': new URL('../shared/cards.mjs', import.meta.url),
-      '/protocol/server-message.schema.json': new URL('../../docs/protocol/server-message.schema.json', import.meta.url) };
-    const asset = special[path] ? fileURLToPath(special[path]) : resolve(publicRoot, `.${path === '/' ? '/index.html' : path}`);
-    if (!special[path] && !asset.startsWith(resolve(publicRoot) + sep)) { res.writeHead(403); res.end(); return; }
+    const asset = assetPath(path);
+    if (!asset) { res.writeHead(403); res.end(); return; }
     try {
       if (!(await stat(asset)).isFile() || !mime[extname(asset)]) throw new Error('not found');
       const body = await readFile(asset);
@@ -50,38 +65,12 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
   const server = tlsConfig ? https.createServer({ ...tlsConfig, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' }, handler) : http.createServer(handler);
   const sockets = new Set();
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
-  server.on('upgrade', (req, socket, head) => {
-    const expectedOrigin = `${tlsConfig ? 'https' : 'http'}://${req.headers.host}`;
-    if (req.url !== '/socket' || !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host ?? '')
-      || (req.headers.origin && req.headers.origin !== expectedOrigin)
-      || wss.clients.size >= 32) { socket.destroy(); return; }
-    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
-  });
-  wss.on('connection', ws => {
-    const client = game.register(msg => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      const body = JSON.stringify(msg);
-      if (Buffer.byteLength(body) > 65536 || ws.bufferedAmount > 1024 * 1024) { ws.close(1008, 'Output limit'); return; }
-      ws.send(body);
-    }, () => ws.close(1000, 'Session ended'));
-    let alive = true;
-    const deadline = setTimeout(() => { if (!client.hello) ws.close(1008, 'Hello timeout'); }, 5000); deadline.unref();
-    const joinDeadline = setTimeout(() => { if (!client.roomId && !client.probing) ws.close(1000, 'Idle lobby'); }, 120000); joinDeadline.unref();
-    const heartbeat = setInterval(() => { if (!alive) ws.terminate(); else { alive = false; ws.ping(); } }, 15000); heartbeat.unref();
-    ws.on('pong', () => { alive = true; });
-    ws.on('message', (bytes, binary) => {
-      if (binary) { game.protocolError(client, null, 'MALFORMED_MESSAGE', 'decode', true); return; }
-      game.receive(client, bytes.toString('utf8'));
-    });
-    ws.on('error', () => {});
-    ws.on('close', () => { clearTimeout(deadline); clearTimeout(joinDeadline); clearInterval(heartbeat); game.disconnect(client); });
-  });
+  const closeWebSocket = attachWebSocket(server, game, Boolean(tlsConfig));
   try { await new Promise((yes, no) => { server.once('error', no); server.listen(port, '127.0.0.1', yes); }); }
-  catch (error) { game.close(); await tlsLab?.close(); log?.end(); throw error; }
+  catch (error) { closeWebSocket(); game.close(); await tlsLab?.close(); log?.end(); throw error; }
   return { server, game, tlsLab, url: `${tlsConfig ? 'https' : 'http'}://127.0.0.1:${server.address().port}`,
     async close() {
-      for (const ws of wss.clients) ws.terminate(); game.close(); wss.close();
+      closeWebSocket(); game.close();
       for (const socket of sockets) socket.destroy();
       await new Promise(done => server.close(done)); await tlsLab?.close();
       if (log) await new Promise(done => log.end(done));

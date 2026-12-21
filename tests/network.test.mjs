@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../server/index.mjs';
-import { createTlsLab } from '../server/tls-lab.mjs';
+import { createTlsLab } from '../server/security/tls-lab.mjs';
 
 async function client(url) {
   const ws = new WebSocket(url.replace('http', 'ws') + '/socket');
@@ -36,8 +36,24 @@ test('real WebSocket clients share a room, readiness, battle and disconnect stat
     a.ws.close(); await peerObservedAbort;
     const aborted = await b.send('SyncState', {}, context); assert.equal(aborted.payload.snapshot.phase, 'Aborted');
     const response = await fetch(app.url + '/api/health'); assert.equal(response.status, 200);
-    assert.equal((await fetch(app.url + '/web/server/index.mjs')).status, 404);
   } finally { a.ws.terminate(); b.ws.terminate(); await app.close(); }
+});
+
+test('browser modules and the response schema are served without exposing server or test files', async () => {
+  const app = await createApp({ port: 0, lab: false });
+  try {
+    for (const path of ['/main.mjs', '/game/controller.mjs', '/transport/session.mjs', '/visualization/player.mjs',
+      '/shared/cards.mjs', '/protocol/schema.mjs', '/protocol/server-message.schema.json']) {
+      const response = await fetch(app.url + path);
+      assert.equal(response.status, 200, path);
+      assert.match(response.headers.get('content-type'), path.endsWith('.json') ? /json/ : /javascript/, path);
+      assert.ok((await response.text()).length, path);
+    }
+    for (const path of ['/server/index.mjs', '/server/room/game.mjs', '/tests/game.test.mjs',
+      '/protocol/request.mjs', '/protocol/examples.json', '/web/server/index.mjs']) {
+      assert.equal((await fetch(app.url + path)).status, 404, path);
+    }
+  } finally { await app.close(); }
 });
 
 test('cross-origin browser WebSocket upgrades are rejected', async () => {

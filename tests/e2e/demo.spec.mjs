@@ -45,6 +45,28 @@ test('duplicate experiment returns original verdict with unchanged revision and 
   await expect(page.locator('#energy-value')).toHaveText(energy); await expect(page.locator('#enemy-hp-label')).toHaveText(hp); await expect(page.locator('#revision-label')).toHaveText(revision);
   await page.screenshot({ path: 'artifacts/screenshots/duplicate-experiment.png', fullPage: true });
 });
+
+test('pausing and replaying the trace never resends the command or changes the battle', async ({ page }) => {
+  const sent = [];
+  page.on('websocket', socket => socket.on('framesent', frame => sent.push(JSON.parse(frame.payload).type)));
+  await page.goto('/');
+  await page.locator('#quick-start').click();
+  await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
+  await playOne(page);
+  await expect(page.locator('#trace-status')).toHaveText('操作已确认');
+  expect(sent.filter(type => type === 'PlayCard')).toHaveLength(1);
+  const before = [...sent];
+  const revision = await page.locator('#revision-label').innerText();
+  await page.locator('#pause-animation').click();
+  await expect(page.locator('#pause-animation')).toHaveAttribute('aria-label', '继续动画');
+  await page.locator('#flow-nodes [data-node="dedup"]').click();
+  await expect(page.locator('#node-explanation')).toContainText('不重复计算');
+  await page.locator('#animation-speed').selectOption('4');
+  await page.locator('#replay-animation').click();
+  await expect(page.locator('#flow-nodes [data-node="receipt"]')).toHaveClass(/passed/);
+  await expect(page.locator('#revision-label')).toHaveText(revision);
+  expect(sent).toEqual(before);
+});
 test('forged damage, energy and hp are rejected by actual server without state changes', async ({ page }) => {
   await page.goto('/'); await scene(page, 'forged_value'); const revision = await page.locator('#revision-label').innerText();
   for (const key of ['damage', 'energy', 'hp']) {
