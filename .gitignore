@@ -4,6 +4,7 @@ node_modules/
 local-data/
 artifacts/
 /output/
+/target/
 test-results/
 playwright-report/
 .env

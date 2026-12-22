@@ -1,0 +1,3 @@
+[workspace]
+members = ["prototypes/quic-echo"]
+resolver = "3"

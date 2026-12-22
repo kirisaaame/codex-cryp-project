@@ -2,7 +2,7 @@
 
 多人合作卡牌战斗与通信安全可视化教学系统。
 
-当前已实现本机 Web 初版，支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。下一步让浏览器通过 WebTransport 和 QUIC 直连 Rust 游戏服务端，Bevy 桌面客户端留作扩展。
+当前 Web 初版支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。独立的 [S1 往返原型](prototypes/quic-echo/README.md)已验证浏览器通过 WebTransport 和 HTTP/3 直连 Rust。游戏仍走 WS/WSS，Bevy 桌面客户端留作扩展。
 
 新组员请先阅读[项目交接与四人分工](docs/13-项目交接与四人分工.md)，了解当前进度、各自的首项任务、运行方法和联调标准。
 
@@ -22,6 +22,7 @@ npm start
 - [Web 运行与操作指南](web/README.md)
 - [Web 适配设计、实现范围及验证记录](docs/11-Web初版适配与验证.md)
 - [后续 QUIC 原型到最终程序的过程计划](docs/12-QUIC原型验证到最终落地过程计划.md)
+- [S1 运行与复验](prototypes/quic-echo/README.md) · [S1 阶段记录](docs/progress/S01-阶段记录.md)。原型和 Web Demo 共用 TCP 3000，请分开运行。
 
 ```powershell
 npm test
