@@ -1,0 +1,100 @@
+{
+  "id": "F-ENEMY",
+  "ruleset": "coop-demo-v1",
+  "seed": 20260102,
+  "description": "玩家一格挡 5、玩家二格挡 0，双方均未结束回合，用于验证第二次 EndTurn 的敌方结算",
+  "state": {
+    "room_id": "82b7f059-8d2e-43b0-a332-2aa3b81587ad",
+    "revision": 5,
+    "lobby_generation": 1,
+    "phase": "PlayerPhase",
+    "round": 1,
+    "battle_id": "23fa584c-a41c-494b-9ea9-da3c60e808fc",
+    "enemy": {
+      "entity_id": "acb16015-abb0-4b70-bd80-2bac2d8e7e19",
+      "definition_id": "training_guard",
+      "hp": 60,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "players": [
+      {
+        "player_id": "e1ece5d4-8640-469b-b557-f8cf73204256",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 5,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "b2a742ef-a40a-4ddc-9694-fb844929e330",
+            "definition_id": "heavy_pulse"
+          },
+          {
+            "card_instance_id": "096b3341-e1c8-4c26-bd3d-111be92a1ca5",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "b47a90fb-1313-46df-87c7-22f7d8ec3ab9",
+            "definition_id": "field_mend"
+          },
+          {
+            "card_instance_id": "e8e2c953-3fc8-4875-9ee6-2793a08d8c77",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "986bf0f1-e55a-4e86-956f-4bdf5b76a429",
+            "definition_id": "iron_guard"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      },
+      {
+        "player_id": "c9b866ea-54e8-4e04-8b41-ac67ff89af35",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "267a785e-8215-4de8-9d72-b0e0cce43770",
+            "definition_id": "field_mend"
+          },
+          {
+            "card_instance_id": "aa4bb931-b642-4eb6-a792-47c071f9a1fc",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "7ebd0007-dce1-425c-8776-34bb344a39a6",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "0414690b-b30b-4bd0-a836-133310dfec4f",
+            "definition_id": "heavy_pulse"
+          },
+          {
+            "card_instance_id": "0158f877-2cfb-4e14-8a33-579ffe50cd0c",
+            "definition_id": "spark_strike"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      }
+    ]
+  }
+}

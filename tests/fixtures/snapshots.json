@@ -1,0 +1,177 @@
+{
+  "fixture": "F-NORMAL",
+  "viewer_a": {
+    "room_id": "ea54430e-afe9-493a-bf21-3f1f37ee29bb",
+    "revision": 5,
+    "lobby_generation": 1,
+    "host_player_id": "199e8be8-36de-4f13-9c6f-2b1a28d491f1",
+    "viewer_player_id": "199e8be8-36de-4f13-9c6f-2b1a28d491f1",
+    "scenario": "normal",
+    "experiment_run_id": null,
+    "ruleset_version": "coop-demo-v1",
+    "phase": "PlayerPhase",
+    "battle_id": "ca8c15e4-d135-4919-b66e-daf87a430945",
+    "round": 1,
+    "players": [
+      {
+        "player_id": "199e8be8-36de-4f13-9c6f-2b1a28d491f1",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "draw_count": 4,
+        "hand_count": 5,
+        "discard_count": 0
+      },
+      {
+        "player_id": "5853cc12-6caf-4da2-86fe-a4410cc0ea9e",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "draw_count": 4,
+        "hand_count": 5,
+        "discard_count": 0
+      }
+    ],
+    "self_hand": [
+      {
+        "card_instance_id": "a2a5aec0-7285-425a-bed2-1e99b0fe7629",
+        "definition_id": "spark_strike"
+      },
+      {
+        "card_instance_id": "8312a630-6b96-46b2-b6f1-f487cb9d7cf6",
+        "definition_id": "iron_guard"
+      },
+      {
+        "card_instance_id": "c41c670e-cae8-41e5-b25f-0edb78cab8eb",
+        "definition_id": "field_mend"
+      },
+      {
+        "card_instance_id": "c3c3bd14-f7e0-489a-a0fc-3f7edbbb5095",
+        "definition_id": "iron_guard"
+      },
+      {
+        "card_instance_id": "a8bd7aae-3091-4c34-b300-2c8d49da1e36",
+        "definition_id": "heavy_pulse"
+      }
+    ],
+    "enemy": {
+      "entity_id": "acaf6ed9-d75a-4c32-a570-6ae3776f5c99",
+      "definition_id": "training_guard",
+      "hp": 60,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "public_log": [
+      {
+        "event_id": "9f3f46e7-7eaf-437d-9ab1-34baf618fef8",
+        "trace_id": "e9bef21f-17aa-4bc4-b6ce-f8cf3202948b",
+        "revision": 5,
+        "kind": "round_started",
+        "actor_id": null,
+        "target_id": null,
+        "card_definition_id": null,
+        "amount": null
+      }
+    ]
+  },
+  "viewer_b": {
+    "room_id": "ea54430e-afe9-493a-bf21-3f1f37ee29bb",
+    "revision": 5,
+    "lobby_generation": 1,
+    "host_player_id": "199e8be8-36de-4f13-9c6f-2b1a28d491f1",
+    "viewer_player_id": "5853cc12-6caf-4da2-86fe-a4410cc0ea9e",
+    "scenario": "normal",
+    "experiment_run_id": null,
+    "ruleset_version": "coop-demo-v1",
+    "phase": "PlayerPhase",
+    "battle_id": "ca8c15e4-d135-4919-b66e-daf87a430945",
+    "round": 1,
+    "players": [
+      {
+        "player_id": "199e8be8-36de-4f13-9c6f-2b1a28d491f1",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "draw_count": 4,
+        "hand_count": 5,
+        "discard_count": 0
+      },
+      {
+        "player_id": "5853cc12-6caf-4da2-86fe-a4410cc0ea9e",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "draw_count": 4,
+        "hand_count": 5,
+        "discard_count": 0
+      }
+    ],
+    "self_hand": [
+      {
+        "card_instance_id": "06104e4e-8a85-4548-95b5-5cddce68d623",
+        "definition_id": "heavy_pulse"
+      },
+      {
+        "card_instance_id": "89196cdc-51c3-4e25-a1c8-a1883ebe8fe4",
+        "definition_id": "field_mend"
+      },
+      {
+        "card_instance_id": "2390258a-8681-4852-b329-9b17c5b1ad67",
+        "definition_id": "spark_strike"
+      },
+      {
+        "card_instance_id": "d5f9e4a0-f6be-4707-93b9-43f609ef6bde",
+        "definition_id": "spark_strike"
+      },
+      {
+        "card_instance_id": "2ba82d6b-623d-4862-a459-f130f054a942",
+        "definition_id": "iron_guard"
+      }
+    ],
+    "enemy": {
+      "entity_id": "acaf6ed9-d75a-4c32-a570-6ae3776f5c99",
+      "definition_id": "training_guard",
+      "hp": 60,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "public_log": [
+      {
+        "event_id": "9f3f46e7-7eaf-437d-9ab1-34baf618fef8",
+        "trace_id": "e9bef21f-17aa-4bc4-b6ce-f8cf3202948b",
+        "revision": 5,
+        "kind": "round_started",
+        "actor_id": null,
+        "target_id": null,
+        "card_definition_id": null,
+        "amount": null
+      }
+    ]
+  }
+}

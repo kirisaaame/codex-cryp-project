@@ -1,0 +1,74 @@
+{
+  "fixture": "F-NORMAL",
+  "command_type": "PlayCard",
+  "events": [
+    {
+      "sequence": 0,
+      "node": "decode",
+      "outcome": "passed",
+      "code": null,
+      "explanation_key": "decode.passed",
+      "source": "server_runtime"
+    },
+    {
+      "sequence": 1,
+      "node": "authorize",
+      "outcome": "passed",
+      "code": null,
+      "explanation_key": "authorize.passed",
+      "source": "server_runtime"
+    },
+    {
+      "sequence": 2,
+      "node": "dedup",
+      "outcome": "passed",
+      "code": null,
+      "explanation_key": "dedup.passed",
+      "source": "server_runtime"
+    },
+    {
+      "sequence": 3,
+      "node": "rule_check",
+      "outcome": "passed",
+      "code": null,
+      "explanation_key": "rule_check.passed",
+      "source": "server_runtime"
+    },
+    {
+      "sequence": 4,
+      "node": "state_commit",
+      "outcome": "passed",
+      "code": null,
+      "explanation_key": "state_commit.passed",
+      "source": "server_runtime"
+    }
+  ],
+  "public_log": [
+    {
+      "revision": 5,
+      "kind": "round_started",
+      "actor_kind": null,
+      "target_kind": null,
+      "card_definition_id": null,
+      "amount": null
+    },
+    {
+      "revision": 6,
+      "kind": "card_played",
+      "actor_kind": "player",
+      "target_kind": "enemy",
+      "card_definition_id": "spark_strike",
+      "amount": null
+    },
+    {
+      "revision": 6,
+      "kind": "damage",
+      "actor_kind": "player",
+      "target_kind": "enemy",
+      "card_definition_id": "spark_strike",
+      "amount": 6
+    }
+  ],
+  "revision_after": 6,
+  "enemy_hp_after": 54
+}
