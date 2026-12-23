@@ -80,7 +80,7 @@ export function applyBattle(room, playerId, command, random) {
         if (!x.hp) { x.energy = 0; x.ended_turn = true; }
       }
       if (next.players.every(x => !x.hp)) { next.phase = 'Defeat'; addLog(next, command, 'defeat'); }
-      else { ensure(next.round < 1000000, 'INVALID_PHASE'); next.round++; beginRound(next, command, random); }
+      else { next.round++; beginRound(next, command, random); }
     }
   }
   return next;

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomInt } from 'node:crypto';
 import { CARDS, RULESET } from '../../shared/cards.mjs';
 import { decode, canonical, uuidPattern, parseStrict } from '../../protocol/request.mjs';
 import { ensure, RuleError, startBattle, applyBattle, snapshot, addLog } from '../game/domain.mjs';
@@ -7,10 +7,11 @@ const EMPTY = () => ({ hp: 0, max_hp: 0, energy: 0, block: 0, ended_turn: false,
 const SCENARIOS = new Set(['normal', 'duplicate_request', 'forged_value']);
 
 export class GameService {
-  constructor({ audit = () => {}, certificateProbe, botDelay = 600, rate = 20, budget = 8192 } = {}) {
+  constructor({ audit = () => {}, certificateProbe, botDelay = 600, rate = 20, budget = 8192, random = n => randomInt(n) } = {}) {
     this.instance = randomUUID(); this.clients = new Map(); this.rooms = new Map(); this.records = new Map();
     this.audit = audit; this.certificateProbe = certificateProbe; this.botDelay = botDelay;
-    this.rate = rate; this.budget = budget; this.timers = new Set(); this.processing = [];
+    this.rate = rate; this.budget = budget; this.random = random; this.budgetUsed = new Map();
+    this.timers = new Set(); this.processing = [];
   }
   register(send, close = () => {}, bot = false) {
     const c = { id: randomUUID(), send, close, bot, hello: false, seq: 0, roomId: null, playerId: null, errors: 0,
@@ -68,7 +69,9 @@ export class GameService {
     if (m.type === 'SyncState') return this.emit(c, 'StateUpdate', m, { reason: 'sync', snapshot: snapshot(room, c.playerId) });
     if (m.type === 'LeaveRoom') { this.emit(c, 'LeaveRoomResult', m, { status: 'applied', code: null }); this.disconnect(c); c.close(); return; }
     const cache = this.records.get(room.room_id), key = `${c.playerId}:${m.command_id}`, cached = cache.get(key);
-    const canCache = [...cache.keys()].filter(k => k.startsWith(`${c.playerId}:`)).length < this.budget;
+    const budgetKey = `${room.room_id}:${c.playerId}`;
+    const canCache = (this.budgetUsed.get(budgetKey) ?? 0) < this.budget;
+    const countCommand = () => this.budgetUsed.set(budgetKey, (this.budgetUsed.get(budgetKey) ?? 0) + 1);
     const events = [this.event(c, m, 'decode'), this.event(c, m, 'authorize', 'passed', null, 1)];
     const reply = (status, code, original = null, evs = events) => this.emit(c, 'CommandResult', m, {
       status, code, original, snapshot: snapshot(this.rooms.get(c.roomId) ?? room, c.playerId), events: evs,
@@ -96,21 +99,21 @@ export class GameService {
       else if (m.type === 'StartBattle') {
         ensure(next.host_player_id === c.playerId, 'NOT_HOST'); ensure(next.phase === 'Waiting', 'INVALID_PHASE');
         ensure(next.players.length === 2 && next.players.every(p => p.ready && p.connected), 'NOT_READY');
-        startBattle(next, m); reason = 'battle_started';
+        startBattle(next, m, this.random); reason = 'battle_started';
       } else if (m.type === 'RestartBattle') {
         ensure(next.host_player_id === c.playerId, 'NOT_HOST'); ensure(['Victory', 'Defeat'].includes(next.phase), 'INVALID_PHASE');
         ensure(next.lobby_generation < 4294967295, 'INVALID_PHASE');
         next.phase = 'Waiting'; next.battle_id = null; next.round = null; next.enemy = null; next.log = []; next.lobby_generation++;
         for (const p of next.players) Object.assign(p, EMPTY(), { ready: p.bot }); reason = 'restarted';
       } else {
-        next = applyBattle(room, c.playerId, m); reason = m.type === 'PlayCard' ? 'card_played' : next.round !== room.round ? 'round_advanced' : 'turn_ended';
+        next = applyBattle(room, c.playerId, m, this.random); reason = m.type === 'PlayCard' ? 'card_played' : next.round !== room.round ? 'round_advanced' : 'turn_ended';
       }
       events.push(this.event(c, m, 'rule_check', 'passed', null, 3));
       if (!noop) next.revision++;
       this.rooms.set(next.room_id, next); room = next;
       const status = noop ? 'noop' : 'applied';
       cache.set(key, { fingerprint: canonical(m), status, code: null, revision: room.revision,
-        outputBattle: room.battle_id, outputGeneration: room.lobby_generation });
+        outputBattle: room.battle_id, outputGeneration: room.lobby_generation }); countCommand();
       if (!noop) events.push(this.event(c, m, 'state_commit', 'passed', null, 4));
       reply(status, null);
       if (!noop) this.broadcast(room, c.id, reason);
@@ -118,7 +121,7 @@ export class GameService {
     } catch (err) {
       const code = err instanceof RuleError ? err.code : 'INTERNAL_ERROR';
       if (!cached && canCache && !['COMMAND_BUDGET_EXHAUSTED', 'BATTLE_MISMATCH', 'LOBBY_MISMATCH', 'COMMAND_ID_CONFLICT'].includes(code)) {
-        cache.set(key, { fingerprint: canonical(m), status: 'rejected', code, revision: null });
+        cache.set(key, { fingerprint: canonical(m), status: 'rejected', code, revision: null }); countCommand();
       }
       events.push(this.event(c, m, events.length >= 3 ? 'rule_check' : 'authorize', 'rejected', code, events.length));
       reply('rejected', code);
@@ -226,6 +229,10 @@ export class GameService {
     };
     if (room.phase === 'Aborted') this.later(closeRoom, 60000); else closeRoom();
   }
-  removeRoom(room) { this.rooms.delete(room.room_id); this.records.delete(room.room_id); for (const p of room.players) if (p.bot) this.clients.delete(p.connection_id); }
-  close() { for (const timer of this.timers) clearTimeout(timer); this.timers.clear(); this.clients.clear(); this.rooms.clear(); this.records.clear(); }
+  removeRoom(room) {
+    this.rooms.delete(room.room_id); this.records.delete(room.room_id);
+    for (const key of [...this.budgetUsed.keys()]) if (key.startsWith(`${room.room_id}:`)) this.budgetUsed.delete(key);
+    for (const p of room.players) if (p.bot) this.clients.delete(p.connection_id);
+  }
+  close() { for (const timer of this.timers) clearTimeout(timer); this.timers.clear(); this.clients.clear(); this.rooms.clear(); this.records.clear(); this.budgetUsed.clear(); }
 }
