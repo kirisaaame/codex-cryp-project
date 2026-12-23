@@ -1,4 +1,10 @@
 pub mod frame;
+mod server;
+mod session;
+pub use server::Server;
+pub use session::{ConnectionContext, Handler, Peer, SendError};
+#[cfg(test)]
+mod session_tests;
 
 use anyhow::{Context, Result, ensure};
 use rustls::{
@@ -57,6 +63,15 @@ pub fn server_config(addr: SocketAddr, dir: &Path, idle: Duration) -> Result<Ser
         CertificateDer::from_pem_file(dir.join("server.pem")).context("server certificate")?;
     let key =
         PrivateKeyDer::from_pem_file(dir.join("server-key.pem")).context("server private key")?;
+    config_with_key(addr, idle, cert, key)
+}
+
+fn config_with_key(
+    addr: SocketAddr,
+    idle: Duration,
+    cert: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+) -> Result<ServerConfig> {
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()

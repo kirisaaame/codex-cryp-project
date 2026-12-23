@@ -19,6 +19,8 @@ npm run quic:test
 
 ## S3 应用帧验收
 
+端点与帧会话已提取到 [sgl-transport](../../crates/sgl-transport/README.md)。独立验证 B-01 可运行 `cargo test -p sgl-transport --locked session_tests -- --nocapture`，使用动态回环端口、临时证书和模拟业务处理器。
+
 首次准备后执行 `npm run quic:s3`。先关闭手动启动的演示和其他原型，释放 TCP 3000 与 UDP 4433。脚本复用 S1 证书，执行双端单元测试和 Firefox 验收，结束后关闭自己启动的服务。验证结果在 `artifacts/quic/S03-<UUID>/`。命令退出码为 0 且 `evidence.jsonl` 末行含 `"result":"passed"` 即通过。
 
 手动演示时分别在三个终端执行下列命令，前两个服务就绪后再启动第三个。
