@@ -24,9 +24,9 @@
 
 辅助材料：
 
-- [客户端消息 JSON Schema](../protocol/client-message.schema.json)：可机器校验的协议 v1 请求合同。
-- [协议消息示例](../protocol/examples.json)：正常请求、伪造字段和重复请求样例；预期有效性已标记。
-- [服务端消息 JSON Schema](../protocol/server-message.schema.json)与[完整回执/快照样例](../protocol/server-examples.json)：回复、错误、公开状态及私有手牌投影的结构合同。
+- v1 的[请求结构](../protocol/client-message.schema.json)、[17 个请求样例](../protocol/examples.json)、[回复结构](../protocol/server-message.schema.json)与[10 个回复样例](../protocol/server-examples.json)。
+- [Web 控制](../protocol/web-demo.schema.json)与[回执配对](03-接口与通信协议设计.md#61-请求与回执配对)约定快速开局、探针和推送如何处理。
+- [连接观测](../protocol/connection-event.schema.json)、[教学事件](04-安全实验与教学事件设计.md#5-教学事件合同)与[脱敏轨迹](../tests/baseline/web-traces.json)供 B、C、D 联调。
 - [实验与测试记录模板](templates/实验与测试记录模板.md)：每次实测复制一份，保留预期、实际与证据。
 - [性能记录模板](templates/性能记录模板.md)：固定样本口径、统计方法与空白结果记录。
 

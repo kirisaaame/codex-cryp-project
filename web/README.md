@@ -93,6 +93,7 @@ HTTPS/WSS 模式不开放内部流量密钥或实际协商组给浏览器 UI。�
 ```powershell
 npm test
 npm run test:e2e
+npm run test:traces
 npm audit
 ```
 

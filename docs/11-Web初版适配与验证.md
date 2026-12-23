@@ -1,6 +1,6 @@
 # Web 初版适配与验证记录
 
-Web 0.1.0，2026-12-21 更新目录与回归结果。
+Web 0.1.0，2026-12-23 更新控制协议和回归基线。
 
 ## 1. 实现目标与边界
 
@@ -33,7 +33,7 @@ FR-05 仅部分实现：真实 TLS 证书失败探针和可选 HTTPS/WSS 可用�
 
 **WEB-ADR-002**：WebSocket 的一条文本消息承载一个 v1 JSON envelope，最大 65,536 字节；不再添加流帧长。禁止二进制业务输入和压缩。未知字段/重复键/超深嵌套拒绝，连续三次结构错误关闭连接，合法结构消息重置计数。
 
-**WEB-ADR-003**：新增独立 `web-demo/1` 便捷控制，不修改原 v1 的 type 枚举。控制不能设置 HP、伤害、随机源或任意网络目标：
+**WEB-ADR-003**　[Web 控制 Schema](../protocol/web-demo.schema.json)分别校验请求和回复，沿用 v1 的 Hello 与协议错误。配对与迟到回执见[接口设计](03-接口与通信协议设计.md#61-请求与回执配对)。禁止指定数值、随机源或网络目标。
 
 ```json
 {"web_demo_version":1,"type":"QuickStart","command_id":"11111111-1111-4111-8111-111111111111","scenario":"normal","display_name":"旅人"}
@@ -55,12 +55,15 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 ## 5. 实际验证记录
 
-2026-12-21 在 Windows、Node.js 24.15.0 和本机 Chrome 上复测，`OPENSSL_PATH` 指向 Git 随附的 OpenSSL。运行步骤见 [Web 指南](../web/README.md)。
+2026-12-23 在 Windows、Node.js 24.15.0、npm 12.2.3、Chrome 159.0.8154.113、Git OpenSSL 1.1.1s 下复测。按 [Web 指南](../web/README.md)设置 `OPENSSL_PATH`，使用本机 HTTP/WS。改动前基线为 `38c1ef3`。
 
-| 命令 | 结果 | 主要覆盖 |
-|---|---|---|
-| `npm test` | 20/20 | 27 个合同样例、战斗规则、幂等、隐私、断线、TLS 探针及模块资源访问边界 |
-| `npm run test:e2e` | 8/8 | AI 通关与重开、双窗口、三类实验、偏好设置、移动端及重播不重发 |
+| 检查项 | 改动前 | A 分支复测 | 核对内容 |
+|---|---|---|---|
+| `npm test` | 20/20 | 29/29 | 既有用例及 [9 项协议检查](../tests/protocol.test.mjs)，含 17 个请求和 10 个回复样例 |
+| `npm run test:e2e` | 8/8 | 8/8 | AI、双窗口、三类实验、设置、移动端与回放 |
+| `npm run test:traces` | [4 个场景、5 条轨迹](../tests/baseline/web-traces.json) | 4/4 一致 | 正常出牌、证书不受信任、首次与重复出牌、伪造伤害 |
+
+[采集脚本](../tests/capture-traces.mjs)在临时端口启动真实 Web 服务，读取页面导出和版本差。只保留节点、来源、结果、代码和场景内关联编号。新采集结果写入 `artifacts/traces/web-traces.json`，不覆盖基线。
 
 ## 6. 后续实施顺序
 
