@@ -4,14 +4,14 @@
   "seed": 20260104,
   "description": "两名玩家均 1 HP / 0 格挡且未结束回合，敌方阶段后全灭",
   "state": {
-    "room_id": "12670f5b-04be-437f-a545-bf8058151a0c",
+    "room_id": "7f0b7ed4-a740-4c23-91db-13264ce6104d",
     "revision": 5,
     "lobby_generation": 1,
     "phase": "PlayerPhase",
     "round": 1,
-    "battle_id": "9ba656fb-5086-4b15-865c-f6d7bb903874",
+    "battle_id": "e991e564-a101-4173-90f0-88363c31621d",
     "enemy": {
-      "entity_id": "2f4273b3-2166-4ddf-8719-4bee090adaad",
+      "entity_id": "8cdd7cd8-d484-4a57-95a5-33cab72f10a1",
       "definition_id": "training_guard",
       "hp": 60,
       "max_hp": 60,
@@ -20,7 +20,7 @@
     },
     "players": [
       {
-        "player_id": "429ec6da-dc0c-4d5c-85a4-3be8dba37444",
+        "player_id": "66217548-34e4-4807-994c-75ba3b6309d1",
         "seat": 1,
         "display_name": "甲",
         "ready": true,
@@ -33,23 +33,23 @@
         "ended_turn": false,
         "hand": [
           {
-            "card_instance_id": "8774cc29-6b77-4daa-8d2d-476a7f135404",
+            "card_instance_id": "2326c728-eba9-4067-943c-029aed8e7131",
             "definition_id": "spark_strike"
           },
           {
-            "card_instance_id": "e96f0041-cbb0-491a-8fe2-b27a79fd051c",
+            "card_instance_id": "0f6f82b4-36c0-4e83-8e46-22067a2311ad",
             "definition_id": "spark_strike"
           },
           {
-            "card_instance_id": "02f4bfa0-5b6b-4920-81e5-8f0f2d34bb6b",
+            "card_instance_id": "0bfe7780-e778-44df-893f-0cb251138469",
             "definition_id": "spark_strike"
           },
           {
-            "card_instance_id": "c6f7053d-6166-4d0c-906e-1a84e0f65919",
+            "card_instance_id": "1b8d38dc-74be-4e8b-ac19-c26ef9f3a6f5",
             "definition_id": "iron_guard"
           },
           {
-            "card_instance_id": "8de3786c-b59c-435c-a119-c83bee670d63",
+            "card_instance_id": "ea2bf18c-3993-4f7b-93c0-ee9e69bc0565",
             "definition_id": "spark_strike"
           }
         ],
@@ -58,7 +58,7 @@
         "discard": []
       },
       {
-        "player_id": "a3105d2d-4e66-46c9-a008-01f1fd06b52c",
+        "player_id": "61b17df0-370f-488f-ab3e-8ca29676a399",
         "seat": 2,
         "display_name": "乙",
         "ready": true,
@@ -71,23 +71,23 @@
         "ended_turn": false,
         "hand": [
           {
-            "card_instance_id": "db0c5ab7-63a0-4dc3-b83c-fb1c7acb936f",
+            "card_instance_id": "42fd9e18-20a5-4a97-a2ce-270a346eeae1",
             "definition_id": "iron_guard"
           },
           {
-            "card_instance_id": "a88bec45-6fdb-4710-9209-cbc7d5583ac4",
+            "card_instance_id": "0d51d7c8-9818-4887-a7a3-7c3a04e55e51",
             "definition_id": "spark_strike"
           },
           {
-            "card_instance_id": "08f2f8b7-1d7f-45a6-ba8d-8508a91ab51c",
+            "card_instance_id": "a107d2a4-19c5-4db3-b50d-27760658f85d",
             "definition_id": "iron_guard"
           },
           {
-            "card_instance_id": "8f761282-81a0-4c1b-b62d-616ff61c4ca0",
+            "card_instance_id": "079f86cc-592a-43bb-b4b1-75de611663a5",
             "definition_id": "field_mend"
           },
           {
-            "card_instance_id": "87c8d136-2438-4885-a9b6-c2423b74e4df",
+            "card_instance_id": "1592037c-d958-48ab-a515-060ed647d615",
             "definition_id": "spark_strike"
           }
         ],

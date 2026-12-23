@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { CARDS } from '../shared/cards.mjs';
-import { beginRound } from '../server/game/domain.mjs';
+import { beginRound, MAX_ROUND } from '../server/game/domain.mjs';
 import { fixture, seededRandom } from './fixtures.mjs';
 
 const handOf = (f, c) => f.player(c).hand;
@@ -50,7 +50,7 @@ test('TC-D03 非法能量：拒绝且状态与 revision 不变', () => {
 
 test('TC-D05 非法目标：治疗阵亡者、目标不存在、铁壁指向敌人均拒绝', () => {
   const f = fixture(), heal = f.arrange(f.a, 'field_mend');
-  f.player(f.b).hp = 0;
+  Object.assign(f.player(f.b), { hp: 0, energy: 0, ended_turn: true });
   let before = structuredClone(f.room());
   assert.equal(f.send(f.a, 'PlayCard', { card_instance_id: heal.card_instance_id, target: { kind: 'player', entity_id: f.b.playerId } }).reply.payload.code, 'INVALID_TARGET');
   assert.deepEqual(f.room(), before);
@@ -163,6 +163,27 @@ test('TC-D13 固定种子随机序列保持不变量', () => {
     }
     if (['Victory', 'Defeat', 'Aborted'].includes(now.phase)) break;
   }
+  f.game.close();
+});
+
+test('TC-D14 回合上限：第 1,000,000 回合结束后中止，不产生第 1,000,001 回合', () => {
+  const f = fixture();
+  f.room().round = MAX_ROUND - 1;
+  f.send(f.a, 'EndTurn'); f.send(f.b, 'EndTurn');
+  assert.equal(f.room().round, MAX_ROUND);
+  assert.equal(f.room().phase, 'PlayerPhase');
+  for (const p of f.room().players) { assert.equal(p.energy, 3); assert.equal(p.hand.length, 5); }
+
+  const revision = f.room().revision;
+  f.send(f.a, 'EndTurn');
+  const last = f.send(f.b, 'EndTurn');
+  const room = f.room();
+  assert.equal(last.reply.payload.status, 'applied');
+  assert.equal(room.round, MAX_ROUND);
+  assert.equal(room.phase, 'Aborted');
+  assert.equal(room.log.at(-1).kind, 'aborted');
+  assert.equal(room.revision, revision + 2);
+  assert.equal(f.send(f.a, 'EndTurn').reply.payload.code, 'INVALID_PHASE');
   f.game.close();
 });
 

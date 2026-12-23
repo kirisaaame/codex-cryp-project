@@ -113,7 +113,8 @@ export const VERDICTS = [
   {
     id: 'V-09', fixture: 'F-LOSE', description: '治疗阵亡队友：INVALID_TARGET，阵亡者不能被复活',
     run(f) {
-      f.player(f.b).hp = 0;
+      // BR-04：阵亡即能量 0、结束标记为真，构造必须与领域不变量一致
+      Object.assign(f.player(f.b), { hp: 0, energy: 0, ended_turn: true });
       const card = f.arrange(f.a, 'field_mend');
       return observe(f, f.send(f.a, 'PlayCard', { card_instance_id: card.card_instance_id, target: { kind: 'player', entity_id: f.player(f.b).player_id } }).reply);
     },
@@ -140,7 +141,9 @@ export const buildState = id => {
   return state;
 };
 
-// 双方视角快照：本人可见完整手牌，队友只有 hand_count
+// 双方视角快照：本人可见完整手牌，队友只有 hand_count。
+// 与 F-NORMAL 的权威状态共用同一 seed 的初始局面；seededUuid 让房间、玩家、
+// 战斗与卡牌实例 ID 在两侧完全一致，可直接逐字段比对。
 export const buildSnapshots = () => {
   const f = fixture({ seed: STATES['F-NORMAL'].seed });
   STATES['F-NORMAL'].apply(f);

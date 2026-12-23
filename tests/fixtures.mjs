@@ -13,8 +13,19 @@ export function seededRandom(seed = 20260101) {
   return n => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state % n; };
 }
 
+// 固定种子 UUID v4：让房间、玩家、战斗与卡牌实例在同一 seed 下完全可复现，
+// 从而固定状态与双方快照必须来自同一初始局面，可直接逐字段比对而不掩码。
+export function seededUuid(seed = 20260101) {
+  let state = (seed ^ 0x9e3779b9) >>> 0;
+  return () => {
+    let hex = '';
+    for (let i = 0; i < 4; i++) { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; hex += state.toString(16).padStart(8, '0'); }
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${'89ab'[parseInt(hex[16], 16) & 3]}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  };
+}
+
 export function fixture({ seed = 20260101, ...options } = {}) {
-  const game = new GameService({ botDelay: 1, rate: 100000, random: seededRandom(seed), ...options });
+  const game = new GameService({ botDelay: 1, rate: 100000, random: seededRandom(seed), uuid: seededUuid(seed), ...options });
   const client = () => {
     const messages = [];
     const c = game.register(msg => { assert.equal(validateServer(msg), true, JSON.stringify(validateServer.errors)); messages.push(msg); });

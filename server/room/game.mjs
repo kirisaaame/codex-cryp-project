@@ -7,14 +7,14 @@ const EMPTY = () => ({ hp: 0, max_hp: 0, energy: 0, block: 0, ended_turn: false,
 const SCENARIOS = new Set(['normal', 'duplicate_request', 'forged_value']);
 
 export class GameService {
-  constructor({ audit = () => {}, certificateProbe, botDelay = 600, rate = 20, budget = 8192, random = n => randomInt(n) } = {}) {
-    this.instance = randomUUID(); this.clients = new Map(); this.rooms = new Map(); this.records = new Map();
+  constructor({ audit = () => {}, certificateProbe, botDelay = 600, rate = 20, budget = 8192, random = n => randomInt(n), uuid = randomUUID } = {}) {
+    this.instance = uuid(); this.clients = new Map(); this.rooms = new Map(); this.records = new Map();
     this.audit = audit; this.certificateProbe = certificateProbe; this.botDelay = botDelay;
-    this.rate = rate; this.budget = budget; this.random = random; this.budgetUsed = new Map();
+    this.rate = rate; this.budget = budget; this.random = random; this.uuid = uuid; this.budgetUsed = new Map();
     this.timers = new Set(); this.processing = [];
   }
   register(send, close = () => {}, bot = false) {
-    const c = { id: randomUUID(), send, close, bot, hello: false, seq: 0, roomId: null, playerId: null, errors: 0,
+    const c = { id: this.uuid(), send, close, bot, hello: false, seq: 0, roomId: null, playerId: null, errors: 0,
       tokens: 40, refillAt: performance.now(), scenario: 'normal', runId: null, join: null };
     this.clients.set(c.id, c); return c;
   }
@@ -26,8 +26,8 @@ export class GameService {
     c.send({ protocol_version: 'web-demo/1', type, command_id: command.command_id, payload });
   }
   event(c, command, node, outcome = 'passed', code = null, sequence = 0) {
-    const id = randomUUID(); const room = this.rooms.get(c.roomId);
-    const event = { event_id: id, trace_id: command?.command_id ?? randomUUID(), source: 'server_runtime', producer: 'server',
+    const id = this.uuid(); const room = this.rooms.get(c.roomId);
+    const event = { event_id: id, trace_id: command?.command_id ?? this.uuid(), source: 'server_runtime', producer: 'server',
       node, outcome, sequence, room_id: room?.room_id ?? null, battle_id: room?.battle_id ?? null,
       command_id: command?.command_id ?? null, code, explanation_key: `${node}.${outcome}`, evidence_ref: id };
     this.audit({ timestamp: new Date().toISOString(), server_instance_id: this.instance, connection_id: c.id,
@@ -99,14 +99,14 @@ export class GameService {
       else if (m.type === 'StartBattle') {
         ensure(next.host_player_id === c.playerId, 'NOT_HOST'); ensure(next.phase === 'Waiting', 'INVALID_PHASE');
         ensure(next.players.length === 2 && next.players.every(p => p.ready && p.connected), 'NOT_READY');
-        startBattle(next, m, this.random); reason = 'battle_started';
+        startBattle(next, m, this.random, this.uuid); reason = 'battle_started';
       } else if (m.type === 'RestartBattle') {
         ensure(next.host_player_id === c.playerId, 'NOT_HOST'); ensure(['Victory', 'Defeat'].includes(next.phase), 'INVALID_PHASE');
         ensure(next.lobby_generation < 4294967295, 'INVALID_PHASE');
         next.phase = 'Waiting'; next.battle_id = null; next.round = null; next.enemy = null; next.log = []; next.lobby_generation++;
         for (const p of next.players) Object.assign(p, EMPTY(), { ready: p.bot }); reason = 'restarted';
       } else {
-        next = applyBattle(room, c.playerId, m, this.random); reason = m.type === 'PlayCard' ? 'card_played' : next.round !== room.round ? 'round_advanced' : 'turn_ended';
+        next = applyBattle(room, c.playerId, m, this.random, this.uuid); reason = m.type === 'PlayCard' ? 'card_played' : next.round !== room.round ? 'round_advanced' : 'turn_ended';
       }
       events.push(this.event(c, m, 'rule_check', 'passed', null, 3));
       if (!noop) next.revision++;
@@ -139,7 +139,7 @@ export class GameService {
     let room;
     if (m.payload.mode === 'create') {
       if (this.rooms.size >= 16) return reject('SERVER_BUSY');
-      room = { room_id: randomUUID(), revision: 0, lobby_generation: 1, phase: 'Waiting', battle_id: null, round: null,
+      room = { room_id: this.uuid(), revision: 0, lobby_generation: 1, phase: 'Waiting', battle_id: null, round: null,
         scenario: c.scenario, experiment_run_id: c.runId, players: [], host_player_id: null, enemy: null, log: [] };
       this.rooms.set(room.room_id, room); this.records.set(room.room_id, new Map());
     } else {
@@ -149,7 +149,7 @@ export class GameService {
       if (room.players.length >= 2) return reject('ROOM_FULL');
       if (room.phase !== 'Waiting') return reject('INVALID_PHASE');
     }
-    c.playerId = randomUUID(); c.roomId = room.room_id;
+    c.playerId = this.uuid(); c.roomId = room.room_id;
     room.players.push({ player_id: c.playerId, connection_id: c.id, seat: room.players.length + 1,
       display_name: m.payload.display_name, ready: false, connected: true, bot: c.bot, ...EMPTY() });
     room.host_player_id ??= c.playerId; room.revision++;
@@ -162,7 +162,7 @@ export class GameService {
   }
   command(c, type, payload = {}) {
     const room = this.rooms.get(c.roomId), battleScope = ['PlayCard', 'EndTurn', 'RestartBattle'].includes(type);
-    return { protocol_version: 1, command_id: randomUUID(), server_instance_id: this.instance, room_id: room?.room_id ?? null,
+    return { protocol_version: 1, command_id: this.uuid(), server_instance_id: this.instance, room_id: room?.room_id ?? null,
       battle_id: battleScope ? room?.battle_id ?? null : null, round: ['PlayCard', 'EndTurn'].includes(type) ? room?.round ?? null : null, type, payload };
   }
   control(c, m) {
@@ -179,7 +179,7 @@ export class GameService {
     }
     if (m.type !== 'QuickStart' || !SCENARIOS.has(m.scenario) || typeof m.display_name !== 'string'
       || [...m.display_name].length < 1 || [...m.display_name].length > 16 || /[\u0000-\u001f\u007f-\u009f]/u.test(m.display_name)) return this.protocolError(c, m, 'MALFORMED_MESSAGE', 'decode');
-    c.scenario = m.scenario; c.runId = m.scenario === 'normal' ? null : randomUUID();
+    c.scenario = m.scenario; c.runId = m.scenario === 'normal' ? null : this.uuid();
     this.handle(c, this.command(c, 'JoinRoom', { mode: 'create', target_room_id: null, display_name: m.display_name, experiment_run_id: c.runId }));
     if (!c.roomId) return this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'SERVER_BUSY' });
     const bot = this.register(() => {}, () => {}, true); bot.hello = true; bot.scenario = c.scenario; bot.runId = c.runId;
@@ -219,7 +219,7 @@ export class GameService {
     const survivors = room.players.filter(p => !p.bot && p.connected && this.clients.has(p.connection_id));
     if (!survivors.length) { this.removeRoom(room); return; }
     room.phase = ['PlayerPhase', 'Aborted'].includes(room.phase) ? 'Aborted' : 'Closed';
-    addLog(room, { command_id: randomUUID() }, 'aborted'); room.revision++;
+    addLog(room, { command_id: this.uuid() }, 'aborted', null, null, null, null, this.uuid); room.revision++;
     this.broadcast(room, null, room.phase === 'Aborted' ? 'aborted' : 'closed');
     const closeRoom = () => {
       if (!this.rooms.has(room.room_id)) return;
