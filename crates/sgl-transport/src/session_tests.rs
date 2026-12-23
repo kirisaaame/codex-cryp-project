@@ -2,7 +2,7 @@
 use super::*;
 use rustls::RootCertStore;
 use serde_json::{Value, json};
-use sgl_protocol::{Body, Request, Uuid};
+use sgl_protocol::{Action, Body, Request, Uuid};
 use std::pin::Pin;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -34,10 +34,27 @@ impl Handler for Mock {
     fn handle(&self, peer: &Peer, request: Request) {
         let id = request.id();
         self.0.send(Event::Request(peer.clone(), id)).unwrap();
-        peer.send(Some(id), busy()).unwrap();
+        match request {
+            Request::Game(c)
+                if matches!(
+                    c.action,
+                    Action::JoinRoom {
+                        target_room_id: Some(_),
+                        ..
+                    }
+                ) =>
+            {
+                // The mock actor completes admission asynchronously via Lab::admit.
+            }
+            Request::Game(c) if matches!(c.action, Action::LeaveRoom {}) => {
+                peer.send_and_finish(Some(id), busy()).unwrap();
+            }
+            _ => peer.send(Some(id), busy()).unwrap(),
+        }
     }
     fn disconnected(&self, ctx: ConnectionContext) {
-        self.0.send(Event::Closed(ctx)).unwrap();
+        println!("mock disconnected connection={}", ctx.connection_id);
+        let _ = self.0.send(Event::Closed(ctx));
     }
 }
 
@@ -71,14 +88,32 @@ async fn receive(rx: &mut wtransport::RecvStream, seq: u64, id: Uuid, code: &str
     m
 }
 
-#[tokio::test]
-async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()> {
-    timeout(Duration::from_secs(10), async {
+struct Streams {
+    connection: wtransport::Connection,
+    tx: wtransport::SendStream,
+    rx: wtransport::RecvStream,
+    ctx: ConnectionContext,
+}
+struct Lab {
+    port: u16,
+    client: Endpoint<wtransport::endpoint::endpoint_side::Client>,
+    seen: mpsc::UnboundedReceiver<Event>,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Lab {
+    fn start(port: u16) -> Result<Self> {
+        Self::start_on(port, &tokio::runtime::Handle::current())
+    }
+
+    fn start_on(port: u16, server_runtime: &tokio::runtime::Handle) -> Result<Self> {
         let identity = Identity::self_signed(["localhost"])?;
         let cert = CertificateDer::from(identity.certificate_chain().as_slice()[0].der().to_vec());
         let mut roots = RootCertStore::empty();
         roots.add(cert.clone())?;
-        let server = Server::bind_with(0, |addr| {
+        let server_scope = server_runtime.enter();
+        let server = Server::bind_with(port, |addr| {
             config_with_key(
                 addr,
                 Duration::from_secs(30),
@@ -87,41 +122,109 @@ async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()
             )
         })?;
         let port = server.port();
-        let (events, mut seen) = mpsc::unbounded_channel();
+        let (events, seen) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(server.serve(Mock(events), async {
             stopped.await?;
             Ok(())
         }));
+        drop(server_scope);
+        let mut transport = quinn::TransportConfig::default();
+        // Bound the receive window so a client not reading will block a real write.
+        transport.stream_receive_window(4096u32.into());
         let tls = wtransport::tls::client::build_default_tls_config(Arc::new(roots), None);
         let client = Endpoint::client(
             ClientConfig::builder()
                 .with_bind_address(([127, 0, 0, 1], 0).into())
-                .with_custom_tls(tls)
+                .with_custom_tls_and_transport(tls, transport)
                 .dns_resolver(Local(port))
                 .build(),
         )?;
-        let connect = || async {
-            let url = format!("https://localhost:{port}/game");
-            let c = client
-                .connect(
-                    ConnectOptions::builder(&url)
-                        .add_header("origin", ORIGIN)
-                        .build(),
-                )
-                .await?;
-            let (mut tx, mut rx) = c.open_bi().await?.await?;
-            let id = Uuid::new_v4();
-            frame::write(&mut tx, &example(0, id).to_string()).await?;
-            let ack = receive(&mut rx, 1, id, "HelloAck").await;
-            let ctx = ConnectionContext {
-                server_instance_id: serde_json::from_value(ack["server_instance_id"].clone())?,
-                connection_id: serde_json::from_value(ack["payload"]["connection_id"].clone())?,
-            };
-            Ok::<_, anyhow::Error>((c, tx, rx, ctx))
+
+        Ok(Self {
+            port,
+            client,
+            seen,
+            stop,
+            task,
+        })
+    }
+
+    async fn connect(&self) -> Result<Streams> {
+        let port = self.port;
+        let url = format!("https://localhost:{port}/game");
+        let c = self
+            .client
+            .connect(
+                ConnectOptions::builder(&url)
+                    .add_header("origin", ORIGIN)
+                    .build(),
+            )
+            .await?;
+        let (mut tx, mut rx) = c.open_bi().await?.await?;
+        let id = Uuid::new_v4();
+        frame::write(&mut tx, &example(0, id).to_string()).await?;
+        let ack = receive(&mut rx, 1, id, "HelloAck").await;
+        let ctx = ConnectionContext {
+            server_instance_id: serde_json::from_value(ack["server_instance_id"].clone())?,
+            connection_id: serde_json::from_value(ack["payload"]["connection_id"].clone())?,
         };
-        let ((a, mut at, mut ar, ac), (b, mut bt, mut br, bc)) =
-            tokio::try_join!(connect(), connect())?;
+
+        Ok(Streams {
+            connection: c,
+            tx,
+            rx,
+            ctx,
+        })
+    }
+
+    async fn admit(&mut self, streams: &mut Streams) -> Result<Peer> {
+        let peer = self.submit(streams, example(2, Uuid::new_v4())).await?;
+        // Confirm the binding without fabricating a JoinRoomResult.
+        peer.mark_joined()?;
+        Ok(peer)
+    }
+
+    async fn request(&mut self, streams: &mut Streams, seq: u64) -> Result<Peer> {
+        let id = Uuid::new_v4();
+        let peer = self.submit(streams, example(1, id)).await?;
+        receive(&mut streams.rx, seq, id, "SERVER_BUSY").await;
+        Ok(peer)
+    }
+
+    async fn submit(&mut self, streams: &mut Streams, mut command: Value) -> Result<Peer> {
+        let id: Uuid = serde_json::from_value(command["command_id"].clone())?;
+        command["server_instance_id"] = json!(streams.ctx.server_instance_id);
+        frame::write(&mut streams.tx, &command.to_string()).await?;
+        let Some(Event::Request(peer, got)) = self.seen.recv().await else {
+            panic!("expected request")
+        };
+        assert_eq!((peer.context(), got), (streams.ctx, id));
+        Ok(peer)
+    }
+
+    async fn closed(&mut self, ctx: ConnectionContext) {
+        assert!(matches!(self.seen.recv().await, Some(Event::Closed(c)) if c == ctx));
+    }
+
+    async fn shutdown(mut self) -> Result<()> {
+        self.stop.send(()).unwrap();
+        self.task.await??;
+        assert!(
+            self.seen.recv().await.is_none(),
+            "unexpected extra callback"
+        );
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        let mut lab = Lab::start(0)?;
+        let (first, second) = tokio::try_join!(lab.connect(), lab.connect())?;
+        let Streams { connection: a, tx: mut at, rx: mut ar, ctx: ac } = first;
+        let Streams { connection: b, tx: mut bt, rx: mut br, ctx: bc } = second;
         assert_ne!(ac.connection_id, bc.connection_id);
         assert_eq!(ac.server_instance_id, bc.server_instance_id);
         let join = |id| {
@@ -135,14 +238,14 @@ async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()
         let id = Uuid::new_v4();
         frame::write(&mut at, &join(id)).await?;
         receive(&mut ar, 3, id, "SERVER_BUSY").await;
-        let Some(Event::Request(pa, got)) = seen.recv().await else {
+        let Some(Event::Request(pa, got)) = lab.seen.recv().await else {
             panic!()
         };
         assert_eq!((pa.context(), got), (ac, id));
         // Same command ID on another connection is still a separate delivery.
         frame::write(&mut bt, &join(id)).await?;
         receive(&mut br, 2, id, "SERVER_BUSY").await;
-        let Some(Event::Request(pb, got)) = seen.recv().await else {
+        let Some(Event::Request(pb, got)) = lab.seen.recv().await else {
             panic!()
         };
         assert_eq!((pb.context(), got), (bc, id));
@@ -158,7 +261,7 @@ async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()
         assert_eq!(fatal["payload"]["fatal"], true);
         assert!(frame::read(&mut ar).await?.is_none());
         a.closed().await;
-        assert!(matches!(seen.recv().await, Some(Event::Closed(c)) if c == ac));
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == ac));
         assert_eq!(pa.send(Some(id), busy()), Err(SendError::Closed));
 
         let last = Uuid::new_v4();
@@ -168,22 +271,22 @@ async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()
         assert!(frame::read(&mut br).await?.is_none());
         b.closed().await;
         assert!(
-            matches!(seen.recv().await, Some(Event::Request(p,i)) if p.context() == bc && i == last)
+            matches!(lab.seen.recv().await, Some(Event::Request(p, i)) if p.context() == bc && i == last)
         );
-        assert!(matches!(seen.recv().await, Some(Event::Closed(c)) if c == bc));
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == bc));
 
-        let (extra, _tx, _rx, ctx) = connect().await?;
+        let Streams { connection: extra, tx: _tx, rx: _rx, ctx } = lab.connect().await?;
         let (mut illegal, _read) = extra.open_bi().await?.await?;
         let _ = frame::write(&mut illegal, &join(id)).await;
         extra.closed().await;
-        assert!(matches!(seen.recv().await, Some(Event::Closed(c)) if c == ctx));
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == ctx));
 
         // A retained room handle can finish an otherwise idle session. Its
         // clones cannot keep the writer alive or enqueue past the fatal reply.
-        let (idle, mut tx, mut rx, ctx) = connect().await?;
+        let Streams { connection: idle, mut tx, mut rx, ctx } = lab.connect().await?;
         frame::write(&mut tx, &join(id)).await?;
         receive(&mut rx, 2, id, "SERVER_BUSY").await;
-        let Some(Event::Request(peer, _)) = seen.recv().await else {
+        let Some(Event::Request(peer, _)) = lab.seen.recv().await else {
             panic!("missing handoff")
         };
         let fatal = Body::ProtocolError {
@@ -198,11 +301,201 @@ async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()
         assert_eq!(last["payload"]["fatal"], true);
         assert!(frame::read(&mut rx).await?.is_none());
         idle.closed().await;
-        assert!(matches!(seen.recv().await, Some(Event::Closed(c)) if c == ctx));
-        stop.send(()).unwrap();
-        task.await??;
-        assert!(seen.recv().await.is_none());
-        Ok(())
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == ctx));
+        lab.shutdown().await
     })
     .await?
+}
+
+#[tokio::test]
+async fn refresh_reconnect_stop_and_rebind() -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        let mut lab = Lab::start(0)?;
+        let port = lab.port;
+        let mut old = lab.connect().await?;
+        let stale = lab.admit(&mut old).await?;
+        old.connection.close(0u32.into(), b"refresh");
+        let mut new = lab.connect().await?;
+        lab.closed(old.ctx).await;
+        assert_eq!(stale.mark_joined(), Err(SendError::Closed));
+        assert_eq!(stale.send_and_finish(None, busy()), Err(SendError::Closed));
+        let peer = lab.admit(&mut new).await?;
+        assert_ne!(new.ctx, old.ctx);
+        lab.stop.send(()).unwrap();
+        lab.task.await??;
+        new.connection.closed().await;
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == new.ctx));
+        assert!(lab.seen.recv().await.is_none());
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        let mut restarted = Lab::start(port)?;
+        let next = restarted.connect().await?;
+        assert_ne!(next.ctx.server_instance_id, new.ctx.server_instance_id);
+        next.connection.close(0u32.into(), b"done");
+        restarted.closed(next.ctx).await;
+        restarted.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn leave_drains_one_last_reply_and_fin() -> Result<()> {
+    timeout(Duration::from_secs(4), async {
+        let mut lab = Lab::start(0)?;
+        let mut streams = lab.connect().await?;
+        let peer = lab.admit(&mut streams).await?;
+        let id = Uuid::new_v4();
+        let mut leave = example(14, id);
+        leave["server_instance_id"] = json!(streams.ctx.server_instance_id);
+        frame::write(&mut streams.tx, &leave.to_string()).await?;
+        // Stand-in for A's pending LeaveRoomResult encoder.
+        let reply = receive(&mut streams.rx, 2, id, "SERVER_BUSY").await;
+        assert_eq!(reply["payload"]["fatal"], false);
+        assert!(frame::read(&mut streams.rx).await?.is_none());
+        assert!(matches!(
+            lab.seen.recv().await,
+            Some(Event::Request(p, i)) if p.context() == streams.ctx && i == id
+        ));
+        lab.closed(streams.ctx).await;
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn full_output_and_stopped_reader_disconnect_once() -> Result<()> {
+    timeout(Duration::from_secs(4), async {
+        let mut lab = Lab::start(0)?;
+        let mut full = lab.connect().await?;
+        let peer = lab.admit(&mut full).await?;
+        // Current-thread runtime: no writer poll between these enqueues.
+        assert_eq!(frame::OUTPUT, 128);
+        for _ in 0..frame::OUTPUT {
+            peer.send(None, busy())?;
+        }
+        assert_eq!(peer.send(None, busy()), Err(SendError::Full));
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        lab.closed(full.ctx).await;
+        full.connection.closed().await;
+        let mut stopped = lab.connect().await?;
+        let peer = lab.admit(&mut stopped).await?;
+        stopped.rx.stop(1u32.into());
+        lab.closed(stopped.ctx).await;
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn blocked_network_write_times_out() -> Result<()> {
+    timeout(Duration::from_secs(9), async {
+        let mut lab = Lab::start(0)?;
+        let mut streams = lab.connect().await?;
+        let peer = lab.admit(&mut streams).await?;
+        let start = tokio::time::Instant::now();
+        for _ in 0..64 {
+            peer.send(None, busy())?;
+        }
+        lab.closed(streams.ctx).await;
+        println!("blocked_write_ms={}", start.elapsed().as_millis());
+        assert!(start.elapsed() >= frame::LIMIT);
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn no_hello_times_out_without_input() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let mut lab = Lab::start(0)?;
+        let url = format!("https://localhost:{}/game", lab.port);
+        let start = tokio::time::Instant::now();
+        let c = lab
+            .client
+            .connect(
+                ConnectOptions::builder(&url)
+                    .add_header("origin", ORIGIN)
+                    .build(),
+            )
+            .await?;
+        let (_tx, _rx) = c.open_bi().await?.await?;
+        c.closed().await;
+        println!("missing_hello_ms={}", start.elapsed().as_millis());
+        assert!(start.elapsed() >= frame::LIMIT);
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(_))));
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn rejected_join_does_not_extend_ten_second_deadline() -> Result<()> {
+    timeout(Duration::from_secs(13), async {
+        let mut lab = Lab::start(0)?;
+        let start = tokio::time::Instant::now();
+        let mut streams = lab.connect().await?;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let peer = lab.request(&mut streams, 2).await?;
+        lab.closed(streams.ctx).await;
+        println!("unjoined_ms={}", start.elapsed().as_millis());
+        assert!(start.elapsed() >= Duration::from_secs(10));
+        assert_eq!(peer.mark_joined(), Err(SendError::Closed));
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "31 second real-time QUIC keepalive check"]
+async fn joined_waits_over_thirty_seconds_then_exchanges_frames() -> Result<()> {
+    timeout(Duration::from_secs(40), async {
+        let mut lab = Lab::start(0)?;
+        let mut streams = lab.connect().await?;
+        let peer = lab.admit(&mut streams).await?;
+        let start = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        assert_eq!(
+            lab.request(&mut streams, 2).await?.context(),
+            peer.context()
+        );
+        println!(
+            "joined connection={} waited_ms={}",
+            streams.ctx.connection_id,
+            start.elapsed().as_millis()
+        );
+        streams.tx.finish().await?;
+        assert!(frame::read(&mut streams.rx).await?.is_none());
+        lab.closed(streams.ctx).await;
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[test]
+#[ignore = "real-time QUIC idle timeout with a silent client"]
+fn silent_peer_expires_despite_server_keepalive() -> Result<()> {
+    use tokio::runtime::Builder;
+    let server = Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let client = Builder::new_current_thread().enable_all().build()?;
+    let (mut lab, streams, peer) = client.block_on(async {
+        let mut lab = Lab::start_on(0, server.handle())?;
+        let mut streams = lab.connect().await?;
+        let peer = lab.admit(&mut streams).await?;
+        Ok::<_, anyhow::Error>((lab, streams, peer))
+    })?;
+    // Keep the client socket and streams alive but stop driving their runtime.
+    // No CONNECTION_CLOSE, FIN or acknowledgement reaches the running server.
+    server.block_on(async {
+        let start = tokio::time::Instant::now();
+        timeout(Duration::from_secs(42), lab.closed(streams.ctx)).await?;
+        println!("silent_peer_ms={}", start.elapsed().as_millis());
+        assert!(start.elapsed() >= Duration::from_secs(29));
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        lab.shutdown().await
+    })
 }

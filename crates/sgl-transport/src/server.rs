@@ -7,7 +7,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{task::JoinSet, time::timeout};
+use tokio::{
+    task::JoinSet,
+    time::{Instant, timeout, timeout_at},
+};
 use wtransport::{
     Connection, Endpoint, ServerConfig,
     endpoint::{IncomingSession, endpoint_side},
@@ -20,7 +23,7 @@ pub struct Server {
     v6: Endpoint<endpoint_side::Server>,
     port: u16,
     total: Option<Duration>,
-    after_hello: Option<Duration>,
+    join_limit: Duration,
 }
 
 impl Server {
@@ -42,7 +45,7 @@ impl Server {
             v6,
             port,
             total: None,
-            after_hello: None,
+            join_limit: Duration::from_secs(10),
         })
     }
 
@@ -53,7 +56,9 @@ impl Server {
     /// Only the short-lived S1–S3 probes use hard session deadlines.
     pub fn with_probe_limits(mut self, total: Duration, after_hello: Option<Duration>) -> Self {
         self.total = Some(total);
-        self.after_hello = after_hello;
+        if let Some(limit) = after_hello {
+            self.join_limit = limit;
+        }
         self
     }
 
@@ -64,11 +69,11 @@ impl Server {
     ) -> Result<()> {
         sgl_protocol::prepare();
         let instance = Uuid::new_v4();
-        let after_hello = self.after_hello;
+        let join_limit = self.join_limit;
         let handler = Arc::new(handler);
         self.serve_connections(
             move |connection, number| {
-                session::run(connection, instance, number, handler.clone(), after_hello)
+                session::run(connection, instance, number, handler.clone(), join_limit)
             },
             stop,
         )
@@ -99,10 +104,13 @@ impl Server {
         let mut next = 0_u64;
 
         tokio::pin!(stop);
-        loop {
+        let result = loop {
             let incoming = tokio::select! {
-                result = &mut stop => { result?; break; }
-                Some(result) = tasks.join_next() => { result?; continue; }
+                result = &mut stop => break result,
+                Some(result) = tasks.join_next() => {
+                    if let Err(err) = result { break Err(err.into()); }
+                    continue;
+                }
                 incoming = v4.accept() => incoming,
                 incoming = v6.accept() => incoming,
             };
@@ -126,7 +134,7 @@ impl Server {
                 }
                 println!("session={session} event=closed");
             });
-        }
+        };
         v4.close(0u32.into(), b"shutdown");
         v6.close(0u32.into(), b"shutdown");
         tasks.shutdown().await;
@@ -135,7 +143,7 @@ impl Server {
         })
         .await?;
         println!("event=stopped");
-        Ok(())
+        result
     }
 }
 
@@ -154,7 +162,8 @@ where
         incoming.remote_address()
     );
     // IncomingSession awaits Quinn's completed handshake; never enter 0-RTT.
-    let request = timeout(LIMIT, incoming).await??;
+    let deadline = Instant::now() + LIMIT;
+    let request = timeout_at(deadline, incoming).await??;
     if !allowed(port, request.authority(), request.path(), request.origin()) {
         let field = if request.origin() != Some(crate::ORIGIN) {
             "origin"
@@ -164,10 +173,10 @@ where
             "authority"
         };
         println!("session={session} event=rejected field={field}");
-        request.forbidden().await;
+        timeout_at(deadline, request.forbidden()).await?;
         return Ok(());
     }
-    let connection = timeout(LIMIT, request.accept()).await??;
+    let connection = timeout_at(deadline, request.accept()).await??;
     ensure!(
         connection.handshake_data().alpn() == Some(b"h3"),
         "unexpected ALPN"

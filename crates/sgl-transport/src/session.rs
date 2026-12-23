@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, watch},
     time::{Instant, sleep_until, timeout, timeout_at},
 };
-use wtransport::{Connection, RecvStream, SendStream};
+use wtransport::{Connection, SendStream};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnectionContext {
@@ -37,10 +37,21 @@ impl std::fmt::Display for SendError {
 }
 impl std::error::Error for SendError {}
 
+// The handshake has its own deadline in server::accept. After admission
+// only the room owner can cancel the fixed join deadline.
+#[derive(Clone, Copy)]
+enum Phase {
+    WaitingHello(Instant),
+    WaitingJoin(Instant),
+    Joined,
+    Draining,
+    Failed,
+}
+
 type Outgoing = (Option<Uuid>, Body);
 struct Outbox {
     output: mpsc::Sender<Outgoing>,
-    stop: oneshot::Sender<Result<()>>,
+    phase: watch::Sender<Phase>,
 }
 
 #[derive(Clone)]
@@ -54,11 +65,36 @@ impl Peer {
         self.context
     }
 
+    /// Call after the room has committed this connection's binding. A request
+    /// by itself (even a valid JoinRoom) must not disable the deadline.
+    pub fn mark_joined(&self) -> Result<(), SendError> {
+        let slot = self.outbox.lock().unwrap();
+        let outbox = slot.as_ref().ok_or(SendError::Closed)?;
+        let phase = *outbox.phase.borrow();
+        match phase {
+            Phase::WaitingJoin(until) if Instant::now() < until => {
+                outbox.phase.send_replace(Phase::Joined);
+                Ok(())
+            }
+            Phase::Joined => Ok(()),
+            _ => Err(SendError::Closed),
+        }
+    }
+
     /// Atomic with respect to fatal replies and close. Success means queued only.
     pub fn send(&self, command_id: Option<Uuid>, body: Body) -> Result<(), SendError> {
+        let fatal = matches!(body, Body::ProtocolError { fatal: true, .. });
+        self.enqueue(command_id, body, fatal)
+    }
+
+    /// Queue the final receipt (e.g. after LeaveRoom) and seal all peer handles.
+    pub fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> Result<(), SendError> {
+        self.enqueue(command_id, body, true)
+    }
+
+    fn enqueue(&self, command_id: Option<Uuid>, body: Body, finish: bool) -> Result<(), SendError> {
         let mut slot = self.outbox.lock().unwrap();
         let outbox = slot.as_ref().ok_or(SendError::Closed)?;
-        let fatal = matches!(body, Body::ProtocolError { fatal: true, .. });
         let result = outbox
             .output
             .try_send((command_id, body))
@@ -66,12 +102,12 @@ impl Peer {
                 mpsc::error::TrySendError::Full(_) => SendError::Full,
                 mpsc::error::TrySendError::Closed(_) => SendError::Closed,
             });
-        if fatal || result.is_err() {
+        if finish || result.is_err() {
             let outbox = slot.take().unwrap();
-            let _ = outbox.stop.send(if result.is_ok() {
-                Ok(())
+            outbox.phase.send_replace(if result.is_ok() {
+                Phase::Draining
             } else {
-                Err(anyhow::anyhow!("output unavailable"))
+                Phase::Failed
             });
         }
         result
@@ -103,15 +139,19 @@ fn error(code: &'static str, stage: &'static str, fatal: bool) -> Body {
 }
 
 impl Session {
-    fn dispatch(&self, req: Request, hello: &mut bool) -> Result<()> {
+    fn dispatch(&self, req: Request, waiting_hello: bool, join_limit: Duration) -> Result<()> {
         let id = req.id();
         let ctx = self.peer.context;
         let body = match req {
             Request::Game(c) if matches!(c.action, Action::Hello { .. }) => {
-                if *hello {
+                if !waiting_hello {
                     error("UNEXPECTED_MESSAGE", "session", false)
                 } else {
-                    *hello = true;
+                    let slot = self.peer.outbox.lock().unwrap();
+                    let outbox = slot.as_ref().ok_or(SendError::Closed)?;
+                    outbox
+                        .phase
+                        .send_replace(Phase::WaitingJoin(Instant::now() + join_limit));
                     Body::HelloAck {
                         connection_id: ctx.connection_id,
                         ruleset_version: "coop-demo-v1",
@@ -120,7 +160,7 @@ impl Session {
                     }
                 }
             }
-            _ if !*hello => error("HELLO_REQUIRED", "session", true),
+            _ if waiting_hello => error("HELLO_REQUIRED", "session", true),
             Request::Game(c) if c.server_instance_id != Some(ctx.server_instance_id) => {
                 error("INSTANCE_MISMATCH", "session", false)
             }
@@ -136,19 +176,28 @@ impl Session {
     async fn process(
         &self,
         mut input: mpsc::Receiver<(String, bool)>,
-        mut stopped: oneshot::Receiver<Result<()>>,
-        first: Instant,
-        after_hello: Option<Duration>,
+        mut phase: watch::Receiver<Phase>,
+        join_limit: Duration,
     ) -> Result<()> {
-        let mut deadline = Some(first);
-        let mut hello = false;
         let mut errors = 0;
         loop {
-            // A fatal reply (even from another task) must be the last one.
+            let current = *phase.borrow_and_update();
+            let deadline = match current {
+                Phase::WaitingHello(t) | Phase::WaitingJoin(t) => Some(t),
+                Phase::Joined => None,
+                Phase::Draining => return Ok(()),
+                Phase::Failed => bail!("output unavailable"),
+            };
+            // Room callbacks may arrive on another task while recv is idle.
             let next = tokio::select! {
                 biased;
-                result = &mut stopped => return result?,
-                _ = sleep_until(deadline.unwrap_or(first)), if deadline.is_some() => bail!("session deadline"),
+                changed = phase.changed() => { changed?; continue; }
+                _ = async {
+                    match deadline {
+                        Some(t) => sleep_until(t).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => bail!("session deadline"),
                 next = input.recv() => next,
             };
             let Some((text, limited)) = next else {
@@ -161,11 +210,7 @@ impl Session {
                 match protocol::decode(&text) {
                     Ok(req) => {
                         errors = 0;
-                        let greeted = hello;
-                        self.dispatch(req, &mut hello)?;
-                        if !greeted && hello {
-                            deadline = after_hello.map(|d| Instant::now() + d);
-                        }
+                        self.dispatch(req, matches!(current, Phase::WaitingHello(_)), join_limit)?;
                     }
                     Err(fault) => {
                         errors += 1;
@@ -211,7 +256,7 @@ impl Rate {
 }
 
 async fn read_loop(
-    rx: &mut RecvStream,
+    rx: &mut (impl tokio::io::AsyncRead + Unpin),
     input: mpsc::Sender<(String, bool)>,
     session: u64,
 ) -> Result<()> {
@@ -246,7 +291,16 @@ async fn write_loop(
     session: u64,
 ) -> Result<()> {
     let mut seq = 0;
-    while let Some((command_id, body)) = output.recv().await {
+    loop {
+        // STOP_SENDING must end even a joined session with no pending writes.
+        let next = tokio::select! {
+            biased;
+            err = tx.stopped() => return Err(err.into()),
+            item = output.recv() => item,
+        };
+        let Some((command_id, body)) = next else {
+            break;
+        };
         seq += 1;
         let (code, fatal) = match body {
             Body::HelloAck { .. } => ("HelloAck", false),
@@ -277,21 +331,21 @@ pub(crate) fn run(
     instance: Uuid,
     session: u64,
     handler: Arc<dyn Handler>,
-    after_hello: Option<Duration>,
+    join_limit: Duration,
 ) -> impl Future<Output = Result<()>> {
     let context = ConnectionContext {
         server_instance_id: instance,
         connection_id: Uuid::new_v4(),
     };
     let (output, recv) = mpsc::channel(frame::OUTPUT);
-    let (stop, stopped) = oneshot::channel();
+    let deadline = Instant::now() + LIMIT;
+    let (phase, state) = watch::channel(Phase::WaitingHello(deadline));
     let peer = Peer {
         context,
-        outbox: Arc::new(Mutex::new(Some(Outbox { output, stop }))),
+        outbox: Arc::new(Mutex::new(Some(Outbox { output, phase }))),
     };
     let live = Session { peer, handler };
     async move {
-        let deadline = Instant::now() + LIMIT;
         let (tx, mut rx) = timeout_at(deadline, conn.accept_bi()).await??;
         ensure!(!rx.quic_stream().is_0rtt(), "early stream");
         println!(
@@ -302,7 +356,7 @@ pub(crate) fn run(
         // Retain rx until the writer has acknowledged FIN. Dropping it while
         // draining a fatal reply sends STOP_SENDING too early for Firefox.
         let process = async {
-            let dispatch = live.process(input, stopped, deadline, after_hello);
+            let dispatch = live.process(input, state, join_limit);
             tokio::pin!(dispatch);
             tokio::select! {
                 result = read_loop(&mut rx, send, session) => { result?; dispatch.await? }
@@ -329,6 +383,24 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn full_input_pauses_reader_and_preserves_fifo_and_rate_decisions() {
+        let (send, mut input) = mpsc::channel(frame::INPUT);
+        let mut bytes = Vec::new();
+        for n in 0..=frame::INPUT {
+            frame::write(&mut bytes, &n.to_string()).await.unwrap();
+        }
+        let task = tokio::spawn(async move { read_loop(&mut bytes.as_slice(), send, 1).await });
+        tokio::task::yield_now().await;
+        assert_eq!(input.len(), 64);
+        assert!(!task.is_finished());
+        for n in 0..=frame::INPUT {
+            assert_eq!(input.recv().await, Some((n.to_string(), n >= 40)));
+        }
+        task.await.unwrap().unwrap();
+        assert!(input.recv().await.is_none());
+    }
     #[test]
     fn burst_refill_and_sustained_overload() {
         let now = Instant::now();

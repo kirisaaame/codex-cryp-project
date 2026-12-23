@@ -34,7 +34,7 @@ async function fixture(t) {
   await connected;
   received.length = 0;
   t.after(() => session.disconnect());
-  return { session, received, errors, activity, deliver, reply, sent, closed: () => closed };
+  return { session, received, errors, activity, deliver, reply, sent, closed: () => closed, events: () => events };
 }
 
 async function expire(t, session, req) {
@@ -80,9 +80,43 @@ test('a late command verdict clears only its own uncertain state without resendi
   assert.equal(f.received.length, 0);
   assert.equal(f.activity.at(-1).uncertain, play);
   f.reply('play_applied', play.command_id);
+  f.reply('play_applied', play.command_id);
+  assert.equal(f.received.length, 1);
+  assert.deepEqual(f.sent.map(m => m.type), ['Hello', 'PlayCard']);
   assert.equal(f.received[0].req, play);
   assert.deepEqual(f.activity.at(-1), { busy: false, uncertain: null });
   assert.equal(f.closed(), 0);
+});
+
+test('refresh drops pending and uncertain actions and ignores the old connection after reconnect', async t => {
+  const f = await fixture(t);
+  const old = f.events();
+  const play = f.session.command('PlayCard');
+  await expire(t, f.session, play);
+  const end = f.session.command('EndTurn');
+  const rejected = assert.rejects(f.session.request(end), /连接已结束/);
+  old.onClose();
+  await rejected;
+  assert.deepEqual(f.activity.at(-1), { busy: false, uncertain: null });
+  const connected = f.session.connect();
+  await new Promise(setImmediate);
+  f.reply('hello_ack', f.sent.at(-1).command_id, { message_seq: 1 });
+  await connected;
+  const join = f.session.command('JoinRoom');
+  const current = f.session.request(join);
+  old.onClose();
+  old.onText('invalid');
+  f.reply('play_applied', play.command_id);
+  f.reply('play_applied', end.command_id);
+  assert.equal(f.activity.at(-1).busy, true);
+  f.reply('join_applied', join.command_id);
+  assert.equal((await current).type, 'JoinRoomResult');
+  t.mock.timers.tick(15000);
+  assert.deepEqual(f.activity.at(-1), { busy: false, uncertain: null });
+  assert.deepEqual(f.sent.map(m => m.type), ['Hello', 'PlayCard', 'EndTurn', 'Hello', 'JoinRoom']);
+  assert.deepEqual(f.received.map(e => e.m.type), ['HelloAck', 'JoinRoomResult']);
+  assert.equal(f.closed(), 1);
+  assert.deepEqual(f.errors, []);
 });
 
 test('expired controls are bounded per connection and cleared on reconnect', async t => {
