@@ -17,6 +17,22 @@ npm run quic:test
 
 最后一条命令自动执行 JS 与 Rust 测试、构建、启动双端、浏览器验收并关闭服务。运行前请先退出占用 TCP 3000 的旧 Demo 或手动启动的原型。Rust 需要 UDP 4433。两个服务都只绑定 `127.0.0.1` 和 `::1`。测试不会结束外部进程。工具默认从仓库的 `.browser-cache` 查找 Firefox，也尊重显式指定的 `PLAYWRIGHT_BROWSERS_PATH`。
 
+## B-02 纯静态 HTTPS
+
+完成首次准备后，在根目录运行 `npm run quic:static`。它先检查证书和静态资源，再自动启动静态 HTTPS、Rust 帧原型和临时 Firefox。验收会关闭自己启动的服务。先留出 TCP 3000 和 UDP 4433，避免与 `npm start`、`quic:page` 或手动原型同时运行。成功时退出码为 0，`artifacts/quic/B02-<UUID>/evidence.jsonl` 末条为 `"result":"passed"`。
+
+手动复验时在三个终端各运行一条命令，等前两个服务就绪后启动第三个。
+
+```powershell
+npm run start:static
+npm run quic:frames
+npm run quic:browser -- --frames
+```
+
+在 [验证页](https://localhost:3000/frames)点击「验证会话」，应依次看到 `HelloAck`、`UNKNOWN_FIELD` 和 `SERVER_BUSY`。只在第二个终端按 Ctrl+C，刷新验证页仍应成功，再次验证应失败且无回执。关闭测试窗口，再用 Ctrl+C 停止静态服务。
+
+[首页](https://localhost:3000/)提供现有游戏资源，仍会调用不存在的 `/api/health` 并显示 WSS 标签。静态入口不提供游戏或 TLS 探针，现阶段请用 `/frames` 核对 QUIC。详见 [B-02 验证与 D 接入说明](../../docs/progress/B-02-纯静态HTTPS服务.md)。
+
 ## S3 应用帧验收
 
 端点与帧会话已提取到 [sgl-transport](../../crates/sgl-transport/README.md)。独立验证 B-01 可运行 `cargo test -p sgl-transport --locked session_tests -- --nocapture`，使用动态回环端口、临时证书和模拟业务处理器。

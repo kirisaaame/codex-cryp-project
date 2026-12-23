@@ -3,9 +3,11 @@ import { join } from 'node:path';
 import { harness } from './harness.mjs';
 import { withFirefox } from './firefox.mjs';
 import { origin, serve } from './serve.mjs';
+import { serveStatic } from '../../server/static.mjs';
 
-const { run, startRust, log, until } = harness('S03');
-const close = await serve();
+const staticMode = process.argv.includes('--static');
+const { run, startRust, log, until } = harness(staticMode ? 'B02' : 'S03');
+const close = await (staticMode ? serveStatic() : serve());
 let rust;
 try {
   rust = await startRust('frames');
@@ -14,8 +16,27 @@ try {
     const errors = [], sockets = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('websocket', socket => sockets.push(socket.url()));
+    if (staticMode) {
+      // Observe legacy dependencies without requiring the game UI to keep them after S6.
+      let health = null;
+      page.on('response', response => {
+        if (response.url() === origin + '/api/health') health = response.status();
+      });
+      assert.equal((await page.goto(origin)).status(), 200);
+      await page.locator('[data-hydrated]').first().waitFor({ state: 'attached', timeout: 5000 });
+      log('browser', { title: await page.title(), health, transportTag: await page.locator('#transport-tag').textContent() });
+    }
+    const schemas = new Set(), warnings = [];
+    page.on('response', response => {
+      if (response.ok() && response.url().endsWith('.schema.json')) schemas.add(new URL(response.url()).pathname);
+    });
+    page.on('console', msg => {
+      if (['error', 'warning'].includes(msg.type())) warnings.push(msg.type());
+    });
     await page.goto(origin + '/frames');
-    log('browser', { version: browser.version(), origin, node: process.version });
+    assert.equal(page.url(), origin + '/frames');
+    assert.match(await page.title(), /应用帧验证/);
+    log('browser', { version: browser.version(), origin, node: process.version, viewport: page.viewportSize() });
     const button = page.getByRole('button');
     const status = page.getByRole('status');
     await page.locator('#name').fill('星河😀');
@@ -31,7 +52,8 @@ try {
     }
     await verifySession('ok');
     const rows = await page.locator('tbody tr').allTextContents();
-    log('browser', { rows, status: await status.textContent(), errors });
+    log('browser', { rows, status: await status.textContent(), errors, schemas: [...schemas], warnings });
+    assert.deepEqual([...schemas].sort(), ['/protocol/server-message.schema.json', '/protocol/web-control.schema.json']);
     assert.deepEqual(rows, ['1HelloHelloAck', '2JoinRoomUNKNOWN_FIELD', '3JoinRoomSERVER_BUSY']);
     await page.screenshot({ path: join(run, 'frames.png') });
     await until(() => rust.lines.some(l => l.includes('session=1 event=closed')), 'session close');
@@ -121,11 +143,12 @@ try {
     assert.ok(rust.lines.some(l => l.includes('event=rejected field=second_bi')));
     await rust.stop();
     rust = null;
+    if (staticMode) assert.equal((await page.reload()).status(), 200);
     await verifySession('error');
     assert.deepEqual(await page.locator('tbody tr').allTextContents(), []);
     assert.deepEqual(sockets, []);
     assert.deepEqual(errors, []);
-    log('browser', { offline: await status.textContent(), sockets, errors });
+    log('browser', { offline: await status.textContent(), sockets, errors, warnings });
   });
 } finally {
   try { await rust?.stop(); } finally { await close(); }

@@ -1,34 +1,13 @@
 import http from 'node:http';
 import https from 'node:https';
-import { readFile, stat, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { createWriteStream, readFileSync } from 'node:fs';
-import { resolve, join, extname, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { requestPath, serveAsset } from './assets.mjs';
 import { attachWebSocket } from './transport/websocket.mjs';
 import { GameService } from './room/game.mjs';
 import { createTlsLab } from './security/tls-lab.mjs';
-
-const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
-const publicRoot = resolve(webRoot, 'public');
-const sharedAssets = new Map([
-  ['/shared/cards.mjs', new URL('../shared/cards.mjs', import.meta.url)],
-  ['/protocol/schema.mjs', new URL('../protocol/schema.mjs', import.meta.url)],
-  ['/protocol/strict.mjs', new URL('../protocol/strict.mjs', import.meta.url)],
-  ['/protocol/web-control.schema.json', new URL('../protocol/web-control.schema.json', import.meta.url)],
-  ['/protocol/server-message.schema.json', new URL('../protocol/server-message.schema.json', import.meta.url)],
-]);
-
-// Serve browser modules without exposing the repository or the server-side protocol decoder.
-function assetPath(path) {
-  if (sharedAssets.has(path)) return fileURLToPath(sharedAssets.get(path));
-  if (/^\/(game|transport|visualization)\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(path)) {
-    return resolve(webRoot, `.${path}`);
-  }
-  const file = resolve(publicRoot, `.${path === '/' ? '/index.html' : path}`);
-  return file.startsWith(publicRoot + sep) ? file : null;
-}
-
-const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 export async function createApp({ port = 3000, auditPath = null, lab = true, botDelay = 600, rate = 20, tlsConfig = null } = {}) {
   const tlsLab = lab ? await createTlsLab() : null;
@@ -48,21 +27,15 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'");
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
-    let path;
-    try { path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch { res.writeHead(400); res.end(); return; }
+    const path = requestPath(req, res);
+    if (path === null) return;
     if (path === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ status: 'ok', protocol: 'web-demo/1', rooms: game.rooms.size,
         connections: [...game.clients.values()].filter(c => !c.bot).length, tls_lab: Boolean(tlsLab),
         transport: tlsConfig ? 'wss' : 'ws', audit_available: Boolean(log) && !auditFailed })); return;
     }
-    const asset = assetPath(path);
-    if (!asset) { res.writeHead(403); res.end(); return; }
-    try {
-      if (!(await stat(asset)).isFile() || !mime[extname(asset)]) throw new Error('not found');
-      const body = await readFile(asset);
-      res.writeHead(200, { 'Content-Type': mime[extname(asset)], 'Content-Length': body.length, 'Cache-Control': 'no-cache' }); res.end(req.method === 'HEAD' ? undefined : body);
-    } catch { res.writeHead(404); res.end('Not found'); }
+    return serveAsset(req, res, path);
   };
   const server = tlsConfig ? https.createServer({ ...tlsConfig, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' }, handler) : http.createServer(handler);
   const sockets = new Set();
