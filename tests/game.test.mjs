@@ -1,42 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import Ajv from 'ajv/dist/2020.js';
-import { GameService } from '../server/room/game.mjs';
 import { decode, parseStrict } from '../protocol/request.mjs';
 import { applyBattle, snapshot } from '../server/game/domain.mjs';
 import { matches } from '../protocol/schema.mjs';
-
-const load = path => JSON.parse(readFileSync(new URL(path, import.meta.url)));
-const serverSchema = load('../protocol/server-message.schema.json');
-const validateServer = new Ajv({ strict: false, allErrors: true }).compile(serverSchema);
-function fixture(options = {}) {
-  const game = new GameService({ botDelay: 1, rate: 100000, ...options });
-  const client = () => {
-    const messages = [];
-    const c = game.register(msg => { assert.equal(validateServer(msg), true, JSON.stringify(validateServer.errors)); messages.push(msg); });
-    c.messages = messages;
-    game.receive(c, JSON.stringify({ ...game.command(c, 'Hello', { client_version: 'test' }), server_instance_id: null }));
-    return c;
-  };
-  const a = client(), b = client();
-  const send = (c, type, payload = {}, overrides = {}) => { const m = { ...game.command(c, type, payload), ...overrides }; game.receive(c, JSON.stringify(m)); return { command: m, reply: c.messages.at(-1) }; };
-  send(a, 'JoinRoom', { mode: 'create', target_room_id: null, display_name: '甲', experiment_run_id: null });
-  send(b, 'JoinRoom', { mode: 'join', target_room_id: a.roomId, display_name: '乙', experiment_run_id: null });
-  send(a, 'SetReady', { ready: true, lobby_generation: 1 }); send(b, 'SetReady', { ready: true, lobby_generation: 1 });
-  const start = send(a, 'StartBattle', { lobby_generation: 1 });
-  const room = () => game.rooms.get(a.roomId);
-  const arrange = (c, type = 'spark_strike') => {
-    const player = room().players.find(x => x.player_id === c.playerId);
-    const cards = [...player.hand, ...player.draw, ...player.discard];
-    const card = cards.find(x => x.definition_id === type);
-    player.hand = [card, ...cards.filter(x => x !== card).slice(0, 4)];
-    player.draw = cards.filter(x => !player.hand.includes(x)); player.discard = []; return card;
-  };
-  const play = (c, card, overrides = {}) => send(c, 'PlayCard', { card_instance_id: card.card_instance_id, target: { kind: 'enemy', entity_id: room().enemy.entity_id } }, overrides);
-  return { game, a, b, send, room, arrange, play, start, client };
-}
+import { fixture, load, serverSchema, validateServer } from './fixtures.mjs';
 
 test('all documented request fixtures and browser response validator match JSON contracts', () => {
   for (const c of load('../protocol/examples.json').examples) assert.equal(!decode(JSON.stringify(c.message)).error, c.expected_schema_valid, c.name);
