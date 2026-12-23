@@ -6,6 +6,11 @@ pub struct NoRooms;
 
 impl Handler for NoRooms {
     fn handle(&self, peer: &Peer, request: Request) {
+        println!(
+            "event=handled connection_id={} command_id={}",
+            peer.context().connection_id,
+            request.id()
+        );
         let code = match &request {
             Request::Game(c) if !matches!(c.action, Action::JoinRoom { .. }) => "NOT_JOINED",
             _ => "SERVER_BUSY",
@@ -22,5 +27,7 @@ impl Handler for NoRooms {
         );
     }
 
-    fn disconnected(&self, _: ConnectionContext) {}
+    fn disconnected(&self, context: ConnectionContext) {
+        println!("event=disconnected connection_id={}", context.connection_id);
+    }
 }

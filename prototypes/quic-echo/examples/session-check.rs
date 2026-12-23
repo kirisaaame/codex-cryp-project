@@ -1,5 +1,7 @@
 // Same validated client and ticket cache for both attempts. No 0-RTT API.
+mod common;
 use anyhow::{Result, ensure};
+use common::{URL, endpoint, request};
 use rustls::{
     NamedGroup, RootCertStore,
     client::{
@@ -9,15 +11,8 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, pem::PemObject},
 };
 use sgl_transport::ORIGIN;
-use std::{pin::Pin, sync::Arc, time::Duration};
-use wtransport::{
-    ClientConfig, Endpoint,
-    config::{DnsLookupFuture, DnsResolver},
-    endpoint::ConnectOptions,
-    proto::session::SessionRequest,
-};
-
-const URL: &str = "https://localhost:4433/game";
+use std::{sync::Arc, time::Duration};
+use wtransport::proto::session::SessionRequest;
 
 // Delegate storage to rustls. Inspect only the public early-data limit on the
 // ticket actually retrieved for a subsequent handshake.
@@ -51,15 +46,6 @@ impl ClientSessionStore for ObservedCache {
         Some(value)
     }
 }
-#[derive(Debug)]
-struct Local;
-
-impl DnsResolver for Local {
-    fn resolve(&self, host: &str) -> Pin<Box<dyn DnsLookupFuture>> {
-        assert_eq!(host, "localhost:4433");
-        Box::pin(async { Ok(Some(([127, 0, 0, 1], 4433).into())) })
-    }
-}
 
 async fn check() -> Result<()> {
     let mut ca = RootCertStore::empty();
@@ -67,19 +53,8 @@ async fn check() -> Result<()> {
         "local-data/certs/quic-s2/trusted/ca.pem",
     )?)?;
     let mut tls = wtransport::tls::client::build_default_tls_config(Arc::new(ca.clone()), None);
-    tls.enable_early_data = false;
     tls.resumption = Resumption::store(Arc::new(ObservedCache(ClientSessionMemoryCache::new(8))));
-    let config = ClientConfig::builder()
-        .with_bind_address(([127, 0, 0, 1], 0).into())
-        .with_custom_tls(tls)
-        .dns_resolver(Local)
-        .build();
-    let client = Endpoint::client(config)?;
-    let request = || {
-        ConnectOptions::builder(URL)
-            .add_header("origin", ORIGIN)
-            .build()
-    };
+    let client = endpoint(tls, Default::default())?;
     for id in [3101_u32, 3102] {
         let c = client.connect(request()).await?;
         let (mut write, mut read) = c.open_bi().await?.await?;
@@ -142,13 +117,7 @@ async fn check() -> Result<()> {
         .with_root_certificates(ca)
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
-    let restricted = Endpoint::client(
-        ClientConfig::builder()
-            .with_bind_address(([127, 0, 0, 1], 0).into())
-            .with_custom_tls(tls)
-            .dns_resolver(Local)
-            .build(),
-    )?;
+    let restricted = endpoint(tls, Default::default())?;
     ensure!(
         restricted.connect(request()).await.is_err(),
         "AES128-only offer unexpectedly accepted"

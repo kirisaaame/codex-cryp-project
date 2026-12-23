@@ -318,7 +318,12 @@ async fn write_loop(
             "session={session} event=queued seq={seq} code={code} fatal={fatal} id={}",
             command_id.map_or_else(|| "null".into(), |id| id.to_string())
         );
-        frame::write(&mut tx, &text).await?;
+        if let Err(error) = frame::write(&mut tx, &text).await {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                println!("session={session} event=write_timeout seq={seq}");
+            }
+            return Err(error.into());
+        }
     }
     timeout(LIMIT, tx.finish()).await??;
     Ok(())

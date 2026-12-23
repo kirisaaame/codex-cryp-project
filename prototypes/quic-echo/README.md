@@ -33,6 +33,14 @@ npm run quic:browser -- --frames
 
 [首页](https://localhost:3000/)提供现有游戏资源，仍会调用不存在的 `/api/health` 并显示 WSS 标签。静态入口不提供游戏或 TLS 探针，现阶段请用 `/frames` 核对 QUIC。详见 [B-02 验证与 D 接入说明](../../docs/progress/B-02-纯静态HTTPS服务.md)。
 
+## B-03 双客户端无头测试
+
+在仓库根目录运行 `npm run quic:dual`。需要 Node.js、OpenSSL 和 Rust 工具链，首次准备可跳过 Firefox 安装。先释放 UDP 4433。此命令检查本地证书，构建并启动 Rust 帧原型和原生客户端，运行结束后停止自己启动的服务。无需启动 HTTPS、浏览器或旧 WS 游戏。
+
+每轮依次运行两组独立客户端。第一组并发 Hello，使用相同命令编号发送不同请求，再按固定顺序重放四条请求，最后关闭一端并检查另一端。第二组让慢端停止读回执，正常端在阻塞期间及慢端断开后各发送一次。慢端预期出现一次 `event=write_timeout` 和连接错误。未出现写超时或正常端同时失联均判失败。
+
+通过条件为退出码 0 且 `artifacts/quic/B03-<UUID>/evidence.jsonl` 末条含 `"result":"passed"`。用 `connection_id` 关联 `client.jsonl` 和 `rust.jsonl`，再按 `command_id`、本地 `attempt_id` 和连接内 `message_seq` 核对。当前使用 `NoRooms` 模拟处理器，`SERVER_BUSY` 和 `NOT_JOINED` 为预期回执。真实房间接入见 [B-03 记录](../../docs/progress/B-03-双客户端无头测试.md)。
+
 ## S3 应用帧验收
 
 端点与帧会话已提取到 [sgl-transport](../../crates/sgl-transport/README.md)。独立验证 B-01 可运行 `cargo test -p sgl-transport --locked session_tests -- --nocapture`，使用动态回环端口、临时证书和模拟业务处理器。
