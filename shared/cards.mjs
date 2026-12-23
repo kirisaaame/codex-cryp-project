@@ -6,6 +6,7 @@ export const CARDS = Object.freeze({
   heavy_pulse: { name: '重脉冲', subtitle: 'HEAVY PULSE', cost: 2, kind: 'attack', amount: 11, copies: 1, description: '对敌人造成 11 点伤害。', flavor: '积蓄，然后击穿沉默。', icon: 'pulse' },
 });
 export const ERROR_TEXT = {
+  FRAME_TIMEOUT: '消息未在规定时间内接收完整，请重新连接。',
   UNKNOWN_FIELD: '请求包含协议不允许的字段，已拒绝。', MALFORMED_MESSAGE: '消息格式无效。',
   UNSUPPORTED_VERSION: '协议版本不兼容。', UNEXPECTED_MESSAGE: '当前连接不能处理这类消息。',
   HELLO_REQUIRED: '连接尚未初始化。', INSTANCE_MISMATCH: '服务端已重启，请重新连接。',

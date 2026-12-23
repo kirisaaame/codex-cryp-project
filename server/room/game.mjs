@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { CARDS, RULESET } from '../../shared/cards.mjs';
-import { decode, canonical, uuidPattern, parseStrict } from '../../protocol/request.mjs';
+import { decode, canonical } from '../../protocol/request.mjs';
 import { ensure, RuleError, startBattle, applyBattle, snapshot, addLog } from '../game/domain.mjs';
 
 const EMPTY = () => ({ hp: 0, max_hp: 0, energy: 0, block: 0, ended_turn: false, draw: [], hand: [], discard: [] });
-const SCENARIOS = new Set(['normal', 'duplicate_request', 'forged_value']);
 
 export class GameService {
   constructor({ audit = () => {}, certificateProbe, botDelay = 600, rate = 20, budget = 8192 } = {}) {
@@ -33,21 +32,20 @@ export class GameService {
       experiment_run_id: room?.experiment_run_id ?? c.runId, ...event }); return event;
   }
   protocolError(c, command, code, stage = 'session', fatal = false) {
-    this.emit(c, 'ProtocolError', command, { code, stage, fatal, events: [this.event(c, command, stage === 'decode' ? 'decode' : 'authorize', 'rejected', code)] });
+    const node = stage === 'session' ? 'authorize' : 'decode';
+    this.emit(c, 'ProtocolError', command, { code, stage, fatal, events: [this.event(c, command, node, 'rejected', code)] });
     if (fatal) c.close();
   }
   receive(c, text) {
     const now = performance.now(); c.tokens = Math.min(40, c.tokens + (now - c.refillAt) * this.rate / 1000); c.refillAt = now;
     if (c.tokens < 1) { this.protocolError(c, null, 'RATE_LIMITED'); return; } c.tokens--;
-    let obj;
-    try { obj = parseStrict(text); } catch { /* strict decoder produces the error */ }
-    if (obj?.web_demo_version === 1) { this.control(c, obj); return; }
-    const result = decode(text);
+    const result = decode(text, { allowWeb: true });
     if (result.error) {
       c.errors++; this.protocolError(c, result.command_id ? { command_id: result.command_id } : null, result.error,
         result.error === 'UNSUPPORTED_VERSION' ? 'version' : 'decode', c.errors >= 3 || result.error === 'UNSUPPORTED_VERSION'); return;
     }
     c.errors = 0;
+    if (result.message.web_demo_version === 1) return this.control(c, result.message);
     const start = performance.now();
     this.handle(c, result.message);
     if (result.message.type === 'PlayCard') {
@@ -69,7 +67,7 @@ export class GameService {
     if (m.type === 'LeaveRoom') { this.emit(c, 'LeaveRoomResult', m, { status: 'applied', code: null }); this.disconnect(c); c.close(); return; }
     const cache = this.records.get(room.room_id), key = `${c.playerId}:${m.command_id}`, cached = cache.get(key);
     const canCache = [...cache.keys()].filter(k => k.startsWith(`${c.playerId}:`)).length < this.budget;
-    const events = [this.event(c, m, 'decode'), this.event(c, m, 'authorize', 'passed', null, 1)];
+    const events = [this.event(c, m, 'decode')];
     const reply = (status, code, original = null, evs = events) => this.emit(c, 'CommandResult', m, {
       status, code, original, snapshot: snapshot(this.rooms.get(c.roomId) ?? room, c.playerId), events: evs,
     });
@@ -82,6 +80,7 @@ export class GameService {
           && !room.battle_id && cached.outputGeneration === room.lobby_generation;
         ensure(m.battle_id === room.battle_id || repeatSuccess, 'BATTLE_MISMATCH');
       }
+      events.push(this.event(c, m, 'authorize', 'passed', null, 1));
       if (cached) {
         ensure(cached.fingerprint === canonical(m), 'COMMAND_ID_CONFLICT');
         if (m.type === 'StartBattle' && cached.status === 'applied') ensure(cached.outputBattle === room.battle_id, 'LOBBY_MISMATCH');
@@ -120,7 +119,8 @@ export class GameService {
       if (!cached && canCache && !['COMMAND_BUDGET_EXHAUSTED', 'BATTLE_MISMATCH', 'LOBBY_MISMATCH', 'COMMAND_ID_CONFLICT'].includes(code)) {
         cache.set(key, { fingerprint: canonical(m), status: 'rejected', code, revision: null });
       }
-      events.push(this.event(c, m, events.length >= 3 ? 'rule_check' : 'authorize', 'rejected', code, events.length));
+      const node = events.length === 1 ? 'authorize' : events.length === 2 ? 'dedup' : 'rule_check';
+      events.push(this.event(c, m, node, 'rejected', code, events.length));
       reply('rejected', code);
     }
   }
@@ -163,10 +163,9 @@ export class GameService {
       battle_id: battleScope ? room?.battle_id ?? null : null, round: ['PlayCard', 'EndTurn'].includes(type) ? room?.round ?? null : null, type, payload };
   }
   control(c, m) {
-    const keys = m.type === 'QuickStart' ? ['web_demo_version', 'type', 'command_id', 'scenario', 'display_name'] : ['web_demo_version', 'type', 'command_id', 'case'];
-    if (!c.hello || !uuidPattern.test(m.command_id) || Object.keys(m).some(k => !keys.includes(k)) || keys.some(k => !(k in m))) return this.protocolError(c, null, 'MALFORMED_MESSAGE', 'decode');
+    if (!c.hello) return this.protocolError(c, m, 'HELLO_REQUIRED');
     if (c.roomId) return this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'ALREADY_JOINED' });
-    if (m.type === 'CertificateProbe' && ['untrusted', 'hostname'].includes(m.case)) {
+    if (m.type === 'CertificateProbe') {
       if (c.probing) return this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'SERVER_BUSY' });
       c.probing = true;
       Promise.resolve().then(() => this.certificateProbe(m.case)).then(result => {
@@ -174,8 +173,6 @@ export class GameService {
       }).catch(() => this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'INTERNAL_ERROR' })).finally(() => { c.probing = false; });
       return;
     }
-    if (m.type !== 'QuickStart' || !SCENARIOS.has(m.scenario) || typeof m.display_name !== 'string'
-      || [...m.display_name].length < 1 || [...m.display_name].length > 16 || /[\u0000-\u001f\u007f-\u009f]/u.test(m.display_name)) return this.protocolError(c, m, 'MALFORMED_MESSAGE', 'decode');
     c.scenario = m.scenario; c.runId = m.scenario === 'normal' ? null : randomUUID();
     this.handle(c, this.command(c, 'JoinRoom', { mode: 'create', target_room_id: null, display_name: m.display_name, experiment_run_id: c.runId }));
     if (!c.roomId) return this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'SERVER_BUSY' });

@@ -227,39 +227,7 @@
         "code": {
           "anyOf": [
             {
-              "enum": [
-                "FRAME_TOO_LARGE",
-                "FRAME_TIMEOUT",
-                "MALFORMED_MESSAGE",
-                "UNKNOWN_FIELD",
-                "UNSUPPORTED_VERSION",
-                "UNEXPECTED_MESSAGE",
-                "HELLO_REQUIRED",
-                "INSTANCE_MISMATCH",
-                "NOT_JOINED",
-                "ALREADY_JOINED",
-                "ROOM_NOT_FOUND",
-                "ROOM_FULL",
-                "NOT_ROOM_MEMBER",
-                "EXPERIMENT_MISMATCH",
-                "RATE_LIMITED",
-                "SERVER_BUSY",
-                "COMMAND_BUDGET_EXHAUSTED",
-                "COMMAND_ID_CONFLICT",
-                "NOT_HOST",
-                "NOT_READY",
-                "INVALID_PHASE",
-                "LOBBY_MISMATCH",
-                "BATTLE_MISMATCH",
-                "ROUND_MISMATCH",
-                "PLAYER_DEAD",
-                "ALREADY_ENDED",
-                "CARD_NOT_OWNED",
-                "INVALID_TARGET",
-                "INSUFFICIENT_ENERGY",
-                "DUPLICATE_COMMAND",
-                "INTERNAL_ERROR"
-              ]
+              "$ref": "#/$defs/error_code"
             },
             {
               "type": "null"
@@ -610,39 +578,7 @@
         "code": {
           "anyOf": [
             {
-              "enum": [
-                "FRAME_TOO_LARGE",
-                "FRAME_TIMEOUT",
-                "MALFORMED_MESSAGE",
-                "UNKNOWN_FIELD",
-                "UNSUPPORTED_VERSION",
-                "UNEXPECTED_MESSAGE",
-                "HELLO_REQUIRED",
-                "INSTANCE_MISMATCH",
-                "NOT_JOINED",
-                "ALREADY_JOINED",
-                "ROOM_NOT_FOUND",
-                "ROOM_FULL",
-                "NOT_ROOM_MEMBER",
-                "EXPERIMENT_MISMATCH",
-                "RATE_LIMITED",
-                "SERVER_BUSY",
-                "COMMAND_BUDGET_EXHAUSTED",
-                "COMMAND_ID_CONFLICT",
-                "NOT_HOST",
-                "NOT_READY",
-                "INVALID_PHASE",
-                "LOBBY_MISMATCH",
-                "BATTLE_MISMATCH",
-                "ROUND_MISMATCH",
-                "PLAYER_DEAD",
-                "ALREADY_ENDED",
-                "CARD_NOT_OWNED",
-                "INVALID_TARGET",
-                "INSUFFICIENT_ENERGY",
-                "DUPLICATE_COMMAND",
-                "INTERNAL_ERROR"
-              ]
+              "$ref": "#/$defs/error_code"
             },
             {
               "type": "null"
@@ -677,7 +613,7 @@
                 "type": "null"
               },
               "code": {
-                "type": "string"
+                "$ref": "#/$defs/rejection_code"
               }
             }
           },
@@ -692,6 +628,51 @@
               }
             }
           }
+        }
+      ]
+    },
+    "rejection_code": {
+      "type": "string",
+      "enum": [
+        "FRAME_TOO_LARGE",
+        "FRAME_TIMEOUT",
+        "MALFORMED_MESSAGE",
+        "UNKNOWN_FIELD",
+        "UNSUPPORTED_VERSION",
+        "UNEXPECTED_MESSAGE",
+        "HELLO_REQUIRED",
+        "INSTANCE_MISMATCH",
+        "NOT_JOINED",
+        "ALREADY_JOINED",
+        "ROOM_NOT_FOUND",
+        "ROOM_FULL",
+        "NOT_ROOM_MEMBER",
+        "EXPERIMENT_MISMATCH",
+        "RATE_LIMITED",
+        "SERVER_BUSY",
+        "COMMAND_BUDGET_EXHAUSTED",
+        "COMMAND_ID_CONFLICT",
+        "NOT_HOST",
+        "NOT_READY",
+        "INVALID_PHASE",
+        "LOBBY_MISMATCH",
+        "BATTLE_MISMATCH",
+        "ROUND_MISMATCH",
+        "PLAYER_DEAD",
+        "ALREADY_ENDED",
+        "CARD_NOT_OWNED",
+        "INVALID_TARGET",
+        "INSUFFICIENT_ENERGY",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/rejection_code"
+        },
+        {
+          "const": "DUPLICATE_COMMAND"
         }
       ]
     }
@@ -745,6 +726,9 @@
                 ]
               }
             }
+          },
+          "command_id": {
+            "type": "string"
           }
         }
       }
@@ -779,39 +763,7 @@
               "code": {
                 "anyOf": [
                   {
-                    "enum": [
-                      "FRAME_TOO_LARGE",
-                      "FRAME_TIMEOUT",
-                      "MALFORMED_MESSAGE",
-                      "UNKNOWN_FIELD",
-                      "UNSUPPORTED_VERSION",
-                      "UNEXPECTED_MESSAGE",
-                      "HELLO_REQUIRED",
-                      "INSTANCE_MISMATCH",
-                      "NOT_JOINED",
-                      "ALREADY_JOINED",
-                      "ROOM_NOT_FOUND",
-                      "ROOM_FULL",
-                      "NOT_ROOM_MEMBER",
-                      "EXPERIMENT_MISMATCH",
-                      "RATE_LIMITED",
-                      "SERVER_BUSY",
-                      "COMMAND_BUDGET_EXHAUSTED",
-                      "COMMAND_ID_CONFLICT",
-                      "NOT_HOST",
-                      "NOT_READY",
-                      "INVALID_PHASE",
-                      "LOBBY_MISMATCH",
-                      "BATTLE_MISMATCH",
-                      "ROUND_MISMATCH",
-                      "PLAYER_DEAD",
-                      "ALREADY_ENDED",
-                      "CARD_NOT_OWNED",
-                      "INVALID_TARGET",
-                      "INSUFFICIENT_ENERGY",
-                      "DUPLICATE_COMMAND",
-                      "INTERNAL_ERROR"
-                    ]
+                    "$ref": "#/$defs/error_code"
                   },
                   {
                     "type": "null"
@@ -840,6 +792,9 @@
                 ]
               }
             }
+          },
+          "command_id": {
+            "type": "string"
           }
         }
       }
@@ -876,39 +831,7 @@
               "code": {
                 "anyOf": [
                   {
-                    "enum": [
-                      "FRAME_TOO_LARGE",
-                      "FRAME_TIMEOUT",
-                      "MALFORMED_MESSAGE",
-                      "UNKNOWN_FIELD",
-                      "UNSUPPORTED_VERSION",
-                      "UNEXPECTED_MESSAGE",
-                      "HELLO_REQUIRED",
-                      "INSTANCE_MISMATCH",
-                      "NOT_JOINED",
-                      "ALREADY_JOINED",
-                      "ROOM_NOT_FOUND",
-                      "ROOM_FULL",
-                      "NOT_ROOM_MEMBER",
-                      "EXPERIMENT_MISMATCH",
-                      "RATE_LIMITED",
-                      "SERVER_BUSY",
-                      "COMMAND_BUDGET_EXHAUSTED",
-                      "COMMAND_ID_CONFLICT",
-                      "NOT_HOST",
-                      "NOT_READY",
-                      "INVALID_PHASE",
-                      "LOBBY_MISMATCH",
-                      "BATTLE_MISMATCH",
-                      "ROUND_MISMATCH",
-                      "PLAYER_DEAD",
-                      "ALREADY_ENDED",
-                      "CARD_NOT_OWNED",
-                      "INVALID_TARGET",
-                      "INSUFFICIENT_ENERGY",
-                      "DUPLICATE_COMMAND",
-                      "INTERNAL_ERROR"
-                    ]
+                    "$ref": "#/$defs/error_code"
                   },
                   {
                     "type": "null"
@@ -936,6 +859,9 @@
                 "maxItems": 64
               }
             }
+          },
+          "command_id": {
+            "type": "string"
           }
         }
       }
@@ -978,6 +904,31 @@
               }
             }
           }
+        },
+        "if": {
+          "properties": {
+            "payload": {
+              "properties": {
+                "reason": {
+                  "const": "sync"
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "command_id": {
+              "type": "string"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "command_id": {
+              "type": "null"
+            }
+          }
         }
       }
     },
@@ -1002,39 +953,7 @@
             ],
             "properties": {
               "code": {
-                "enum": [
-                  "FRAME_TOO_LARGE",
-                  "FRAME_TIMEOUT",
-                  "MALFORMED_MESSAGE",
-                  "UNKNOWN_FIELD",
-                  "UNSUPPORTED_VERSION",
-                  "UNEXPECTED_MESSAGE",
-                  "HELLO_REQUIRED",
-                  "INSTANCE_MISMATCH",
-                  "NOT_JOINED",
-                  "ALREADY_JOINED",
-                  "ROOM_NOT_FOUND",
-                  "ROOM_FULL",
-                  "NOT_ROOM_MEMBER",
-                  "EXPERIMENT_MISMATCH",
-                  "RATE_LIMITED",
-                  "SERVER_BUSY",
-                  "COMMAND_BUDGET_EXHAUSTED",
-                  "COMMAND_ID_CONFLICT",
-                  "NOT_HOST",
-                  "NOT_READY",
-                  "INVALID_PHASE",
-                  "LOBBY_MISMATCH",
-                  "BATTLE_MISMATCH",
-                  "ROUND_MISMATCH",
-                  "PLAYER_DEAD",
-                  "ALREADY_ENDED",
-                  "CARD_NOT_OWNED",
-                  "INVALID_TARGET",
-                  "INSUFFICIENT_ENERGY",
-                  "DUPLICATE_COMMAND",
-                  "INTERNAL_ERROR"
-                ]
+                "$ref": "#/$defs/rejection_code"
               },
               "stage": {
                 "enum": [
@@ -1088,6 +1007,9 @@
                 "$ref": "#/$defs/snapshot"
               }
             }
+          },
+          "command_id": {
+            "type": "null"
           }
         }
       }
@@ -1117,6 +1039,9 @@
                 "type": "null"
               }
             }
+          },
+          "command_id": {
+            "type": "string"
           }
         }
       }
@@ -1233,38 +1158,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "enum": [
-                  "FRAME_TOO_LARGE",
-                  "FRAME_TIMEOUT",
-                  "MALFORMED_MESSAGE",
-                  "UNKNOWN_FIELD",
-                  "UNSUPPORTED_VERSION",
-                  "UNEXPECTED_MESSAGE",
-                  "HELLO_REQUIRED",
-                  "INSTANCE_MISMATCH",
-                  "NOT_JOINED",
-                  "ALREADY_JOINED",
-                  "ROOM_NOT_FOUND",
-                  "ROOM_FULL",
-                  "NOT_ROOM_MEMBER",
-                  "EXPERIMENT_MISMATCH",
-                  "RATE_LIMITED",
-                  "SERVER_BUSY",
-                  "COMMAND_BUDGET_EXHAUSTED",
-                  "COMMAND_ID_CONFLICT",
-                  "NOT_HOST",
-                  "NOT_READY",
-                  "INVALID_PHASE",
-                  "LOBBY_MISMATCH",
-                  "BATTLE_MISMATCH",
-                  "ROUND_MISMATCH",
-                  "PLAYER_DEAD",
-                  "ALREADY_ENDED",
-                  "CARD_NOT_OWNED",
-                  "INVALID_TARGET",
-                  "INSUFFICIENT_ENERGY",
-                  "INTERNAL_ERROR"
-                ]
+                "$ref": "#/$defs/rejection_code"
               }
             }
           }
@@ -1295,6 +1189,12 @@
             "properties": {
               "code": {
                 "type": "null"
+              },
+              "snapshot": {
+                "$ref": "#/$defs/snapshot"
+              },
+              "player_id": {
+                "type": "string"
               }
             }
           }
@@ -1322,38 +1222,13 @@
             "properties": {
               "code": {
                 "type": "string",
-                "enum": [
-                  "FRAME_TOO_LARGE",
-                  "FRAME_TIMEOUT",
-                  "MALFORMED_MESSAGE",
-                  "UNKNOWN_FIELD",
-                  "UNSUPPORTED_VERSION",
-                  "UNEXPECTED_MESSAGE",
-                  "HELLO_REQUIRED",
-                  "INSTANCE_MISMATCH",
-                  "NOT_JOINED",
-                  "ALREADY_JOINED",
-                  "ROOM_NOT_FOUND",
-                  "ROOM_FULL",
-                  "NOT_ROOM_MEMBER",
-                  "EXPERIMENT_MISMATCH",
-                  "RATE_LIMITED",
-                  "SERVER_BUSY",
-                  "COMMAND_BUDGET_EXHAUSTED",
-                  "COMMAND_ID_CONFLICT",
-                  "NOT_HOST",
-                  "NOT_READY",
-                  "INVALID_PHASE",
-                  "LOBBY_MISMATCH",
-                  "BATTLE_MISMATCH",
-                  "ROUND_MISMATCH",
-                  "PLAYER_DEAD",
-                  "ALREADY_ENDED",
-                  "CARD_NOT_OWNED",
-                  "INVALID_TARGET",
-                  "INSUFFICIENT_ENERGY",
-                  "INTERNAL_ERROR"
-                ]
+                "$ref": "#/$defs/rejection_code"
+              },
+              "snapshot": {
+                "type": "null"
+              },
+              "player_id": {
+                "type": "null"
               }
             }
           }

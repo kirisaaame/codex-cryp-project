@@ -61,15 +61,24 @@ function acceptSnapshot(s) {
 function onMessage(m, command) {
   if (m.type === 'HelloAck') state.connected = true;
   if (m.type === 'ControlResult' && m.payload.bot_player_id) { state.botPlayerId = m.payload.bot_player_id; renderGame(); }
+  if (m.type === 'ControlResult' && m.payload.status === 'rejected' && command?.type === 'CertificateProbe') {
+    finishTrace(m);
+    notice(ERROR_TEXT[m.payload.code], 'error');
+  }
   if (m.payload.snapshot) acceptSnapshot(m.payload.snapshot);
   if (m.type === 'CommandResult' || m.type === 'ProtocolError') {
     finishTrace(m);
     if (command?.type === 'PlayCard' && m.payload.status === 'applied') { state.lastPlay = structuredClone(command); beep(380); }
     if (m.type === 'ProtocolError' || m.payload.status === 'rejected') notice(ERROR_TEXT[m.payload.code] ?? m.payload.code, 'error');
-    else if (m.payload.status === 'duplicate') notice(`${ERROR_TEXT.DUPLICATE_COMMAND}原裁决：${m.payload.original.status === 'applied' ? '成功' : '拒绝'}。`, 'success');
+    else if (m.payload.status === 'duplicate') {
+      const verdict = { applied: '成功', noop: '无需变更', rejected: '拒绝' }[m.payload.original.status];
+      notice(`${ERROR_TEXT.DUPLICATE_COMMAND}原裁决：${verdict}。`, 'success');
+    }
     else if (command?.type === 'PlayCard') notice('出牌已确认。战斗状态来自权威服务端。', 'success');
     else if (command?.type === 'EndTurn') notice('已结束本回合，等待队友或敌方结算。');
-    if (m.type === 'ProtocolError' && state.snapshot) request(buildCommand('SyncState'), { track: false }).catch(() => {});
+    if (m.type === 'ProtocolError' && !m.payload.fatal && state.snapshot && command?.type === 'PlayCard') {
+      request(buildCommand('SyncState'), { track: false }).catch(() => {});
+    }
   }
   if (m.type === 'JoinRoomResult' && m.payload.status === 'rejected') notice(ERROR_TEXT[m.payload.code] ?? '加入失败。', 'error');
   if (m.type === 'CertificateResult') {
@@ -84,7 +93,7 @@ async function quickStart(scenario = 'normal') {
   $('#scene-dialog').close(); setScene(scenario); notice('正在创建独立战斗房间…');
   await connect();
   const result = await request({ web_demo_version: 1, type: 'QuickStart', command_id: uid(), scenario, display_name: $('#player-name').value.trim() || '旅人' });
-  if (result.payload.status === 'rejected') throw new Error(ERROR_TEXT[result.payload.code]);
+  if (result.type === 'ProtocolError' || result.payload.status === 'rejected') throw new Error(ERROR_TEXT[result.payload.code]);
   notice(scenario === 'normal' ? '战斗已开始。选择卡牌和目标，再确认出牌。AI 队友会在你结束回合后行动。' : '实验房间已创建。请按下方实验说明操作。', 'success');
   renderExperiment();
 }
@@ -102,7 +111,7 @@ export function initGame() {
     if (!name || (mode === 'join' && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target))) throw new Error('请填写有效的玩家名称和完整房间 ID。');
     $('#room-dialog').close(); setScene('normal'); await connect();
     const response = await request(buildCommand('JoinRoom', { mode, target_room_id: mode === 'join' ? target : null, display_name: name, experiment_run_id: null }));
-    if (response.payload.status !== 'rejected') notice(mode === 'create' ? '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。' : '已加入房间。双方准备后由房主开始。', 'success');
+    if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') notice(mode === 'create' ? '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。' : '已加入房间。双方准备后由房主开始。', 'success');
   }); });
   document.addEventListener('change', e => {
     if (e.target.id === 'certificate-case') state.certificateCase = e.target.value;

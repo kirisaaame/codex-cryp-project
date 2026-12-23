@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:securegamelink:connection-event:1",
+  "title": "Connection observation for the local player, outside gameplay v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "trace_id", "sequence", "source", "node", "outcome", "code"],
+  "$defs": {
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "observed": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"}]},
+    "certificateFailure": {"enum": ["untrusted", "hostname", "certificate_error"]}
+  },
+  "properties": {
+    "event_id": {"$ref": "#/$defs/uuid"},
+    "trace_id": {"$ref": "#/$defs/uuid"},
+    "sequence": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "source": {"enum": ["client_runtime", "server_runtime"]},
+    "node": {"enum": ["connection_start", "certificate_verify", "connection_ready", "connection_failed"]},
+    "outcome": {"enum": ["entered", "passed", "rejected"]},
+    "code": {"enum": [null, "untrusted", "hostname", "certificate_error", "timeout", "transport_error", "unknown"]},
+    "negotiated": {
+      "type": "object", "additionalProperties": false,
+      "required": ["alpn", "tls_version", "group", "cipher"],
+      "properties": {
+        "alpn": {"$ref": "#/$defs/observed"}, "tls_version": {"$ref": "#/$defs/observed"},
+        "group": {"$ref": "#/$defs/observed"}, "cipher": {"$ref": "#/$defs/observed"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"node": {"const": "connection_ready"}}},
+      "then": {"properties": {"outcome": {"const": "passed"}, "code": {"type": "null"}}},
+      "else": {"properties": {"negotiated": false}}
+    },
+    {
+      "if": {"properties": {"node": {"const": "connection_start"}}},
+      "then": {"properties": {"outcome": {"const": "entered"}, "code": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"node": {"const": "connection_failed"}}},
+      "then": {"properties": {"outcome": {"const": "rejected"}, "code": {"type": "string"}}}
+    },
+    {
+      "if": {"properties": {"node": {"const": "certificate_verify"}}},
+      "then": {
+        "if": {"properties": {"outcome": {"const": "passed"}}},
+        "then": {"properties": {"code": {"type": "null"}}},
+        "else": {"properties": {"outcome": {"const": "rejected"}, "code": {"$ref": "#/$defs/certificateFailure"}}}
+      }
+    }
+  ]
+}
