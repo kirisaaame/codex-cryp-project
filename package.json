@@ -17,7 +17,7 @@
     "quic:server": "node prototypes/quic-echo/cargo.mjs run",
     "quic:browser": "node prototypes/quic-echo/browser.mjs",
     "quic:frames": "node prototypes/quic-echo/cargo.mjs run -- --frames",
-    "quic:s3": "npm run quic:certs && node --test tests/frames.test.mjs && node prototypes/quic-echo/cargo.mjs test && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify-s3.mjs",
+    "quic:s3": "npm run quic:certs && node --test tests/frames.test.mjs tests/session.test.mjs && node prototypes/quic-echo/cargo.mjs test && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify-s3.mjs",
     "quic:s2": "node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build --bins --examples && node prototypes/quic-echo/verify-s2.mjs",
     "quic:test": "node --test prototypes/quic-echo/probe.test.mjs && node prototypes/quic-echo/cargo.mjs test && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify.mjs"
   },

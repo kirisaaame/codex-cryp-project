@@ -54,14 +54,14 @@ export class GameService {
       this.processing.push((performance.now() - start) * 1000); this.processing = this.processing.slice(-1000);
     }
   }
-  handle(c, m) {
+  handle(c, m, internal = false) {
     if (m.type === 'Hello') {
       if (c.hello) return this.protocolError(c, m, 'UNEXPECTED_MESSAGE');
       c.hello = true; return this.emit(c, 'HelloAck', m, { connection_id: c.id, ruleset_version: RULESET, scenario: c.scenario, experiment_run_id: c.runId });
     }
     if (!c.hello) return this.protocolError(c, m, 'HELLO_REQUIRED');
     if (m.server_instance_id !== this.instance) return this.protocolError(c, m, 'INSTANCE_MISMATCH');
-    if (m.type === 'JoinRoom') return this.join(c, m);
+    if (m.type === 'JoinRoom') return this.join(c, m, internal);
     let room = this.rooms.get(c.roomId);
     if (!room) return this.protocolError(c, m, 'NOT_JOINED');
     if (m.room_id !== room.room_id) return this.protocolError(c, m, 'NOT_ROOM_MEMBER');
@@ -112,8 +112,10 @@ export class GameService {
       cache.set(key, { fingerprint: canonical(m), status, code: null, revision: room.revision,
         outputBattle: room.battle_id, outputGeneration: room.lobby_generation });
       if (!noop) events.push(this.event(c, m, 'state_commit', 'passed', null, 4));
-      reply(status, null);
-      if (!noop) this.broadcast(room, c.id, reason);
+      // QuickStart issues server-side commands. Their IDs are unknown to the
+      // browser, so deliver state as pushes and acknowledge only QuickStart.
+      if (!internal) reply(status, null);
+      if (!noop) this.broadcast(room, internal ? null : c.id, reason);
       if (m.type === 'EndTurn' || (room.phase === 'PlayerPhase' && room.players.some(p => !p.bot && !p.hp))) this.scheduleBot(room.room_id);
     } catch (err) {
       const code = err instanceof RuleError ? err.code : 'INTERNAL_ERROR';
@@ -124,7 +126,7 @@ export class GameService {
       reply('rejected', code);
     }
   }
-  join(c, m) {
+  join(c, m, internal = false) {
     const reject = code => this.emit(c, 'JoinRoomResult', m, { status: 'rejected', code, player_id: null, snapshot: null });
     if (c.join?.id === m.command_id) {
       if (c.join.fingerprint !== canonical(m)) return reject('COMMAND_ID_CONFLICT');
@@ -151,8 +153,8 @@ export class GameService {
       display_name: m.payload.display_name, ready: false, connected: true, bot: c.bot, ...EMPTY() });
     room.host_player_id ??= c.playerId; room.revision++;
     c.join = { id: m.command_id, fingerprint: canonical(m) };
-    this.emit(c, 'JoinRoomResult', m, { status: 'applied', code: null, player_id: c.playerId, snapshot: snapshot(room, c.playerId) });
-    this.broadcast(room, c.id, 'joined');
+    if (!internal) this.emit(c, 'JoinRoomResult', m, { status: 'applied', code: null, player_id: c.playerId, snapshot: snapshot(room, c.playerId) });
+    this.broadcast(room, internal ? null : c.id, 'joined');
   }
   broadcast(room, except, reason) {
     for (const p of room.players) { const c = this.clients.get(p.connection_id); if (c && c.id !== except) this.emit(c, 'StateUpdate', null, { reason, snapshot: snapshot(room, p.player_id) }); }
@@ -177,12 +179,13 @@ export class GameService {
     if (m.type !== 'QuickStart' || !SCENARIOS.has(m.scenario) || typeof m.display_name !== 'string'
       || [...m.display_name].length < 1 || [...m.display_name].length > 16 || /[\u0000-\u001f\u007f-\u009f]/u.test(m.display_name)) return this.protocolError(c, m, 'MALFORMED_MESSAGE', 'decode');
     c.scenario = m.scenario; c.runId = m.scenario === 'normal' ? null : randomUUID();
-    this.handle(c, this.command(c, 'JoinRoom', { mode: 'create', target_room_id: null, display_name: m.display_name, experiment_run_id: c.runId }));
+    const issue = (player, type, payload) => this.handle(player, this.command(player, type, payload), true);
+    issue(c, 'JoinRoom', { mode: 'create', target_room_id: null, display_name: m.display_name, experiment_run_id: c.runId });
     if (!c.roomId) return this.extension(c, 'ControlResult', m, { status: 'rejected', code: 'SERVER_BUSY' });
     const bot = this.register(() => {}, () => {}, true); bot.hello = true; bot.scenario = c.scenario; bot.runId = c.runId;
-    this.handle(bot, this.command(bot, 'JoinRoom', { mode: 'join', target_room_id: c.roomId, display_name: '回声 · AI 队友', experiment_run_id: c.runId }));
-    for (const player of [c, bot]) this.handle(player, this.command(player, 'SetReady', { ready: true, lobby_generation: 1 }));
-    this.handle(c, this.command(c, 'StartBattle', { lobby_generation: 1 }));
+    issue(bot, 'JoinRoom', { mode: 'join', target_room_id: c.roomId, display_name: '回声 · AI 队友', experiment_run_id: c.runId });
+    for (const player of [c, bot]) issue(player, 'SetReady', { ready: true, lobby_generation: 1 });
+    issue(c, 'StartBattle', { lobby_generation: 1 });
     this.extension(c, 'ControlResult', m, { status: 'applied', code: null, bot_player_id: bot.playerId });
   }
   later(fn, delay) { const timer = setTimeout(() => { this.timers.delete(timer); fn(); }, delay); timer.unref(); this.timers.add(timer); return timer; }

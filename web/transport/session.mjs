@@ -1,6 +1,28 @@
 import { matches } from '../../protocol/schema.mjs';
 import { parseStrict } from '../../protocol/strict.mjs';
 
+const MAX_REQUESTS = 64;
+const replyTypes = new Map([
+  ['Hello', 'HelloAck'], ['JoinRoom', 'JoinRoomResult'], ['LeaveRoom', 'LeaveRoomResult'],
+  ['SetReady', 'CommandResult'], ['StartBattle', 'CommandResult'], ['PlayCard', 'CommandResult'],
+  ['EndTurn', 'CommandResult'], ['RestartBattle', 'CommandResult'], ['SyncState', 'StateUpdate'],
+]);
+
+function matchesRequest(request, reply) {
+  if (reply.type === 'ProtocolError') return true;
+  if (request.protocol_version === 1) {
+    return replyTypes.get(request.type) === reply.type
+      && (reply.type !== 'StateUpdate' || reply.payload.reason === 'sync');
+  }
+  if (request.web_demo_version !== 1) return false;
+  if (request.type === 'QuickStart') return reply.type === 'ControlResult';
+  if (request.type === 'CertificateProbe') {
+    return (reply.type === 'CertificateResult' && reply.payload.case === request.case)
+      || (reply.type === 'ControlResult' && reply.payload.status === 'rejected');
+  }
+  return false;
+}
+
 async function loadSchema(name) {
   const response = await fetch('/protocol/' + name + '.schema.json', { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('无法加载接口合同');
@@ -11,6 +33,9 @@ async function loadSchema(name) {
 export function createSession(openTransport, { onMessage, onActivity, onClose, onError, onStatus }) {
   let channel = null, instance = null, sequence = 0, uncertain = null, schemas;
   const pending = new Map();
+  // A timeout ends the promise, not the server operation. Retain only the
+  // most recent request contexts, never their timers or promise callbacks.
+  const timedOut = new Map();
 
   function notifyActivity() {
     onActivity(Boolean(uncertain) || [...pending.values()].some(p => p.track), uncertain);
@@ -31,18 +56,21 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     return new Promise((resolve, reject) => {
       if (!channel) throw new Error('连接未建立，请重新开始。');
       if (!instance && message.type !== 'Hello') throw new Error('服务端尚未确认连接。');
-      if (pending.size >= 64) throw new Error('等待回执的请求过多。');
+      if (pending.size >= MAX_REQUESTS) throw new Error('等待回执的请求过多。');
       const id = message.command_id;
       if (pending.has(id)) throw new Error('请求仍在等待回执。');
       channel.send(JSON.stringify(message));
+      timedOut.delete(id);
       if (uncertain?.command_id === id) uncertain = null;
       const timer = setTimeout(() => {
         pending.delete(id);
+        if (timedOut.size >= MAX_REQUESTS) timedOut.delete(timedOut.keys().next().value);
+        timedOut.set(id, message);
         if (message.protocol_version === 1 && !['Hello', 'JoinRoom', 'SyncState', 'LeaveRoom'].includes(message.type)) {
           uncertain = message;
         }
         notifyActivity();
-        reject(new Error(uncertain ? '结果未确认，请查询原请求。' : '请求确认超时。'));
+        reject(new Error(uncertain === message ? '结果未确认，请查询原请求。' : '请求确认超时。'));
       }, message.type === 'Hello' ? 5000 : 7000);
       pending.set(id, { message, resolve, reject, timer, track });
       notifyActivity();
@@ -60,12 +88,24 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       if (m.message_seq <= sequence) throw new Error('服务端消息序号异常。');
       sequence = m.message_seq;
       if (m.type === 'HelloAck') instance = m.server_instance_id;
-    } else if (!instance || m.protocol_version !== 'web-demo/1' || !matches(schemas[1], m)
-      || entry?.message.web_demo_version !== 1
-      || (m.type === 'CertificateResult' && entry.message.type !== 'CertificateProbe')) {
+    } else if (!instance || m.protocol_version !== 'web-demo/1' || !matches(schemas[1], m)) {
       throw new Error('未知服务端消息。');
     }
-    onMessage(m, entry?.message);
+    if (m.command_id === null) {
+      if (m.type !== 'ProtocolError' && m.type !== 'RoomClosed'
+        && !(m.type === 'StateUpdate' && m.payload.reason !== 'sync')) {
+        throw new Error('回执缺少请求编号。');
+      }
+      onMessage(m);
+      return;
+    }
+    const original = entry?.message ?? timedOut.get(m.command_id)
+      ?? (uncertain?.command_id === m.command_id ? uncertain : undefined);
+    // A duplicate verdict or an evicted late response cannot update the game.
+    if (!original) return;
+    if (!matchesRequest(original, m)) throw new Error('回执类型与请求不匹配。');
+    timedOut.delete(m.command_id);
+    onMessage(m, original);
     if (entry) {
       clearTimeout(entry.timer);
       pending.delete(m.command_id);
@@ -84,6 +124,7 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       p.reject(new Error('连接已结束。'));
     }
     pending.clear();
+    timedOut.clear();
     instance = null;
     sequence = 0;
     uncertain = null;

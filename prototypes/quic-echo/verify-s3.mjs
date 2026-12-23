@@ -19,12 +19,20 @@ try {
     const button = page.getByRole('button');
     const status = page.getByRole('status');
     await page.locator('#name').fill('星河😀');
-    await button.click();
-    await page.waitForSelector('#status[data-state]', { timeout: 12000 });
+    async function verifySession(expected) {
+      await button.click();
+      // Connecting and stream-ready both set data-state to an empty string.
+      // Wait for a terminal value and for this run's cleanup to complete.
+      await page.waitForFunction(() => {
+        const state = document.querySelector('#status').dataset.state;
+        return (state === 'ok' || state === 'error') && !document.querySelector('form button').disabled;
+      }, undefined, { timeout: 18000 });
+      assert.equal(await status.getAttribute('data-state'), expected, await status.textContent());
+    }
+    await verifySession('ok');
     const rows = await page.locator('tbody tr').allTextContents();
     log('browser', { rows, status: await status.textContent(), errors });
     assert.deepEqual(rows, ['1HelloHelloAck', '2JoinRoomUNKNOWN_FIELD', '3JoinRoomSERVER_BUSY']);
-    assert.equal(await status.getAttribute('data-state'), 'ok');
     await page.screenshot({ path: join(run, 'frames.png') });
     await until(() => rust.lines.some(l => l.includes('session=1 event=closed')), 'session close');
     assert.equal(rust.lines.filter(l => l.includes('session=1 event=stream')).length, 1);
@@ -113,8 +121,7 @@ try {
     assert.ok(rust.lines.some(l => l.includes('event=rejected field=second_bi')));
     await rust.stop();
     rust = null;
-    await button.click();
-    await page.waitForSelector('#status[data-state=error]', { timeout: 8500 });
+    await verifySession('error');
     assert.deepEqual(await page.locator('tbody tr').allTextContents(), []);
     assert.deepEqual(sockets, []);
     assert.deepEqual(errors, []);
