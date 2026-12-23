@@ -25,10 +25,11 @@ export function harness(stage) {
     }
   }
 
-  async function startRust(kind, url = endpoint) {
+  async function startRust(kind, url = endpoint, { frames = kind === 'frames' } = {}) {
     const binary = process.platform === 'win32' ? 'quic-echo.exe' : 'quic-echo';
     const child = spawn(resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug', binary),
-      ['--stop-on-stdin', ...(kind === 'frames' ? ['--frames'] : kind ? ['--lab=' + kind] : [])], { windowsHide: true });
+      ['--stop-on-stdin', ...(frames ? ['--frames'] : []),
+        ...(kind && kind !== 'frames' ? ['--lab=' + kind] : [])], { windowsHide: true });
     const lines = [];
     let error, exited = false;
     child.on('error', e => { error = e; });

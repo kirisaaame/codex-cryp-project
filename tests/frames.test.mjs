@@ -128,10 +128,16 @@ test('async write failure rejects pending Hello and releases the session', async
   mockTransport(t, () => { throw new Error('write failed'); });
   t.mock.method(globalThis, 'fetch', async url => ({ ok: true, json: () => fixture(url.split('/').pop().replace('.json','')) }));
   let closed = 0;
+  const traces = [];
   const session = createSession(openWebTransport, { onMessage: assert.fail, onError: assert.fail,
+    onTrace: trace => traces.push(trace),
     onClose: () => closed++, onActivity() {} });
   await assert.rejects(session.connect(), /连接已结束/);
   assert.equal(closed,1);
+  assert.deepEqual(traces.at(-1).steps.map(s => s.node ?? s.state),
+    ['connecting', 'ready', 'serialize', 'transport_send', 'failed']);
+  assert.equal(traces.at(-1).steps.at(-1).cause, 'undetermined');
+  assert.doesNotMatch(JSON.stringify(traces), /write failed|certificate_verify|receipt/);
 });
 
 test('stalled write closes once at the deadline', async t => {

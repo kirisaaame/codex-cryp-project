@@ -219,6 +219,34 @@ impl Lab {
 }
 
 #[tokio::test]
+async fn only_identified_decode_failures_return_a_teaching_event() -> Result<()> {
+    let mut lab = Lab::start(0)?;
+    let mut s = lab.connect().await?;
+    let id = Uuid::new_v4();
+    frame::write(&mut s.tx, &example(8, id).to_string()).await?;
+    let reply = receive(&mut s.rx, 2, id, "UNKNOWN_FIELD").await;
+    let events = reply["payload"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event["trace_id"], json!(id));
+    assert_eq!(event["command_id"], json!(id));
+    assert_eq!(event["source"], "server_runtime");
+    assert_eq!(event["explanation_key"], "decode.rejected");
+    assert_eq!(event["code"], "UNKNOWN_FIELD");
+    assert!(event["room_id"].is_null() && event["battle_id"].is_null());
+    frame::write(&mut s.tx, "{").await?;
+    let text = frame::read(&mut s.rx).await?.unwrap();
+    assert!(sgl_protocol::valid_reply(&text));
+    let anonymous: Value = serde_json::from_str(&text)?;
+    assert!(anonymous["command_id"].is_null());
+    assert_eq!(anonymous["payload"]["events"], json!([]));
+    lab.request(&mut s, 4).await?;
+    s.tx.finish().await?;
+    lab.closed(s.ctx).await;
+    lab.shutdown().await
+}
+
+#[tokio::test]
 async fn two_sessions_order_targeting_fatal_fin_and_single_stream() -> Result<()> {
     timeout(Duration::from_secs(10), async {
         let mut lab = Lab::start(0)?;

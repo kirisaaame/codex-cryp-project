@@ -41,6 +41,14 @@ npm run quic:browser -- --frames
 
 通过条件为退出码 0 且 `artifacts/quic/B03-<UUID>/evidence.jsonl` 末条含 `"result":"passed"`。用 `connection_id` 关联 `client.jsonl` 和 `rust.jsonl`，再按 `command_id`、本地 `attempt_id` 和连接内 `message_seq` 核对。当前使用 `NoRooms` 模拟处理器，`SERVER_BUSY` 和 `NOT_JOINED` 为预期回执。真实房间接入见 [B-03 记录](../../docs/progress/B-03-双客户端无头测试.md)。
 
+## B-04 教学事件与离线回放
+
+无需启动服务即可运行 `node --test tests/traces.test.mjs`，按记录顺序回放[四条脱敏样例](../../tests/fixtures/b04-traces.json)。D 可直接使用 [replayTrace](../../web/transport/trace.mjs) 读取每条样例的 `connection` 和 `commands`，接入方法见[事件接口与联调记录](../../docs/progress/B-04-右栏事件与回放.md)。
+
+完成首次准备后，从根目录运行 `npm run quic:traces`。留出 TCP 3000 和 UDP 4433。脚本使用临时 Firefox 和 S2 信任根，先直连 Rust 帧原型，核对正常握手、夹带 damage 的出牌请求和切换到另一 CA 后的连接失败。随后关闭原型，在独立动态端口显式启动 Node WS 对照，采集正常出牌和同号重发。各场景核对重播前后发送计数相等。
+
+成功时 `artifacts/quic/B04-<UUID>/evidence.jsonl` 末条含 `"samples":4,"result":"passed"`。同目录 `samples.json` 用于对照本轮日志，`fixture.json` 使用替代 UUID 并清空日志引用，供离线展示。复跑不会覆盖仓库样例。诊断单列在 `diagnostics.jsonl`，浏览器未细分的连接失败保持未判定。
+
 ## S3 应用帧验收
 
 端点与帧会话已提取到 [sgl-transport](../../crates/sgl-transport/README.md)。独立验证 B-01 可运行 `cargo test -p sgl-transport --locked session_tests -- --nocapture`，使用动态回环端口、临时证书和模拟业务处理器。

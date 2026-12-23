@@ -138,6 +138,29 @@ fn error(code: &'static str, stage: &'static str, fatal: bool) -> Body {
     }
 }
 
+fn decode_error(fault: &protocol::Fault, consecutive: u8) -> Body {
+    if fault.code == "UNSUPPORTED_VERSION" {
+        return error(fault.code, "version", true);
+    }
+    // No trusted room context exists at this point. Only correlate a command
+    // if the strict decoder recovered its unambiguous UUID.
+    let events = fault.id.map(|id| {
+        serde_json::json!({
+            "event_id": Uuid::new_v4(), "trace_id": id, "command_id": id,
+            "source": "server_runtime", "producer": "server", "sequence": 0,
+            "node": "decode", "outcome": "rejected", "code": fault.code,
+            "explanation_key": "decode.rejected", "evidence_ref": null,
+            "room_id": null, "battle_id": null
+        })
+    });
+    Body::ProtocolError {
+        code: fault.code,
+        stage: "decode",
+        fatal: consecutive >= 3,
+        events: events.into_iter().collect(),
+    }
+}
+
 impl Session {
     fn dispatch(&self, req: Request, waiting_hello: bool, join_limit: Duration) -> Result<()> {
         let id = req.id();
@@ -207,22 +230,24 @@ impl Session {
                 self.peer
                     .send(None, error("RATE_LIMITED", "session", false))?;
             } else {
-                match protocol::decode(&text) {
+                let decoded = protocol::decode(&text);
+                let (id, result) = match &decoded {
+                    Ok(req) => (Some(req.id()), "passed"),
+                    Err(fault) => (fault.id, fault.code),
+                };
+                println!(
+                    "event=decode connection_id={} command_id={} result={result}",
+                    self.peer.context.connection_id,
+                    id.map_or_else(|| "null".into(), |id| id.to_string())
+                );
+                match decoded {
                     Ok(req) => {
                         errors = 0;
                         self.dispatch(req, matches!(current, Phase::WaitingHello(_)), join_limit)?;
                     }
                     Err(fault) => {
                         errors += 1;
-                        let version = fault.code == "UNSUPPORTED_VERSION";
-                        self.peer.send(
-                            fault.id,
-                            error(
-                                fault.code,
-                                if version { "version" } else { "decode" },
-                                version || errors >= 3,
-                            ),
-                        )?;
+                        self.peer.send(fault.id, decode_error(&fault, errors))?;
                     }
                 }
             }

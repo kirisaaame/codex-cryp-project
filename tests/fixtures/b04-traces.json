@@ -1,0 +1,741 @@
+[
+  {
+    "origin": "firefox_rust_quic_no_rooms",
+    "scenario": "forged_value",
+    "connection": {
+      "kind": "connection",
+      "connection_trace_id": "00000000-0000-4000-8000-000000000001",
+      "server_instance_id": "00000000-0000-4000-8000-000000000002",
+      "connection_id": "00000000-0000-4000-8000-000000000003",
+      "trace_id": "00000000-0000-4000-8000-000000000001",
+      "command_id": "00000000-0000-4000-8000-000000000004",
+      "attempt_id": "00000000-0000-4000-8000-000000000005",
+      "request_type": "Hello",
+      "result": "HelloAck",
+      "revision": null,
+      "summarized": false,
+      "steps": [
+        {
+          "source": "client_runtime",
+          "state": "connecting"
+        },
+        {
+          "source": "client_runtime",
+          "state": "ready"
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000006",
+          "trace_id": "00000000-0000-4000-8000-000000000001",
+          "command_id": "00000000-0000-4000-8000-000000000004",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 0,
+          "node": "serialize",
+          "outcome": "passed",
+          "explanation_key": "serialize.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000007",
+          "trace_id": "00000000-0000-4000-8000-000000000001",
+          "command_id": "00000000-0000-4000-8000-000000000004",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 1,
+          "node": "transport_send",
+          "outcome": "passed",
+          "explanation_key": "transport_send.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000008",
+          "trace_id": "00000000-0000-4000-8000-000000000001",
+          "command_id": "00000000-0000-4000-8000-000000000004",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 2,
+          "node": "receipt",
+          "outcome": "passed",
+          "explanation_key": "receipt.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "source": "client_runtime",
+          "state": "hello_confirmed"
+        },
+        {
+          "source": "client_runtime",
+          "state": "closed"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "kind": "command",
+        "connection_trace_id": "00000000-0000-4000-8000-000000000001",
+        "server_instance_id": "00000000-0000-4000-8000-000000000002",
+        "connection_id": "00000000-0000-4000-8000-000000000003",
+        "trace_id": "00000000-0000-4000-8000-000000000009",
+        "command_id": "00000000-0000-4000-8000-000000000009",
+        "attempt_id": "00000000-0000-4000-8000-000000000010",
+        "request_type": "PlayCard",
+        "result": "UNKNOWN_FIELD",
+        "revision": null,
+        "summarized": false,
+        "steps": [
+          {
+            "event_id": "00000000-0000-4000-8000-000000000011",
+            "trace_id": "00000000-0000-4000-8000-000000000009",
+            "command_id": "00000000-0000-4000-8000-000000000009",
+            "room_id": "00000000-0000-4000-8000-000000000012",
+            "battle_id": "00000000-0000-4000-8000-000000000013",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 0,
+            "node": "serialize",
+            "outcome": "passed",
+            "explanation_key": "serialize.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000014",
+            "trace_id": "00000000-0000-4000-8000-000000000009",
+            "command_id": "00000000-0000-4000-8000-000000000009",
+            "room_id": "00000000-0000-4000-8000-000000000012",
+            "battle_id": "00000000-0000-4000-8000-000000000013",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 1,
+            "node": "transport_send",
+            "outcome": "passed",
+            "explanation_key": "transport_send.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "battle_id": null,
+            "code": "UNKNOWN_FIELD",
+            "command_id": "00000000-0000-4000-8000-000000000009",
+            "event_id": "00000000-0000-4000-8000-000000000015",
+            "evidence_ref": null,
+            "explanation_key": "decode.rejected",
+            "node": "decode",
+            "outcome": "rejected",
+            "producer": "server",
+            "room_id": null,
+            "sequence": 0,
+            "source": "server_runtime",
+            "trace_id": "00000000-0000-4000-8000-000000000009"
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000016",
+            "trace_id": "00000000-0000-4000-8000-000000000009",
+            "command_id": "00000000-0000-4000-8000-000000000009",
+            "room_id": "00000000-0000-4000-8000-000000000012",
+            "battle_id": "00000000-0000-4000-8000-000000000013",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 2,
+            "node": "receipt",
+            "outcome": "passed",
+            "explanation_key": "receipt.passed",
+            "code": null,
+            "evidence_ref": null
+          }
+        ]
+      }
+    ],
+    "before": 2,
+    "after": 2,
+    "sends": 2
+  },
+  {
+    "origin": "firefox_rust_quic_no_rooms",
+    "scenario": "certificate_failure",
+    "connection": {
+      "kind": "connection",
+      "connection_trace_id": "00000000-0000-4000-8000-000000000017",
+      "server_instance_id": null,
+      "connection_id": null,
+      "trace_id": "00000000-0000-4000-8000-000000000017",
+      "command_id": null,
+      "attempt_id": null,
+      "request_type": null,
+      "result": null,
+      "revision": null,
+      "summarized": false,
+      "steps": [
+        {
+          "source": "client_runtime",
+          "state": "connecting"
+        },
+        {
+          "source": "client_runtime",
+          "state": "failed",
+          "cause": "undetermined"
+        }
+      ]
+    },
+    "commands": [],
+    "before": 0,
+    "after": 0,
+    "sends": 0
+  },
+  {
+    "origin": "firefox_node_ws_game",
+    "scenario": "normal",
+    "connection": {
+      "kind": "connection",
+      "connection_trace_id": "00000000-0000-4000-8000-000000000018",
+      "server_instance_id": "00000000-0000-4000-8000-000000000019",
+      "connection_id": "00000000-0000-4000-8000-000000000020",
+      "trace_id": "00000000-0000-4000-8000-000000000018",
+      "command_id": "00000000-0000-4000-8000-000000000021",
+      "attempt_id": "00000000-0000-4000-8000-000000000022",
+      "request_type": "Hello",
+      "result": "HelloAck",
+      "revision": null,
+      "summarized": false,
+      "steps": [
+        {
+          "source": "client_runtime",
+          "state": "connecting"
+        },
+        {
+          "source": "client_runtime",
+          "state": "ready"
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000023",
+          "trace_id": "00000000-0000-4000-8000-000000000018",
+          "command_id": "00000000-0000-4000-8000-000000000021",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 0,
+          "node": "serialize",
+          "outcome": "passed",
+          "explanation_key": "serialize.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000024",
+          "trace_id": "00000000-0000-4000-8000-000000000018",
+          "command_id": "00000000-0000-4000-8000-000000000021",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 1,
+          "node": "transport_send",
+          "outcome": "passed",
+          "explanation_key": "transport_send.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000025",
+          "trace_id": "00000000-0000-4000-8000-000000000018",
+          "command_id": "00000000-0000-4000-8000-000000000021",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 2,
+          "node": "receipt",
+          "outcome": "passed",
+          "explanation_key": "receipt.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "source": "client_runtime",
+          "state": "hello_confirmed"
+        },
+        {
+          "source": "client_runtime",
+          "state": "closed"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "kind": "command",
+        "connection_trace_id": "00000000-0000-4000-8000-000000000018",
+        "server_instance_id": "00000000-0000-4000-8000-000000000019",
+        "connection_id": "00000000-0000-4000-8000-000000000020",
+        "trace_id": "00000000-0000-4000-8000-000000000026",
+        "command_id": "00000000-0000-4000-8000-000000000026",
+        "attempt_id": "00000000-0000-4000-8000-000000000027",
+        "request_type": "PlayCard",
+        "result": "applied",
+        "revision": 6,
+        "summarized": false,
+        "steps": [
+          {
+            "event_id": "00000000-0000-4000-8000-000000000028",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 0,
+            "node": "serialize",
+            "outcome": "passed",
+            "explanation_key": "serialize.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000031",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 1,
+            "node": "transport_send",
+            "outcome": "passed",
+            "explanation_key": "transport_send.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000032",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "decode",
+            "outcome": "passed",
+            "sequence": 0,
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "code": null,
+            "explanation_key": "decode.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000033",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "authorize",
+            "outcome": "passed",
+            "sequence": 1,
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "code": null,
+            "explanation_key": "authorize.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000034",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "dedup",
+            "outcome": "passed",
+            "sequence": 2,
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "code": null,
+            "explanation_key": "dedup.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000035",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "rule_check",
+            "outcome": "passed",
+            "sequence": 3,
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "code": null,
+            "explanation_key": "rule_check.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000036",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "state_commit",
+            "outcome": "passed",
+            "sequence": 4,
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "code": null,
+            "explanation_key": "state_commit.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000037",
+            "trace_id": "00000000-0000-4000-8000-000000000026",
+            "command_id": "00000000-0000-4000-8000-000000000026",
+            "room_id": "00000000-0000-4000-8000-000000000029",
+            "battle_id": "00000000-0000-4000-8000-000000000030",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 2,
+            "node": "receipt",
+            "outcome": "passed",
+            "explanation_key": "receipt.passed",
+            "code": null,
+            "evidence_ref": null
+          }
+        ]
+      }
+    ],
+    "revision": 5,
+    "before": 3,
+    "after": 3,
+    "sends": 3
+  },
+  {
+    "origin": "firefox_node_ws_game",
+    "scenario": "duplicate_request",
+    "connection": {
+      "kind": "connection",
+      "connection_trace_id": "00000000-0000-4000-8000-000000000038",
+      "server_instance_id": "00000000-0000-4000-8000-000000000019",
+      "connection_id": "00000000-0000-4000-8000-000000000039",
+      "trace_id": "00000000-0000-4000-8000-000000000038",
+      "command_id": "00000000-0000-4000-8000-000000000040",
+      "attempt_id": "00000000-0000-4000-8000-000000000041",
+      "request_type": "Hello",
+      "result": "HelloAck",
+      "revision": null,
+      "summarized": false,
+      "steps": [
+        {
+          "source": "client_runtime",
+          "state": "connecting"
+        },
+        {
+          "source": "client_runtime",
+          "state": "ready"
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000042",
+          "trace_id": "00000000-0000-4000-8000-000000000038",
+          "command_id": "00000000-0000-4000-8000-000000000040",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 0,
+          "node": "serialize",
+          "outcome": "passed",
+          "explanation_key": "serialize.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000043",
+          "trace_id": "00000000-0000-4000-8000-000000000038",
+          "command_id": "00000000-0000-4000-8000-000000000040",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 1,
+          "node": "transport_send",
+          "outcome": "passed",
+          "explanation_key": "transport_send.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "event_id": "00000000-0000-4000-8000-000000000044",
+          "trace_id": "00000000-0000-4000-8000-000000000038",
+          "command_id": "00000000-0000-4000-8000-000000000040",
+          "room_id": null,
+          "battle_id": null,
+          "source": "client_runtime",
+          "producer": "client",
+          "sequence": 2,
+          "node": "receipt",
+          "outcome": "passed",
+          "explanation_key": "receipt.passed",
+          "code": null,
+          "evidence_ref": null
+        },
+        {
+          "source": "client_runtime",
+          "state": "hello_confirmed"
+        },
+        {
+          "source": "client_runtime",
+          "state": "closed"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "kind": "command",
+        "connection_trace_id": "00000000-0000-4000-8000-000000000038",
+        "server_instance_id": "00000000-0000-4000-8000-000000000019",
+        "connection_id": "00000000-0000-4000-8000-000000000039",
+        "trace_id": "00000000-0000-4000-8000-000000000045",
+        "command_id": "00000000-0000-4000-8000-000000000045",
+        "attempt_id": "00000000-0000-4000-8000-000000000046",
+        "request_type": "PlayCard",
+        "result": "applied",
+        "revision": 6,
+        "summarized": false,
+        "steps": [
+          {
+            "event_id": "00000000-0000-4000-8000-000000000047",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 0,
+            "node": "serialize",
+            "outcome": "passed",
+            "explanation_key": "serialize.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000050",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 1,
+            "node": "transport_send",
+            "outcome": "passed",
+            "explanation_key": "transport_send.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000051",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "decode",
+            "outcome": "passed",
+            "sequence": 0,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "decode.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000052",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "authorize",
+            "outcome": "passed",
+            "sequence": 1,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "authorize.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000053",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "dedup",
+            "outcome": "passed",
+            "sequence": 2,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "dedup.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000054",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "rule_check",
+            "outcome": "passed",
+            "sequence": 3,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "rule_check.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000055",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "state_commit",
+            "outcome": "passed",
+            "sequence": 4,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "state_commit.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000056",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 2,
+            "node": "receipt",
+            "outcome": "passed",
+            "explanation_key": "receipt.passed",
+            "code": null,
+            "evidence_ref": null
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "connection_trace_id": "00000000-0000-4000-8000-000000000038",
+        "server_instance_id": "00000000-0000-4000-8000-000000000019",
+        "connection_id": "00000000-0000-4000-8000-000000000039",
+        "trace_id": "00000000-0000-4000-8000-000000000045",
+        "command_id": "00000000-0000-4000-8000-000000000045",
+        "attempt_id": "00000000-0000-4000-8000-000000000057",
+        "request_type": "PlayCard",
+        "result": "duplicate",
+        "revision": 6,
+        "summarized": false,
+        "steps": [
+          {
+            "event_id": "00000000-0000-4000-8000-000000000058",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 0,
+            "node": "serialize",
+            "outcome": "passed",
+            "explanation_key": "serialize.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000059",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 1,
+            "node": "transport_send",
+            "outcome": "passed",
+            "explanation_key": "transport_send.passed",
+            "code": null,
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000060",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "decode",
+            "outcome": "passed",
+            "sequence": 0,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "decode.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000061",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "authorize",
+            "outcome": "passed",
+            "sequence": 1,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": null,
+            "explanation_key": "authorize.passed",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000062",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "source": "server_runtime",
+            "producer": "server",
+            "node": "dedup",
+            "outcome": "info",
+            "sequence": 2,
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "code": "DUPLICATE_COMMAND",
+            "explanation_key": "dedup.info",
+            "evidence_ref": null
+          },
+          {
+            "event_id": "00000000-0000-4000-8000-000000000063",
+            "trace_id": "00000000-0000-4000-8000-000000000045",
+            "command_id": "00000000-0000-4000-8000-000000000045",
+            "room_id": "00000000-0000-4000-8000-000000000048",
+            "battle_id": "00000000-0000-4000-8000-000000000049",
+            "source": "client_runtime",
+            "producer": "client",
+            "sequence": 2,
+            "node": "receipt",
+            "outcome": "passed",
+            "explanation_key": "receipt.passed",
+            "code": null,
+            "evidence_ref": null
+          }
+        ]
+      }
+    ],
+    "revision": 5,
+    "before": 3,
+    "after": 3,
+    "sends": 4
+  }
+]

@@ -16,7 +16,7 @@ export async function serve({ lab = false, wrongOrigin = false } = {}) {
     ['/frames', 'public/frames.html', 'text/html'],
     ['/frames.css', 'public/style.css', 'text/css'],
     ['/frames.mjs', 'public/frames.mjs', 'text/javascript'],
-    ...['frame', 'index', 'session', 'webtransport', 'websocket'].map(name =>
+    ...['frame', 'index', 'session', 'trace', 'webtransport', 'websocket'].map(name =>
       ['/transport/' + name + '.mjs', '../../web/transport/' + name + '.mjs', 'text/javascript']),
     ...['schema.mjs', 'strict.mjs', 'server-message.schema.json', 'web-control.schema.json'].map(name =>
       ['/protocol/' + name, '../../protocol/' + name, name.endsWith('.json') ? 'application/json' : 'text/javascript']),

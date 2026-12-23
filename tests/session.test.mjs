@@ -11,7 +11,7 @@ const result = (request, payload) => ({
   protocol_version: 'web-demo/1', command_id: request.command_id, type: 'ControlResult', payload,
 });
 
-async function fixture(t) {
+async function fixture(t, onTrace) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(globalThis, 'fetch', async url => ({ ok: true, json: () => load(url.split('/').pop()) }));
   const received = [], errors = [], sent = [], activity = [];
@@ -20,7 +20,7 @@ async function fixture(t) {
     events = callbacks;
     return { ready: Promise.resolve(), send: text => sent.push(JSON.parse(text)), close() { closed++; } };
   }, {
-    onMessage: (m, req) => received.push({ m, req }),
+    onTrace, onMessage: (m, req) => received.push({ m, req }),
     onError: error => errors.push(error), onClose() {},
     onActivity: (busy, uncertain) => activity.push({ busy, uncertain }),
   });
@@ -42,6 +42,117 @@ async function expire(t, session, req) {
   t.mock.timers.tick(7000);
   await rejected;
 }
+
+const nodes = trace => trace.steps.map(step => step.node ?? step.state);
+
+test('connection, late verdict, replay and retry keep independent identities', async t => {
+  const traces = [];
+  const f = await fixture(t, trace => traces.push(trace));
+  const hello = traces.at(-1);
+  assert.deepEqual(nodes(hello), ['connecting', 'ready', 'serialize', 'transport_send', 'receipt', 'hello_confirmed']);
+  assert.notEqual(hello.trace_id, f.sent[0].command_id);
+  assert.equal(hello.connection_id, example('hello_ack').payload.connection_id);
+  const play = f.session.command('PlayCard', null, { private: 'secret' });
+  play.command_id = example('play_applied').command_id;
+  await expire(t, f.session, play);
+  const waiting = traces.at(-1);
+  assert.deepEqual(nodes(waiting), ['serialize', 'transport_send', 'timeout']);
+  f.reply('play_applied', play.command_id);
+  const first = traces.at(-1);
+  assert.equal(first.connection_trace_id, hello.trace_id);
+  assert.equal(first.attempt_id, waiting.attempt_id);
+  assert.deepEqual(nodes(first), [...nodes(waiting), 'decode', 'authorize', 'dedup', 'rule_check', 'state_commit', 'receipt']);
+  assert.ok(Object.isFrozen(first.steps) && first.steps.every(Object.isFrozen));
+  assert.doesNotMatch(JSON.stringify(traces), /secret|payload|self_hand|display_name/);
+  f.reply('play_applied', play.command_id);
+  assert.equal(traces.at(-1), first);
+  const { replayTrace } = await import('../web/transport/trace.mjs');
+  const replay = [];
+  replayTrace(first, step => replay.push(step));
+  assert.deepEqual(replay, first.steps);
+  assert.equal(f.sent.length, 2);
+  const retry = f.session.request(play);
+  f.reply('duplicate', play.command_id);
+  await retry;
+  const second = traces.at(-1);
+  assert.deepEqual(f.sent[1], f.sent[2]);
+  assert.equal(second.command_id, first.command_id);
+  assert.notEqual(second.attempt_id, first.attempt_id);
+  assert.deepEqual(nodes(second), ['serialize', 'transport_send', 'dedup', 'receipt']);
+  assert.equal(second.steps[2].code, 'DUPLICATE_COMMAND');
+  const old = f.events();
+  f.session.disconnect();
+  assert.equal(nodes(traces.at(-1)).at(-1), 'closed');
+  const connected = f.session.connect();
+  await new Promise(setImmediate);
+  f.reply('hello_ack', f.sent.at(-1).command_id);
+  await connected;
+  const next = traces.at(-1);
+  old.onStatus({ state: 'failed', reason: 'secret' });
+  assert.equal(traces.at(-1), next);
+  assert.notEqual(next.trace_id, hello.trace_id);
+});
+
+test('only correlated, ordered server evidence is included and receipt survives the cap', async t => {
+  const traces = [];
+  const f = await fixture(t, trace => traces.push(trace));
+  const { payload, command_id } = example('play_applied');
+  const play = { ...f.session.command('PlayCard'), command_id };
+  const pending = f.session.request(play);
+  const events = payload.events;
+  payload.events = [events[2], events[0], events[0], { ...events[1], command_id: crypto.randomUUID() },
+    { ...events[3], trace_id: crypto.randomUUID() }, { ...events[4], explanation_key: 'decode.passed' }];
+  f.reply('play_applied', command_id, { payload });
+  await pending;
+  assert.deepEqual(nodes(traces.at(-1)), ['serialize', 'transport_send', 'decode', 'dedup', 'receipt']);
+  const next = f.session.request(play);
+  payload.events = Array.from({ length: 64 }, (_, sequence) => ({ ...events[0], event_id: crypto.randomUUID(), sequence }));
+  f.reply('play_applied', command_id, { payload });
+  await next;
+  const trace = traces.at(-1);
+  assert.equal(trace.steps.length, 64);
+  assert.equal(trace.summarized, true);
+  assert.equal(nodes(trace).at(-1), 'receipt');
+});
+
+test('observer errors cannot interrupt delivery and local failures are never receipts', async t => {
+  const traces = [];
+  const f = await fixture(t, trace => { traces.push(trace); throw new Error('renderer'); });
+  const play = f.session.command('PlayCard', null, { secret: 1n });
+  await assert.rejects(f.session.request(play), TypeError);
+  assert.deepEqual(nodes(traces.at(-1)), ['serialize']);
+  assert.equal(traces.at(-1).steps[0].outcome, 'rejected');
+  assert.equal(f.sent.length, 1);
+  const pending = f.session.request(f.session.command('PlayCard'));
+  f.reply('join_applied', f.sent.at(-1).command_id);
+  await assert.rejects(pending, /连接已结束/);
+  assert.ok(!traces.filter(r => r.kind === 'command').some(r => nodes(r).includes('receipt')));
+  assert.equal(nodes(traces.at(-1)).at(-1), 'failed');
+});
+
+test('failed startup and rejected queue attempts never export free text or invent delivery', async t => {
+  const traces = [];
+  const callbacks = { onTrace: r => traces.push(r), onActivity() {}, onMessage() {}, onClose() {}, onError: assert.fail };
+  const unavailable = createSession(() => { throw new Error('private'); }, callbacks);
+  await assert.rejects(unavailable.connect(), /private/);
+  assert.deepEqual(nodes(traces.at(-1)), ['connecting', 'failed']);
+  t.mock.method(globalThis, 'fetch', async url => ({ ok: true, json: () => load(url.split('/').pop()) }));
+  const session = createSession(({ onText }) => ({
+    ready: Promise.resolve(), close() {},
+    send(text) {
+      const m = JSON.parse(text);
+      if (m.type !== 'Hello') throw new Error('private');
+      queueMicrotask(() => onText(JSON.stringify({ ...example('hello_ack'), command_id: m.command_id })));
+    },
+  }), callbacks);
+  await session.connect();
+  await assert.rejects(session.request(session.command('private', { room_id: 'private' })), /private/);
+  const rejected = traces.at(-1);
+  assert.deepEqual(nodes(rejected), ['serialize', 'transport_send']);
+  assert.equal(rejected.steps.at(-1).outcome, 'rejected');
+  assert.doesNotMatch(JSON.stringify(traces), /private/);
+  session.disconnect();
+});
 
 test('late control and certificate replies retain context once and leave unrelated work pending', async t => {
   const f = await fixture(t);
