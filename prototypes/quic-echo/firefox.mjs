@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { certs } from './serve.mjs';
 
 // Playwright's Firefox reads this policy only in the spawned process's fresh profile.
-export async function withFirefox(callback, { headless = true, trust = true } = {}) {
+export async function withFirefox(callback, { headless = true, trust = true, dir: certDir = certs } = {}) {
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
   const { firefox } = await import('playwright');
   const dir = await mkdtemp(join(tmpdir(), 'sgl-s1-'));
   try {
     const policy = join(dir, 'policies.json');
-    const ca = fileURLToPath(new URL('ca.pem', certs));
+    const ca = fileURLToPath(new URL('ca.pem', certDir));
     await writeFile(policy, JSON.stringify({
       policies: trust ? { Certificates: { Install: [ca] } } : {},
     }), { flag: 'wx' });

@@ -7,4 +7,10 @@ publish = false
 [dependencies]
 anyhow = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
-wtransport = { version = "0.7.2", default-features = false, features = ["ring"] }
+wtransport.workspace = true
+sgl-transport = { path = "../../crates/sgl-transport" }
+sgl-protocol = { path = "../../crates/sgl-protocol" }
+log = "0.4"
+
+[dev-dependencies]
+rustls.workspace = true

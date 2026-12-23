@@ -1,14 +1,15 @@
-import { matches } from '/protocol/schema.mjs';
+import { matches } from '../../protocol/schema.mjs';
+import { parseStrict } from '../../protocol/strict.mjs';
 
-async function loadSchema() {
-  const response = await fetch('/protocol/server-message.schema.json');
+async function loadSchema(name) {
+  const response = await fetch('/protocol/' + name + '.schema.json', { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('无法加载接口合同');
   return response.json();
 }
 
 // This module owns the v1 session, including the pending requests for this connection only.
-export function createSession(openTransport, { onMessage, onActivity, onClose, onError }) {
-  let channel = null, instance = null, sequence = 0, uncertain = null, schema;
+export function createSession(openTransport, { onMessage, onActivity, onClose, onError, onStatus }) {
+  let channel = null, instance = null, sequence = 0, uncertain = null, schemas;
   const pending = new Map();
 
   function notifyActivity() {
@@ -29,6 +30,8 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
   function request(message, track = true) {
     return new Promise((resolve, reject) => {
       if (!channel) throw new Error('连接未建立，请重新开始。');
+      if (!instance && message.type !== 'Hello') throw new Error('服务端尚未确认连接。');
+      if (pending.size >= 64) throw new Error('等待回执的请求过多。');
       const id = message.command_id;
       if (pending.has(id)) throw new Error('请求仍在等待回执。');
       channel.send(JSON.stringify(message));
@@ -40,25 +43,28 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
         }
         notifyActivity();
         reject(new Error(uncertain ? '结果未确认，请查询原请求。' : '请求确认超时。'));
-      }, 7000);
+      }, message.type === 'Hello' ? 5000 : 7000);
       pending.set(id, { message, resolve, reject, timer, track });
       notifyActivity();
     });
   }
 
   function receive(text) {
-    const m = JSON.parse(text);
+    const m = parseStrict(text);
+    const entry = pending.get(m.command_id);
     if (m.protocol_version === 1) {
-      if (!matches(schema, m)) throw new Error('服务端消息未通过接口合同校验。');
+      if (!matches(schemas[0], m)) throw new Error('服务端消息未通过接口合同校验。');
+      if (m.type === 'HelloAck' && (instance || entry?.message.type !== 'Hello')) throw new Error('握手回执不匹配。');
+      if (!instance && !['HelloAck', 'ProtocolError'].includes(m.type)) throw new Error('服务端尚未确认连接。');
       if (instance && m.server_instance_id !== instance) throw new Error('服务端实例发生变化，请重新连接。');
       if (m.message_seq <= sequence) throw new Error('服务端消息序号异常。');
       sequence = m.message_seq;
       if (m.type === 'HelloAck') instance = m.server_instance_id;
-    } else if (m.protocol_version !== 'web-demo/1' || !['ControlResult', 'CertificateResult'].includes(m.type)
-      || !m.payload || typeof m.command_id !== 'string') {
+    } else if (!instance || m.protocol_version !== 'web-demo/1' || !matches(schemas[1], m)
+      || entry?.message.web_demo_version !== 1
+      || (m.type === 'CertificateResult' && entry.message.type !== 'CertificateProbe')) {
       throw new Error('未知服务端消息。');
     }
-    const entry = pending.get(m.command_id);
     onMessage(m, entry?.message);
     if (entry) {
       clearTimeout(entry.timer);
@@ -85,8 +91,10 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
   }
 
   async function connect() {
+    if (channel) disconnect();
     // Ignore callbacks from an old room after a scene change.
     const current = openTransport({
+      onStatus(event) { if (current === channel) onStatus?.(event); },
       onText(text) {
         if (current !== channel) return;
         try { receive(text); }
@@ -104,9 +112,11 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     });
     channel = current;
     try {
-      const [, contract] = await Promise.all([current.ready, schema ?? loadSchema()]);
+      const [, contract] = await Promise.all([current.ready, schemas ?? Promise.all([
+        loadSchema('server-message'), loadSchema('web-control'),
+      ])]);
       if (current !== channel) throw new Error('连接已结束。');
-      schema = contract;
+      schemas = contract;
       const reply = await request(command('Hello', null, { client_version: 'web-0.1.0' }));
       if (reply.type !== 'HelloAck') throw new Error('服务端未确认连接。');
     } catch (error) {

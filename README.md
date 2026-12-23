@@ -2,7 +2,7 @@
 
 多人合作卡牌战斗与通信安全可视化教学系统。
 
-当前 Web 初版支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。独立的 [S1 往返原型](prototypes/quic-echo/README.md)已验证浏览器通过 WebTransport 和 HTTP/3 直连 Rust。游戏仍走 WS/WSS，Bevy 桌面客户端留作扩展。
+当前 Web 初版支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。[独立原型](prototypes/quic-echo/README.md)已验证浏览器通过 WebTransport 和 HTTP/3 直连 Rust，使用 v1 应用帧收发消息。游戏仍走 WS/WSS，Bevy 桌面客户端留作扩展。
 
 新组员请先阅读[项目交接与四人分工](docs/13-项目交接与四人分工.md)，了解当前进度、各自的首项任务、运行方法和联调标准。
 
@@ -23,6 +23,8 @@ npm start
 - [Web 适配设计、实现范围及验证记录](docs/11-Web初版适配与验证.md)
 - [后续 QUIC 原型到最终程序的过程计划](docs/12-QUIC原型验证到最终落地过程计划.md)
 - [S1 运行与复验](prototypes/quic-echo/README.md) · [S1 阶段记录](docs/progress/S01-阶段记录.md)。原型和 Web Demo 共用 TCP 3000，请分开运行。
+- [S2 安全传输验收](docs/progress/S02-阶段记录.md)。完成原型首次准备后执行 `npm run quic:s2`，验证证书、握手、UDP 收发和连接限制。
+- [S3 应用帧与会话验收](docs/progress/S03-阶段记录.md)。执行 `npm run quic:s3` 验证 v1 Hello、连续回执、错误处理与停服行为。游戏房间仍由 Node 提供。
 
 ```powershell
 npm test

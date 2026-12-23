@@ -1,23 +1,40 @@
-use std::{net::SocketAddr, path::Path, time::Duration};
+mod observation;
+mod session;
 
 use anyhow::{Context, Result, bail, ensure};
+use sgl_transport::{allowed, server_config};
+use std::{path::Path, time::Duration};
 use tokio::{task::JoinSet, time::timeout};
-use wtransport::{Endpoint, Identity, ServerConfig, endpoint::IncomingSession};
+use wtransport::{Endpoint, endpoint::IncomingSession};
 
 const LIMIT: Duration = Duration::from_secs(5);
 const MAX_SESSIONS: usize = 16;
 
-fn allowed(authority: &str, path: &str, origin: Option<&str>) -> bool {
-    authority == "localhost:4433" && path == "/game" && origin == Some("https://localhost:3000")
-}
-
-async fn echo(incoming: IncomingSession, session: u64) -> Result<()> {
-    let request = incoming.await?;
-    if !allowed(request.authority(), request.path(), request.origin()) {
+async fn serve(
+    incoming: IncomingSession,
+    session: u64,
+    port: u16,
+    instance: Option<sgl_protocol::Uuid>,
+) -> Result<()> {
+    println!(
+        "session={session} event=incoming port={port} peer={}",
+        incoming.remote_address()
+    );
+    // IncomingSession awaits Quinn's completed handshake; never enter 0-RTT.
+    let request = timeout(LIMIT, incoming).await??;
+    if !allowed(port, request.authority(), request.path(), request.origin()) {
+        let field = if request.origin() != Some(sgl_transport::ORIGIN) {
+            "origin"
+        } else if request.path() != sgl_transport::PATH {
+            "path"
+        } else {
+            "authority"
+        };
+        println!("session={session} event=rejected field={field}");
         request.forbidden().await;
-        bail!("request rejected");
+        return Ok(());
     }
-    let connection = request.accept().await?;
+    let connection = timeout(LIMIT, request.accept()).await??;
     ensure!(
         connection.handshake_data().alpn() == Some(b"h3"),
         "unexpected ALPN"
@@ -27,33 +44,65 @@ async fn echo(incoming: IncomingSession, session: u64) -> Result<()> {
         connection.remote_address()
     );
 
-    // A probe is exactly one u32 followed by FIN, regardless of read boundaries.
-    let (mut tx, mut rx) = connection.accept_bi().await?;
-    let mut bytes = [0; 4];
-    rx.read_exact(&mut bytes).await?;
-    ensure!(rx.read(&mut [0]).await?.is_none(), "oversized probe");
-    let id = u32::from_be_bytes(bytes);
-    println!("session={session} event=received id={id}");
-    tx.write_all(&bytes).await?;
-    println!("session={session} event=sent id={id}");
-    tx.finish().await?;
-    // Let the browser consume the response before dropping the connection.
-    connection.closed().await;
+    // Only police WebTransport application traffic. HTTP/3 has its own streams.
+    let exchange = async {
+        if let Some(id) = instance {
+            session::run(&connection, id, session).await?;
+            return Ok(None);
+        }
+        let (mut tx, mut rx) = connection.accept_bi().await?;
+        let early = rx.quic_stream().is_0rtt();
+        println!("session={session} event=stream early={early}");
+        ensure!(!early, "early stream");
+        let one = async {
+            let mut bytes = [0; 4];
+            rx.read_exact(&mut bytes).await?;
+            ensure!(rx.read(&mut [0]).await?.is_none(), "oversized probe");
+            let id = u32::from_be_bytes(bytes);
+            println!("session={session} event=received id={id}");
+            tx.write_all(&bytes).await?;
+            println!("session={session} event=sent id={id}");
+            // The echo client validates the ID and FIN, then closes the session.
+            // Queue FIN without racing a separate peer acknowledgement against
+            // that close. S3 drains its persistent stream in session::write_loop.
+            tx.quic_stream_mut().finish()?;
+            connection.closed().await;
+            Ok::<(), anyhow::Error>(())
+        };
+        tokio::select! {
+            biased;
+            Ok(_) = connection.accept_bi() => Ok(Some("second_bi")),
+            result = one => result.map(|_| None),
+        }
+    };
+    let violation = tokio::select! {
+        biased;
+        Ok(_) = connection.accept_uni() => Some("uni"),
+        Ok(_) = connection.receive_datagram() => Some("datagram"),
+        result = exchange => match result {
+            Ok(value) => value,
+            Err(err) => {
+                connection.close(1u32.into(), b"stream ended");
+                return Err(err);
+            }
+        },
+    };
+    if let Some(kind) = violation {
+        println!("session={session} event=rejected field={kind}");
+        connection.close(1u32.into(), b"unexpected application traffic");
+    } else if instance.is_some() {
+        connection.close(0u32.into(), b"session complete");
+    }
+    let stats = connection.quic_connection().stats();
+    println!(
+        "session={session} event=udp port={port} peer={} rx={} tx={} rx_bytes={} tx_bytes={}",
+        connection.remote_address(),
+        stats.udp_rx.datagrams,
+        stats.udp_tx.datagrams,
+        stats.udp_rx.bytes,
+        stats.udp_tx.bytes
+    );
     Ok(())
-}
-
-async fn config(addr: SocketAddr) -> Result<ServerConfig> {
-    let dir = Path::new("local-data/certs/quic");
-    let identity = Identity::load_pemfiles(dir.join("server.pem"), dir.join("server-key.pem"))
-        .await
-        .context("run npm run quic:certs from the repository root")?;
-    let mut tls = wtransport::tls::server::build_default_tls_config(identity);
-    tls.max_early_data_size = 0;
-    Ok(ServerConfig::builder()
-        .with_bind_address(addr)
-        .with_custom_tls(tls)
-        .max_idle_timeout(Some(LIMIT))?
-        .build())
 }
 
 async fn shutdown() -> Result<()> {
@@ -72,10 +121,36 @@ async fn shutdown() -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let v4 = Endpoint::server(config("127.0.0.1:4433".parse()?).await?)
-        .context("bind 127.0.0.1:4433")?;
-    let v6 = Endpoint::server(config("[::1]:4433".parse()?).await?).context("bind [::1]:4433")?;
-    println!("event=ready url=https://localhost:4433/game");
+    let instance = std::env::args().any(|arg| arg == "--frames").then(|| {
+        sgl_protocol::prepare();
+        sgl_protocol::Uuid::new_v4()
+    });
+    let lab = std::env::args().find_map(|arg| arg.strip_prefix("--lab=").map(str::to_owned));
+    let (port, dir) = match lab.as_deref() {
+        None => (4433, "local-data/certs/quic"),
+        Some("trusted") => (4433, "local-data/certs/quic-s2/trusted"),
+        Some("untrusted") => (4434, "local-data/certs/quic-s2/untrusted"),
+        Some("hostname") => (4435, "local-data/certs/quic-s2/hostname"),
+        _ => bail!("unknown certificate fixture"),
+    };
+    if lab.is_some() {
+        observation::install();
+    }
+    let bind = |ip: std::net::IpAddr| -> Result<_> {
+        let addr = (ip, port).into();
+        let idle = if instance.is_some() {
+            Duration::from_secs(30)
+        } else {
+            LIMIT
+        };
+        let config = server_config(addr, Path::new(dir), idle)
+            .context("check local certificate fixtures")?;
+        Endpoint::server(config).with_context(|| format!("bind {addr}"))
+    };
+    let v4 = bind(std::net::Ipv4Addr::LOCALHOST.into())?;
+    let v6 = bind(std::net::Ipv6Addr::LOCALHOST.into())?;
+    println!("event=policy tls=1.3 suite=TLS_AES_256_GCM_SHA384 group=X25519 early_data=0");
+    println!("event=ready url=https://localhost:{port}/game");
     let mut tasks = JoinSet::new();
     let mut next = 0_u64;
     let stop = shutdown();
@@ -94,10 +169,15 @@ async fn main() -> Result<()> {
         next += 1;
         let session = next;
         tasks.spawn(async move {
-            match timeout(LIMIT, echo(incoming, session)).await {
+            let total = if instance.is_some() {
+                Duration::from_secs(30)
+            } else {
+                LIMIT
+            };
+            match timeout(total, serve(incoming, session, port, instance)).await {
                 Ok(Ok(())) => (),
-                Ok(Err(error)) => eprintln!("session={session} event=error reason={error}"),
-                Err(_) => eprintln!("session={session} event=timeout"),
+                Ok(Err(_)) => println!("session={session} event=error"),
+                Err(_) => println!("session={session} event=timeout"),
             }
             println!("session={session} event=closed");
         });
@@ -111,23 +191,4 @@ async fn main() -> Result<()> {
     .await?;
     println!("event=stopped");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::allowed;
-
-    #[test]
-    fn only_expected_browser_request_is_accepted() {
-        let valid = Some("https://localhost:3000");
-        assert!(allowed("localhost:4433", "/game", valid));
-        assert!(!allowed("localhost:4433", "/game", None));
-        assert!(!allowed(
-            "localhost:4433",
-            "/game",
-            Some("http://localhost:3000")
-        ));
-        assert!(!allowed("localhost:4433", "/game?x=1", valid));
-        assert!(!allowed("other:4433", "/game", valid));
-    }
 }

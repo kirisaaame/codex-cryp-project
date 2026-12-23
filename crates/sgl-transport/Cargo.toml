@@ -1,0 +1,15 @@
+[package]
+name = "sgl-transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+rustls.workspace = true
+wtransport.workspace = true
+tokio = { version = "1", features = ["io-util", "time", "sync", "macros"] }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "test-util"] }

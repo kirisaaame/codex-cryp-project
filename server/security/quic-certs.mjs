@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const parent = fileURLToPath(new URL('../../local-data/certs/', import.meta.url));
-const target = join(parent, 'quic');
+const lab = process.argv.includes('--s2');
+const target = join(parent, lab ? 'quic-s2' : 'quic');
 const readCert = (dir, name) => new X509Certificate(readFileSync(join(dir, name)));
 
 function generate() {
@@ -22,18 +23,29 @@ function generate() {
       '[root]', 'basicConstraints=critical,CA:TRUE,pathlen:0', 'keyUsage=critical,keyCertSign,cRLSign',
       'subjectKeyIdentifier=hash', '[leaf]', 'basicConstraints=critical,CA:FALSE',
       'keyUsage=critical,digitalSignature', 'extendedKeyUsage=serverAuth',
-      'subjectAltName=DNS:localhost', 'subjectKeyIdentifier=hash', 'authorityKeyIdentifier=keyid',
+      'subjectKeyIdentifier=hash', 'authorityKeyIdentifier=keyid',
     ].join('\n') + '\n');
     const openssl = process.env.OPENSSL_PATH || 'openssl';
     const req = ['req', '-config', 'openssl.cnf', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-sha256'];
-    run(openssl, [...req, '-x509', '-days', '60', '-extensions', 'root', '-subj', '/CN=SecureGameLink Test CA',
-      '-keyout', 'ca-key.pem', '-out', 'ca.pem']);
-    run(openssl, [...req, '-keyout', 'server-key.pem', '-out', 'server.csr']);
-    run(openssl, ['x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca-key.pem',
-      '-CAcreateserial', '-days', '30', '-sha256', '-extfile', 'openssl.cnf', '-extensions', 'leaf', '-out', 'server.pem']);
-    run(openssl, ['verify', '-CAfile', 'ca.pem', '-verify_hostname', 'localhost', '-purpose', 'sslserver', 'server.pem']);
-    // S1 has no need to retain a CA signing key.
-    for (const name of ['ca-key.pem', 'ca.srl', 'server.csr', 'openssl.cnf']) rmSync(join(dir, name), { force: true });
+    for (const root of lab ? ['trusted', 'untrusted'] : ['trusted']) {
+      const base = lab ? root + '/' : '';
+      if (lab) mkdirSync(join(dir, root));
+      const ca = base + 'ca.pem';
+      run(openssl, [...req, '-x509', '-days', '60', '-extensions', 'root', '-subj', '/CN=SecureGameLink ' + root,
+        '-keyout', 'ca-key.pem', '-out', ca]);
+      for (const wrong of lab && root === 'trusted' ? [false, true] : [false]) {
+        const host = wrong ? 'invalid.local' : 'localhost';
+        const leaf = wrong ? 'hostname/' : base;
+        if (wrong) mkdirSync(join(dir, 'hostname'));
+        writeFileSync(join(dir, 'leaf.cnf'), readFileSync(join(dir, 'openssl.cnf'), 'utf8') + 'subjectAltName=DNS:' + host + '\n');
+        run(openssl, [...req, '-subj', '/CN=' + host, '-keyout', leaf + 'server-key.pem', '-out', 'server.csr']);
+        run(openssl, ['x509', '-req', '-in', 'server.csr', '-CA', ca, '-CAkey', 'ca-key.pem',
+          '-CAserial', 'ca.srl', '-CAcreateserial', '-days', '30', '-sha256', '-extfile', 'leaf.cnf', '-extensions', 'leaf', '-out', leaf + 'server.pem']);
+        run(openssl, ['verify', '-CAfile', ca, '-verify_hostname', host, '-purpose', 'sslserver', leaf + 'server.pem']);
+      }
+      rmSync(join(dir, 'ca-key.pem'));
+    }
+    for (const name of ['ca.srl', 'server.csr', 'openssl.cnf', 'leaf.cnf']) rmSync(join(dir, name), { force: true });
     renameSync(dir, target);
   } finally {
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
@@ -41,13 +53,20 @@ function generate() {
 }
 
 if (!existsSync(target)) generate();
-const ca = readCert(target, 'ca.pem');
-const server = readCert(target, 'server.pem');
-if (!ca.ca || server.ca || !server.verify(ca.publicKey) || !server.checkHost('localhost')
-    || !server.checkPrivateKey(createPrivateKey(readFileSync(join(target, 'server-key.pem'))))
-    || [ca, server].some(c => Date.now() < Date.parse(c.validFrom) || Date.now() >= Date.parse(c.validTo))) {
-  throw new Error('本地证书无效。请先移走 local-data/certs/quic 目录再重新生成。');
+const trusted = readCert(lab ? join(target, 'trusted') : target, 'ca.pem');
+for (const kind of lab ? ['trusted', 'hostname', 'untrusted'] : ['trusted']) {
+  const dir = lab ? join(target, kind) : target;
+  const ca = kind === 'untrusted' ? readCert(dir, 'ca.pem') : trusted;
+  const server = readCert(dir, 'server.pem');
+  if (!ca.ca || server.ca || !server.verify(ca.publicKey)
+      || server.verify(trusted.publicKey) !== (kind !== 'untrusted')
+      || Boolean(server.checkHost('localhost')) !== (kind !== 'hostname')
+      || (kind === 'hostname' && !server.checkHost('invalid.local'))
+      || !server.checkPrivateKey(createPrivateKey(readFileSync(join(dir, 'server-key.pem'))))
+      || [ca, server].some(c => Date.now() < Date.parse(c.validFrom) || Date.now() >= Date.parse(c.validTo))) {
+    throw new Error('本地证书无效。请先移走 ' + target + ' 再重新生成。');
+  }
+  console.log(kind, 'CA SHA256', ca.fingerprint256);
+  console.log(kind, 'leaf SHA256', server.fingerprint256, '有效期至', server.validTo);
 }
-console.log('local-data/certs/quic 仅用于回环测试。未更改系统信任。');
-console.log('CA SHA256', ca.fingerprint256);
-console.log('localhost SHA256', server.fingerprint256, '有效期至', server.validTo);
+console.log('仅用于回环测试。未更改系统信任。');

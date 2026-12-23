@@ -1,6 +1,6 @@
-# S1 浏览器与 Rust 的 QUIC 往返原型
+# S1 至 S3 浏览器和 Rust 的 QUIC 原型
 
-本原型独立于 Node 游戏。浏览器访问 `https://localhost:3000`，用 WebTransport 直连 Rust 的 `https://localhost:4433/game`。Node 只提供 HTTPS 静态文件。每次点击创建一个新会话和一条双向流，发出 4 字节大端无符号编号并关闭写端。Rust 读满、确认流结束并回送同一编号。浏览器校验长度、编号和流结束后关闭会话。没有 WS、房间、Hello 或 JSON 帧。
+本原型独立于 Node 游戏。浏览器访问 `https://localhost:3000`，用 WebTransport 直连 Rust 的 `https://localhost:4433/game`。Node 只提供 HTTPS 静态文件。S1 和 S2 使用 4 字节大端无符号编号，发出后关闭写端。S3 通过同一双向流连续收发带长度前缀的 JSON 帧。两种模式独占相同的端口，不能同时运行。
 
 ## 首次准备
 
@@ -17,7 +17,36 @@ npm run quic:test
 
 最后一条命令自动执行 JS 与 Rust 测试、构建、启动双端、浏览器验收并关闭服务。运行前请先退出占用 TCP 3000 的旧 Demo 或手动启动的原型。Rust 需要 UDP 4433。两个服务都只绑定 `127.0.0.1` 和 `::1`。测试不会结束外部进程。工具默认从仓库的 `.browser-cache` 查找 Firefox，也尊重显式指定的 `PLAYWRIGHT_BROWSERS_PATH`。
 
-## 手动演示
+## S3 应用帧验收
+
+首次准备后执行 `npm run quic:s3`。先关闭手动启动的演示和其他原型，释放 TCP 3000 与 UDP 4433。脚本复用 S1 证书，执行双端单元测试和 Firefox 验收，结束后关闭自己启动的服务。验证结果在 `artifacts/quic/S03-<UUID>/`。命令退出码为 0 且 `evidence.jsonl` 末行含 `"result":"passed"` 即通过。
+
+手动演示时分别在三个终端执行下列命令，前两个服务就绪后再启动第三个。
+
+```powershell
+npm run quic:frames
+npm run quic:page
+npm run quic:browser -- --frames
+```
+
+临时 Firefox 打开 `https://localhost:3000/frames`。点击“验证会话”，依次收到 `HelloAck`、`UNKNOWN_FIELD` 和 `SERVER_BUSY`。最后一项表明合法请求已到达原型的房间接口，当前不创建房间。关闭浏览器后，用 Ctrl+C 停止其余两个服务。复验原游戏使用单独的 `npm start` 入口。详见 [S3 验收与接口](../../docs/progress/S03-阶段记录.md)。
+
+## S2 安全传输验收
+
+首次准备后，在仓库根目录执行 `npm run quic:s2`。命令会检查或生成隔离的证书，编译服务端和原生测试客户端，运行临时 Firefox，最后关闭自己启动的进程。该命令依赖 OpenSSL 3+。请先停止手动演示，留出以下回环端口。
+
+| 地址 | 用途 |
+|---|---|
+| HTTPS 3000 / 3001 | 正常页面 / 不在白名单的页面来源 |
+| UDP 4433 | 受信 CA 签发的 localhost 正常端点 |
+| UDP 4434 | 另一 CA 签发的 localhost 端点 |
+| UDP 4435 | 受信 CA 签发的 invalid.local 端点。浏览器仍连接 localhost |
+
+S2 不改 S1 的证书。测试材料在 `local-data/certs/quic-s2/`，只将 `trusted/ca.pem` 导入临时 Firefox。生成后移除两份 CA 私钥。过期时移走整个 S2 目录，再运行命令。不要将测试私钥或临时目录提交到 Git。
+
+验收脚本串行核对两次 Firefox 往返、证书拒绝、来源、路径、额外应用流和 Datagram，随后用原生客户端测会话恢复、额外 CONNECT 与只提供 AES-128 的连接。最后关闭 Rust，复查浏览器失败且未打开 WS。结果在 `artifacts/quic/S02-<UUID>/`，以进程退出码为 0 且 `evidence.jsonl` 末行包含 `"result":"passed"` 为通过。详见 [S02 阶段记录](../../docs/progress/S02-阶段记录.md)。
+
+## S1 手动演示
 
 `quic:server` 和 `quic:test` 优先使用当前 PATH 中的 Cargo，也会在当前子进程中追加 `CARGO_HOME/bin`（默认 `$HOME\.cargo\bin`）。若 IDE 在安装 Rust 前已打开，这两个脚本仍可运行。直接执行 `rustup`、`cargo` 等命令时，如遇路径错误，请完全退出并重开 IDE，或使用上方的 PowerShell 临时设置。
 
@@ -47,4 +76,4 @@ npm run quic:browser
 
 刷新与中途停服使用额外的真实空闲会话，避免正常回包太快导致测试没有覆盖中断。未收到关闭信号时由 Rust 的 5 秒总期限兜底。网页显示的耗时包含建连、读写及比对，不用于正式性能统计。未导入 CA 的负对照仅测 HTTPS 页面，S2 另测游戏端点错误 CA 和 SAN。
 
-更多结果见 [S01 阶段记录](../../docs/progress/S01-阶段记录.md)。S3 将改为 v1 Hello 与长度前缀 JSON 帧，游戏页面仍由 D 统一接入。
+更多结果见 [S01 阶段记录](../../docs/progress/S01-阶段记录.md)。正式游戏页面仍由 D 统一接入。

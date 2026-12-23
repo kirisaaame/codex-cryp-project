@@ -1,65 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { X509Certificate, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
-import { setTimeout as delay } from 'node:timers/promises';
+import { X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { withFirefox } from './firefox.mjs';
 import { certs, origin, serve } from './serve.mjs';
 import { endpoint } from './public/probe.mjs';
+import { harness } from './harness.mjs';
 
-const run = join('artifacts', 'quic', 'S01-' + randomUUID());
-mkdirSync(run, { recursive: true });
-console.log(run);
-function log(source, data) {
-  const record = { at: new Date().toISOString(), ...data };
-  console.log(source, JSON.stringify(record));
-  appendFileSync(join(run, source + '.jsonl'), JSON.stringify(record) + '\n');
-}
-
-async function until(condition, label, ms = 6000) {
-  const end = performance.now() + ms;
-  while (!condition()) {
-    if (performance.now() >= end) throw new Error('Timed out: ' + label);
-    await delay(30);
-  }
-}
-
-async function startRust() {
-  const binary = process.platform === 'win32' ? 'quic-echo.exe' : 'quic-echo';
-  const child = spawn(resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug', binary),
-    ['--stop-on-stdin'], { windowsHide: true });
-  const lines = [];
-  let error, exited = false;
-  child.on('error', e => { error = e; });
-  child.once('close', () => { exited = true; });
-  for (const stream of [child.stdout, child.stderr]) {
-    createInterface({ input: stream }).on('line', line => {
-      log('rust', { pid: child.pid, line });
-      lines.push(line);
-    });
-  }
-  async function stop() {
-    if (!exited) child.stdin.end();
-    try {
-      await until(() => exited, 'Rust shutdown', 4000);
-      assert.equal(child.exitCode, 0);
-      assert.ok(lines.includes('event=stopped'));
-    } finally {
-      if (!exited) child.kill();
-    }
-  }
-  try {
-    await until(() => exited || lines.some(l => l === 'event=ready url=' + endpoint), 'Rust startup');
-    if (error) throw error;
-    assert.ok(!exited, 'Rust exited on startup. Check port 4433 and certificates.');
-  } catch (e) {
-    if (!exited) child.kill();
-    throw e;
-  }
-  return { lines, stop };
-}
+const { run, log, until, startRust } = harness('S01');
 
 async function send(page, server, id, expected = 'ok') {
   await page.getByLabel('探测编号').fill(String(id));

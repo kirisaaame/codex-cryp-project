@@ -9,7 +9,8 @@ const bin = join(cargoHome, 'bin');
 process.env.PATH = [process.env.PATH, bin].filter(Boolean).join(delimiter);
 
 const [command, ...args] = process.argv.slice(2);
-const result = spawnSync('cargo', [command, '--locked', '-p', 'quic-echo', ...args],
+const scope = command === 'test' ? ['--workspace'] : ['-p', 'quic-echo'];
+const result = spawnSync('cargo', [command, '--locked', ...scope, ...args],
   { stdio: 'inherit' });
 if (result.error) {
   console.error(result.error.code === 'ENOENT'
