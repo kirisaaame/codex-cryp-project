@@ -27,7 +27,13 @@ test('legal attack changes state once; reordered same content duplicates; change
   f.game.receive(f.a, JSON.stringify(reordered));
   assert.equal(f.a.messages.at(-1).payload.status, 'duplicate'); assert.deepEqual(f.room(), after);
   const altered = structuredClone(first.command); altered.payload.target.entity_id = randomUUID();
-  f.game.receive(f.a, JSON.stringify(altered)); assert.equal(f.a.messages.at(-1).payload.code, 'COMMAND_ID_CONFLICT'); assert.deepEqual(f.room(), after); f.game.close();
+  f.game.receive(f.a, JSON.stringify(altered));
+  const conflict = f.a.messages.at(-1).payload;
+  assert.equal(conflict.code, 'COMMAND_ID_CONFLICT');
+  assert.deepEqual(conflict.events.map(e => e.explanation_key),
+    ['decode.passed', 'authorize.passed', 'dedup.rejected']);
+  assert.deepEqual(f.room(), after);
+  f.game.close();
 });
 test('old round repeats preserve original verdict; rejected commands do not become successful', () => {
   const f = fixture(), card = f.arrange(f.a); const first = f.play(f.a, card);

@@ -72,7 +72,7 @@ export class GameService {
     const budgetKey = `${room.room_id}:${c.playerId}`;
     const canCache = (this.budgetUsed.get(budgetKey) ?? 0) < this.budget;
     const countCommand = () => this.budgetUsed.set(budgetKey, (this.budgetUsed.get(budgetKey) ?? 0) + 1);
-    const events = [this.event(c, m, 'decode'), this.event(c, m, 'authorize', 'passed', null, 1)];
+    const events = [this.event(c, m, 'decode')];
     const reply = (status, code, original = null, evs = events) => this.emit(c, 'CommandResult', m, {
       status, code, original, snapshot: snapshot(this.rooms.get(c.roomId) ?? room, c.playerId), events: evs,
     });
@@ -85,6 +85,7 @@ export class GameService {
           && !room.battle_id && cached.outputGeneration === room.lobby_generation;
         ensure(m.battle_id === room.battle_id || repeatSuccess, 'BATTLE_MISMATCH');
       }
+      events.push(this.event(c, m, 'authorize', 'passed', null, 1));
       if (cached) {
         ensure(cached.fingerprint === canonical(m), 'COMMAND_ID_CONFLICT');
         if (m.type === 'StartBattle' && cached.status === 'applied') ensure(cached.outputBattle === room.battle_id, 'LOBBY_MISMATCH');
@@ -123,7 +124,8 @@ export class GameService {
       if (!cached && canCache && !['COMMAND_BUDGET_EXHAUSTED', 'BATTLE_MISMATCH', 'LOBBY_MISMATCH', 'COMMAND_ID_CONFLICT'].includes(code)) {
         cache.set(key, { fingerprint: canonical(m), status: 'rejected', code, revision: null }); countCommand();
       }
-      events.push(this.event(c, m, events.length >= 3 ? 'rule_check' : 'authorize', 'rejected', code, events.length));
+      const node = events.length === 1 ? 'authorize' : events.length === 2 ? 'dedup' : 'rule_check';
+      events.push(this.event(c, m, node, 'rejected', code, events.length));
       reply('rejected', code);
     }
   }
