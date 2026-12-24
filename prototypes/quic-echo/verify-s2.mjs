@@ -3,31 +3,36 @@ import { execFile, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { harness } from './harness.mjs';
+import { harness, rustBinary } from './harness.mjs';
+import {
+  classifyFailure, countMessages, negotiated, ports, startupErrors, startupReason, verifyCodes,
+} from './certificate-evidence.mjs';
 import { withFirefox } from './firefox.mjs';
 import { origin, serve, labCerts } from './serve.mjs';
 
 const { log, until, startRust } = harness('S02');
-const ports = { trusted: 4433, untrusted: 4434, hostname: 4435 };
 const url = kind => 'https://localhost:' + ports[kind] + '/game';
-const dir = 'local-data/certs/quic-s2';
-const negotiated = 'event=server_hello tls=1.3 suite=TLS_AES_256_GCM_SHA384 group=X25519 selected_psk=';
+const fixtures = {};
 const cleanups = [];
 const errors = [];
 
 function certificate(kind) {
-  const file = dir + '/' + kind + '/server.pem';
+  const file = fileURLToPath(new URL('../' + kind + '/server.pem', labCerts));
   const leaf = new X509Certificate(readFileSync(file));
-  const ca = dir + '/trusted/ca.pem';
+  const ca = fileURLToPath(new URL('ca.pem', labCerts));
   const result = spawnSync(process.env.OPENSSL_PATH || 'openssl', [
     'verify', '-CAfile', ca, '-no-CApath', '-no-CAstore', '-purpose', 'sslserver', '-verify_hostname', 'localhost', file,
   ], { windowsHide: true, encoding: 'utf8', timeout: 5000 });
   if (result.error) throw result.error;
-  const code = result.status === 0 ? 0 : Number(result.stderr.match(/error (\d+) at/)?.[1]);
-  log('fixtures', { kind, url: url(kind), origin, fingerprint: leaf.fingerprint256, san: leaf.subjectAltName,
-    trustedRoot: new X509Certificate(readFileSync(ca)).fingerprint256, opensslVerifyCode: code });
-  assert.equal(code, { trusted: 0, untrusted: 20, hostname: 62 }[kind]);
+  const diagnostics = [...result.stderr.matchAll(/error (\d+) at (\d+) depth/g)];
+  const code = result.status === 0 ? 0
+    : result.status === 2 && diagnostics.length === 1 && diagnostics[0][2] === '0' ? Number(diagnostics[0][1]) : null;
+  fixtures[kind] = { fingerprint: leaf.fingerprint256, opensslVerifyCode: code };
+  log('fixtures', { kind, url: ports[kind] ? url(kind) : undefined, origin, ...fixtures[kind], san: leaf.subjectAltName,
+    validFrom: leaf.validFrom, validTo: leaf.validTo, trustedRoot: new X509Certificate(readFileSync(ca)).fingerprint256 });
+  assert.equal(code, verifyCodes[kind], kind);
 }
 
 async function attempt(page, endpoint, operation, id) {
@@ -106,7 +111,43 @@ async function normal(page, server, id) {
     assert.ok(pos > previous, 'unexpected event order: ' + line);
     previous = pos;
   }
-  log('evidence', { id, pid: server.pid, session, hello, udp });
+  const counts = countMessages(lines);
+  assert.deepEqual(counts, { accepted: 1, streams: 1, processed: 1, sent: 1 });
+  log('evidence', { kind: 'trusted', id, pid: server.pid, session, hello, udp, ...fixtures.trusted, ...counts });
+}
+
+function startupFailure(kind, controlId) {
+  // EOF also stops an unexpectedly successful server. Never start a browser
+  // connection or accept a generic nonzero exit as evidence of a bad key.
+  const result = spawnSync(rustBinary, ['--stop-on-stdin', '--lab=' + kind],
+    { input: '', encoding: 'utf8', timeout: 6000, windowsHide: true });
+  if (result.error) throw result.error;
+  const lines = result.stdout.trim().split(/\r?\n/);
+  const reason = startupReason(kind, result.status, lines);
+  const stage = reason !== 'undetermined' ? 'startup_error' : 'undetermined';
+  log('evidence', { kind, controlId, pid: result.pid, stage, reason, exitCode: result.status,
+    ...fixtures[kind], ...countMessages(lines) });
+  assert.equal(stage, 'startup_error', kind);
+}
+
+async function handshakeFailure(page, kind, controlId) {
+  const bad = await startRust(kind, url(kind));
+  let result, stage;
+  try {
+    result = await attempt(page, url(kind), 'deny');
+    if (result.outcome === 'WebTransportError') {
+      await until(() => bad.lines.some(l => l.endsWith('event=closed')), kind + ' closure');
+    }
+  } finally {
+    await bad.stop();
+    // Preserve even an incomplete observation if the server never reports closure.
+    if (result) {
+      stage = classifyFailure(kind, result, bad.lines, fixtures[kind].opensslVerifyCode);
+      log('evidence', { kind, controlId, pid: bad.pid, stage, browserOutcome: result.outcome,
+        browserCause: 'undetermined', ...fixtures[kind], ...countMessages(bad.lines) });
+    }
+  }
+  assert.equal(stage, 'handshake_failure', kind);
 }
 
 async function nativeCheck(server) {
@@ -142,22 +183,13 @@ async function check(browser) {
   await page.goto(origin);
   const server = await startRust('trusted', url('trusted'));
   try {
-    await normal(page, server, 2101);
-    for (const kind of ['untrusted', 'hostname']) {
-      const bad = await startRust(kind, url(kind));
-      try {
-        const result = await attempt(page, url(kind), 'deny');
-        assert.deepEqual(result.stages, []);
-        assert.equal(result.outcome, 'WebTransportError');
-        await until(() => bad.lines.some(l => l.includes('event=error')), kind + ' handshake failure');
-        assert.ok(bad.lines.some(l => l.startsWith(negotiated)));
-      } finally {
-        await bad.stop();
-      }
-      assert.ok(!bad.lines.some(l => /event=(accepted|received|sent)/.test(l)));
-      log('evidence', { kind, pid: bad.pid, accepted: 0, processed: 0 });
+    let controlId = 2101;
+    await normal(page, server, controlId);
+    for (const kind of [...Object.keys(ports).filter(k => k !== 'trusted'), ...Object.keys(startupErrors)]) {
+      if (kind in startupErrors) startupFailure(kind, controlId);
+      else await handshakeFailure(page, kind, controlId);
+      await normal(page, server, ++controlId);
     }
-    await normal(page, server, 2102);
     const other = await browser.newPage();
     watch(other);
     await other.goto('https://localhost:3001');
@@ -178,13 +210,15 @@ async function check(browser) {
     await server.stop();
   }
   const offline = await attempt(page, url('trusted'), 'echo', 2199);
+  log('evidence', { kind: 'offline', id: 2199, stage: classifyFailure('offline', offline, []),
+    browserOutcome: offline.outcome, sends: offline.stages.filter(stage => stage === 'send').length });
   assert.deepEqual(offline.stages, []);
   assert.ok(['WebTransportError', 'timeout'].includes(offline.outcome));
   assert.deepEqual(errors, []);
 }
 
 try {
-  for (const kind of Object.keys(ports)) certificate(kind);
+  for (const kind of Object.keys(verifyCodes)) certificate(kind);
   cleanups.push(await serve({ lab: true }));
   cleanups.push(await serve({ lab: true, wrongOrigin: true }));
   await withFirefox(check, { dir: labCerts });

@@ -50,7 +50,7 @@ impl ClientSessionStore for ObservedCache {
 async fn check() -> Result<()> {
     let mut ca = RootCertStore::empty();
     ca.add(CertificateDer::from_pem_file(
-        "local-data/certs/quic-s2/trusted/ca.pem",
+        "local-data/certs/quic-s2-v2/trusted/ca.pem",
     )?)?;
     let mut tls = wtransport::tls::client::build_default_tls_config(Arc::new(ca.clone()), None);
     tls.resumption = Resumption::store(Arc::new(ObservedCache(ClientSessionMemoryCache::new(8))));

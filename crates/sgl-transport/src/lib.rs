@@ -21,7 +21,11 @@ pub const ORIGIN: &str = "https://localhost:3000";
 pub const PATH: &str = "/game";
 
 pub fn allowed(port: u16, authority: &str, path: &str, origin: Option<&str>) -> bool {
-    authority == format!("localhost:{port}") && path == PATH && origin == Some(ORIGIN)
+    allowed_from(ORIGIN, port, authority, path, origin)
+}
+
+fn allowed_from(page: &str, port: u16, authority: &str, path: &str, origin: Option<&str>) -> bool {
+    authority == format!("localhost:{port}") && path == PATH && origin == Some(page)
 }
 
 #[allow(deprecated, reason = "S2 requires X25519 and pins the S1 ring backend")]
@@ -112,6 +116,22 @@ mod tests {
         assert!(!allowed(4433, "localhost:4433", "/game?x=1", valid));
         assert!(!allowed(4433, "other:4433", PATH, valid));
         assert!(!allowed(4433, "localhost:4434", PATH, valid));
+        let page = "https://localhost:50301";
+        assert!(allowed_from(
+            page,
+            50302,
+            "localhost:50302",
+            PATH,
+            Some(page)
+        ));
+        assert!(!allowed_from(page, 50302, "localhost:50302", PATH, valid));
+        assert!(!allowed_from(
+            page,
+            50302,
+            "localhost:4433",
+            PATH,
+            Some(page)
+        ));
         assert!(
             server_config(
                 "0.0.0.0:4433".parse().unwrap(),

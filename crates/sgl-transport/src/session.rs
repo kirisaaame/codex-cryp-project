@@ -19,6 +19,11 @@ pub struct ConnectionContext {
 
 /// Synchronous handoff only. Enqueue work without waiting for room or network I/O.
 pub trait Handler: Send + Sync + 'static {
+    /// Immutable local configuration, never selected by the client's first frame.
+    fn experiment(&self) -> Option<(&'static str, Uuid)> {
+        None
+    }
+
     /// One validated non-Hello request. Clone the peer to address this connection later.
     fn handle(&self, peer: &Peer, request: Request);
     /// Once per accepted session, including cancellation before Hello.
@@ -175,11 +180,12 @@ impl Session {
                     outbox
                         .phase
                         .send_replace(Phase::WaitingJoin(Instant::now() + join_limit));
+                    let experiment = self.handler.experiment();
                     Body::HelloAck {
                         connection_id: ctx.connection_id,
                         ruleset_version: "coop-demo-v1",
-                        scenario: "normal",
-                        experiment_run_id: None,
+                        scenario: experiment.map_or("normal", |(name, _)| name),
+                        experiment_run_id: experiment.map(|(_, id)| id),
                     }
                 }
             }
@@ -349,6 +355,8 @@ async fn write_loop(
             }
             return Err(error.into());
         }
+        // Local stream write, not a client acknowledgement.
+        println!("session={session} event=written seq={seq}");
     }
     timeout(LIMIT, tx.finish()).await??;
     Ok(())

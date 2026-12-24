@@ -1,4 +1,4 @@
-use crate::{Handler, allowed, frame::LIMIT, server_config, session};
+use crate::{Handler, allowed_from, frame::LIMIT, server_config, session};
 use anyhow::{Context, Result, ensure};
 use sgl_protocol::Uuid;
 use std::{
@@ -22,6 +22,7 @@ pub struct Server {
     v4: Endpoint<endpoint_side::Server>,
     v6: Endpoint<endpoint_side::Server>,
     port: u16,
+    origin: Arc<str>,
     total: Option<Duration>,
     join_limit: Duration,
 }
@@ -44,6 +45,7 @@ impl Server {
             v4,
             v6,
             port,
+            origin: crate::ORIGIN.into(),
             total: None,
             join_limit: Duration::from_secs(10),
         })
@@ -51,6 +53,13 @@ impl Server {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Replace the single default Origin with the launcher's bound HTTPS port.
+    pub fn with_page_port(mut self, port: u16) -> Result<Self> {
+        ensure!(port > 0 && port != 443, "expected an explicit HTTPS port");
+        self.origin = format!("https://localhost:{port}").into();
+        Ok(self)
     }
 
     /// Only the short-lived S1–S3 probes use hard session deadlines.
@@ -69,6 +78,7 @@ impl Server {
     ) -> Result<()> {
         sgl_protocol::prepare();
         let instance = Uuid::new_v4();
+        println!("event=instance server_instance_id={instance}");
         let join_limit = self.join_limit;
         let handler = Arc::new(handler);
         self.serve_connections(
@@ -94,6 +104,7 @@ impl Server {
             v4,
             v6,
             port,
+            origin,
             total,
             ..
         } = self;
@@ -121,8 +132,9 @@ impl Server {
             next += 1;
             let session = next;
             let exchange = exchange.clone();
+            let origin = origin.clone();
             tasks.spawn(async move {
-                let future = accept(incoming, session, port, &*exchange);
+                let future = accept(incoming, session, port, &origin, &*exchange);
                 let result = match total {
                     Some(limit) => timeout(limit, future).await,
                     None => Ok(future.await),
@@ -151,6 +163,7 @@ async fn accept<F, Fut>(
     incoming: IncomingSession,
     session: u64,
     port: u16,
+    origin: &str,
     exchange: &F,
 ) -> Result<()>
 where
@@ -164,8 +177,14 @@ where
     // IncomingSession awaits Quinn's completed handshake; never enter 0-RTT.
     let deadline = Instant::now() + LIMIT;
     let request = timeout_at(deadline, incoming).await??;
-    if !allowed(port, request.authority(), request.path(), request.origin()) {
-        let field = if request.origin() != Some(crate::ORIGIN) {
+    if !allowed_from(
+        origin,
+        port,
+        request.authority(),
+        request.path(),
+        request.origin(),
+    ) {
+        let field = if request.origin() != Some(origin) {
             "origin"
         } else if request.path() != crate::PATH {
             "path"

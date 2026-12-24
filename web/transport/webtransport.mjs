@@ -1,6 +1,7 @@
 import { createDecoder, encodeFrame, LIMIT_MS } from './frame.mjs';
+import { endpoint } from './endpoint.mjs';
 
-export const endpoint = 'https://localhost:4433/game';
+export { endpoint };
 export const transportName = 'webtransport_quic';
 
 export function openWebTransport({ onText, onClose, onStatus = () => {} }) {

@@ -15,10 +15,13 @@ cargo test -p sgl-transport --locked --lib -- --include-ignored --nocapture
 
 ## C 的接入点
 
-在 Tokio 运行时中构造 `Server::bind(4433, dir, Duration::from_secs(30))?`，其中 `dir` 指向含 `server.pem` 与 `server-key.pem` 的目录。调用 `server.serve(handler, stop).await`。停止信号 `stop` 是输出 `anyhow::Result<()>` 的 Future。端点只接受 `https://localhost:3000` 发往 `https://localhost:<port>/game` 的应用会话。原型的 `serve_connections` 仅用于编号回显。
+在 Tokio 运行时中构造 `Server::bind(4433, dir, Duration::from_secs(30))?`，其中 `dir` 指向含 `server.pem` 与 `server-key.pem` 的目录。调用 `server.serve(handler, stop).await`。停止信号 `stop` 是输出 `anyhow::Result<()>` 的 Future。默认只接受 `https://localhost:3000` 发往 `https://localhost:<port>/game` 的应用会话。原型的 `serve_connections` 仅用于编号回显。
+
+[B-07 隔离启动器](../../prototypes/quic-echo/isolation.mjs)先绑定 HTTPS。Rust 使用 `Server::bind(0, dir, idle)?.with_page_port(page_port)?` 指定本轮唯一允许的 localhost Origin，`server.port()` 返回实际 UDP 端口。页面端口不能为 0 或 HTTPS 隐式端口 443。默认入口无需传入新参数。
 
 | 接口 | C 负责的操作 | B 保证的行为 |
 |---|---|---|
+| `Handler::experiment()` | 实验处理器从不可变启动配置返回 `Some((scenario, run_id))`。使用 Schema 已有场景名及 UUID v4，入房时核对编号。普通处理器保留默认 `None` | 用该配置填写 HelloAck。普通模式仍为 `normal` 和 `null`，客户端请求不能指定处理器场景 |
 | `Handler::handle(&self, peer: &Peer, request: Request)` | 按 `peer.context()` 绑定玩家。把 `peer.clone()` 和已校验请求放入有界房间队列。回调同步返回 | 每条通过会话检查的非 Hello 请求按本连接顺序交付一次，含 `Request::Web`。协议版本、结构、Hello 顺序与游戏请求实例错误由 B 直接回复 |
 | `Peer::context()` | 使用完整 `ConnectionContext` 作键，拒绝客户端自报身份 | 每次启动生成一个 `server_instance_id`，每条连接另有独立 `connection_id`，均为服务端生成的 UUID v4 |
 | `peer.mark_joined()` | 仅在房间确认绑定后调用，允许从房间任务持有的克隆句柄调用。若返回 `Closed`，按原上下文撤销该绑定 | 成功后解除未入房期限，已入房时重复调用无副作用。仅收到请求或拒绝入房均不会延长期限 |

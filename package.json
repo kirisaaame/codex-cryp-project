@@ -19,10 +19,14 @@
     "quic:server": "node prototypes/quic-echo/cargo.mjs run",
     "quic:browser": "node prototypes/quic-echo/browser.mjs",
     "quic:frames": "node prototypes/quic-echo/cargo.mjs run -- --frames",
+    "quic:lab": "node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/lab.mjs",
+    "quic:export": "node prototypes/quic-echo/export-evidence.mjs",
+    "quic:evidence": "node --test tests/quic-evidence.test.mjs && node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify-evidence.mjs",
+    "quic:isolation": "node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build && node --test prototypes/quic-echo/isolation.test.mjs && node prototypes/quic-echo/verify-isolation.mjs",
     "quic:dual": "npm run quic:certs && node prototypes/quic-echo/cargo.mjs build --bins --example dual-check && node prototypes/quic-echo/verify-dual.mjs",
     "quic:traces": "npm run quic:certs && node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify-traces.mjs",
     "quic:s3": "npm run quic:certs && node --test tests/frames.test.mjs tests/session.test.mjs && node prototypes/quic-echo/cargo.mjs test && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify-s3.mjs",
-    "quic:s2": "node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build --bins --examples && node prototypes/quic-echo/verify-s2.mjs",
+    "quic:s2": "node --test tests/quic-certificates.test.mjs prototypes/quic-echo/certificates.test.mjs && node server/security/quic-certs.mjs --s2 && node prototypes/quic-echo/cargo.mjs build --bins --examples && node prototypes/quic-echo/verify-s2.mjs",
     "quic:test": "node --test prototypes/quic-echo/probe.test.mjs && node prototypes/quic-echo/cargo.mjs test && node prototypes/quic-echo/cargo.mjs build && node prototypes/quic-echo/verify.mjs"
   },
   "dependencies": {

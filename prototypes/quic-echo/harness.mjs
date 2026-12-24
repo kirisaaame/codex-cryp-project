@@ -7,6 +7,9 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { endpoint } from './public/probe.mjs';
 
+export const rustBinary = resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug',
+  process.platform === 'win32' ? 'quic-echo.exe' : 'quic-echo');
+
 export function harness(stage) {
   const run = join('artifacts', 'quic', stage + '-' + randomUUID());
   mkdirSync(run, { recursive: true });
@@ -26,8 +29,7 @@ export function harness(stage) {
   }
 
   async function startRust(kind, url = endpoint, { frames = kind === 'frames' } = {}) {
-    const binary = process.platform === 'win32' ? 'quic-echo.exe' : 'quic-echo';
-    const child = spawn(resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug', binary),
+    const child = spawn(rustBinary,
       ['--stop-on-stdin', ...(frames ? ['--frames'] : []),
         ...(kind && kind !== 'frames' ? ['--lab=' + kind] : [])], { windowsHide: true });
     const lines = [];

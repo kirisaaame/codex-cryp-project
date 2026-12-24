@@ -75,10 +75,47 @@ npm run quic:browser -- --frames
 | UDP 4433 | 受信 CA 签发的 localhost 正常端点 |
 | UDP 4434 | 另一 CA 签发的 localhost 端点 |
 | UDP 4435 | 受信 CA 签发的 invalid.local 端点。浏览器仍连接 localhost |
+| UDP 4436 / 4437 | 受信 CA 签发的 localhost 端点，分别已过期、尚未生效 |
 
-S2 不改 S1 的证书。测试材料在 `local-data/certs/quic-s2/`，只将 `trusted/ca.pem` 导入临时 Firefox。生成后移除两份 CA 私钥。过期时移走整个 S2 目录，再运行命令。不要将测试私钥或临时目录提交到 Git。
+S2 使用 `local-data/certs/quic-s2-v2/`，保留旧版 `quic-s2/` 和 S1 材料。首次运行生成两套根，签发后删除两份 CA 私钥与临时签发数据库。只将新版 `trusted/ca.pem` 导入临时 Firefox。普通叶证书有效期 30 天。普通证书过期或缓存检查失败时，先停服并移走整个新版目录，再运行命令。不要提交私钥或原始日志。
 
-验收脚本串行核对两次 Firefox 往返、证书拒绝、来源、路径、额外应用流和 Datagram，随后用原生客户端测会话恢复、额外 CONNECT 与只提供 AES-128 的连接。最后关闭 Rust，复查浏览器失败且未打开 WS。结果在 `artifacts/quic/S02-<UUID>/`，以进程退出码为 0 且 `evidence.jsonl` 末行包含 `"result":"passed"` 为通过。详见 [S02 阶段记录](../../docs/progress/S02-阶段记录.md)。
+### B-06 证书异常对照
+
+完整验收仍运行 `npm run quic:s2`。单独检查分类和临时证书生成可运行 `node --test tests/quic-certificates.test.mjs prototypes/quic-echo/certificates.test.mjs`，无需启动浏览器或占用端口。
+
+验收依次测试错误 CA、错误 SAN、已过期、尚未生效、损坏 PEM、私钥不匹配。每例前后各有一次正常往返，相邻两例共享中间的对照。前四例要求 Firefox 在 ready 前失败，Rust 记录一次未恢复的握手及错误关闭。后两例直接检查 Rust 在监听前退出的原因，不向它们发起浏览器连接。随后复验来源、路径、额外应用流、Datagram、会话恢复、额外 CONNECT 与只提供 AES-128 的连接。最后关闭 Rust，检查未回退到 WS。
+
+查看 `artifacts/quic/S02-<UUID>/evidence.jsonl`，用 `controlId` 找前一次正常编号，按 `kind`、端点和 PID 对照 `fixtures.jsonl`、`browser.jsonl` 和 `rust.jsonl`。浏览器通用错误保留为原因未判定。OpenSSL 只核对本地证书条件。超时或证据不足均不能通过证书拒绝断言。总命令退出码为 0 且末条包含 `"result":"passed"` 为通过。详见 [B-06 记录](../../docs/progress/B-06-证书异常对照.md)和[原 S02 记录](../../docs/progress/S02-阶段记录.md)。
+
+## B-07 隔离启动器与清理
+
+完成首次准备后，从仓库根目录执行 `npm run quic:lab`。命令会检查 B-06 证书、构建 Rust 原型并打开临时 Firefox 测试环境。先阅读终端说明。输入 `start 场景名` 确认启动，再到新打开的验证页点击「验证会话」。本机无需手动指定端口或安装系统信任根。
+
+| 命令 | 预期行为 |
+|---|---|
+| `start normal` | 隔离的正常对照。应收到 HelloAck、UNKNOWN_FIELD、SERVER_BUSY |
+| `start cert_untrusted`、`start cert_hostname` | 页面始终受信。游戏端点分别使用错误 CA、错误 SAN，预期连接失败，无应用回执 |
+| `start duplicate_request`、`start forged_value` | 分别启动对应场景，核对 HelloAck 的场景和本轮编号，执行帧验证。真实出牌与判定留待 S7 |
+| `stop`、`quit` | 前者关闭本轮页面和服务，后者退出启动器并清理临时浏览器 |
+
+再次输入 `start` 和场景名会中止当前实验，完成清理后启动新实例。每轮使用新的 UUID、独立 Rust 进程及动态 HTTPS 和 UDP 端口。切换时页面地址会变化。关闭实验页也会停服。仅接受表中场景，不从网页、URL 参数或命令行接收自定义服务器地址。普通 S1–S3 入口保持原端口和信任配置。
+
+自动验收运行 `npm run quic:isolation`。此命令另起普通对照实例，先释放 TCP 3000 和 UDP 4433。检查 `artifacts/quic/B07-<UUID>/evidence.jsonl` 末条为 `"result":"passed"` 且命令退出码为 0。用各场景的 `run_id` 在 `launcher.jsonl` 查找端口、PID、公共指纹和关闭结果。详见[B-07 记录](../../docs/progress/B-07-隔离启动器与清理.md)。
+
+## B-08 日志与证据
+
+完成首次准备后执行 `npm run quic:evidence`。脚本先跑离线专项测试，再用临时 Firefox 建立两条连接，核对实际收到的 8 条回执和导出索引。另用不可写的证据路径复验收发和缺证提示。命令退出码为 0 且 `artifacts/quic/B08-<UUID>/evidence.jsonl` 末条含 `"result":"passed"` 表示专项验收通过。只跑离线测试可执行 `node --test tests/quic-evidence.test.mjs`。
+
+使用 `npm run quic:lab` 时，每次 `start` 独立记录。先在页面完成验证，再输入 `stop`。用终端显示的场景 UUID 定位 `artifacts/quic/<run_id>/`。自动验收时取上面 B08 文件中回执记录的 `run_id`，不要带 B08 前缀。
+
+| 文件 | 查阅方法 |
+|---|---|
+| `environment.json` | 运行编号、场景、证书配置名、平台、运行时与浏览器版本、锁文件及采集相关源码摘要 |
+| `events.jsonl` | 每行一条受控记录。时间为采集器收到事件的 UTC 时间及从本轮开始的单调微秒数。查 `running` 取得端口和公开叶证书指纹 |
+| `index.json` | 先看 `coverage`、`gaps`、`process` 和 `failures`。按 PID、会话号、连接编号定位 `connections`，再按命令编号和回执序号查 `requests`。握手、UDP、解码、排队和写入字段指向 JSONL 行号，从 1 开始 |
+| `export.json` | 执行 `npm run quic:export -- <run_id>` 后生成。只导出通过校验的环境、事件及重建索引。已有同内容文件可重复读取 |
+
+`coverage=complete` 只说明所需记录齐全，握手失败也可以有完整证据。缺失、交错且不可归属的握手或缺少回执记录会标为 `incomplete`。普通日志在 `artifacts/logs/quic-0.jsonl` 至 `quic-4.jsonl`，每份 10 MiB，0 为当前文件。轮转不处理 `artifacts/quic/`。写盘失败时终端提示缺证，保留通信能力。请检查磁盘空间及目录权限，保留故障目录后用新编号复跑。无最终索引、索引与文件不符或日志写入失败的运行不能用于验收。详见[B-08 记录](../../docs/progress/B-08-日志与证据.md)。
 
 ## S1 手动演示
 

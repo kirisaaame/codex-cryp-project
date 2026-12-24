@@ -14,7 +14,8 @@
     <h1>QUIC 会话验证</h1>
     <p>在一条双向流上完成 Hello、字段校验与中文请求。原型未接入房间服务。</p>
     <section>
-      <code>WebTransport · https://localhost:4433/game</code>
+      <code id="endpoint"></code>
+      <p id="experiment" hidden></p>
       <form>
         <label>玩家名称<input id="name" value="旅人" maxlength="16" required></label>
         <button type="submit">验证会话</button>
