@@ -1,3 +1,5 @@
+export { parseStrict } from './strict.mjs';
+
 // Small read-only interpreter for the bundled JSON Schema subset. No eval/network refs.
 export function matches(schema, value, root = schema) {
   if (schema === true) return true;

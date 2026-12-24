@@ -42,8 +42,9 @@ test('real WebSocket clients share a room, readiness, battle and disconnect stat
 test('browser modules and the response schema are served without exposing server or test files', async () => {
   const app = await createApp({ port: 0, lab: false });
   try {
-    for (const path of ['/main.mjs', '/game/controller.mjs', '/transport/session.mjs', '/visualization/player.mjs',
-      '/shared/cards.mjs', '/protocol/schema.mjs', '/protocol/server-message.schema.json']) {
+    for (const path of ['/main.mjs', '/game/controller.mjs', '/transport/session.mjs', '/visualization/player.mjs', '/visualization/lessons.mjs',
+      '/shared/cards.mjs', '/protocol/schema.mjs', '/protocol/replies.mjs', '/protocol/web-demo.schema.json',
+      '/protocol/server-message.schema.json']) {
       const response = await fetch(app.url + path);
       assert.equal(response.status, 200, path);
       assert.match(response.headers.get('content-type'), path.endsWith('.json') ? /json/ : /javascript/, path);
@@ -85,4 +86,16 @@ test('real TLS verification rejects untrusted and mismatched certs, with a trust
     assert.ok(trusted.cipher); assert.ok(untrusted.duration_ms > 0); assert.equal(untrusted.executor, 'node_tls_probe');
     assert.equal(JSON.stringify(untrusted).includes('PRIVATE KEY'), false);
   } finally { await lab.close(); }
+});
+
+test('closing the lab settles an active probe without a certificate verdict', async () => {
+  const lab = await createTlsLab();
+  const pending = lab.probe('trusted');
+  await lab.close();
+  const outcome = await pending;
+  assert.equal(outcome.blocked, false);
+  assert.equal(outcome.verified, false);
+  assert.equal(outcome.category, 'transport_error');
+  assert.equal(outcome.code, 'PROBE_CLOSED');
+  assert.throws(() => lab.probe('trusted'), /closed/);
 });

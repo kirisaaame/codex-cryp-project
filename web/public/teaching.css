@@ -1,0 +1,14 @@
+.flow-node .node-source { overflow-wrap: anywhere; font-size: 9px; line-height: 1.35; }
+.flow-node .node-title { font-size: 11px; }
+.flow-node .node-state { flex-shrink: 0; }
+.flow-node[aria-pressed="true"] .node-title { color: #edf5e5; text-decoration: underline; text-underline-offset: 4px; }
+.flow-node[data-state="info"] .node-state, .flow-node[data-state="teaching"] .node-state { color: var(--gold); }
+.node-explanation p { color: #bdd0c4; font-size: 11px; line-height: 1.75; }
+#node-observation { color: #e2cca1; border-top: 1px solid #38504a; padding-top: 8px; }
+#lesson-topics:not([hidden]) { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+#lesson-topics button {
+  font: inherit; font-size: 10px; padding: 5px 7px; color: #bbcec6; cursor: pointer;
+  background: transparent; border: 1px solid #465c53; border-radius: 4px;
+}
+#lesson-topics button[aria-pressed="true"] { background: #d9c297; border-color: #d9c297; color: #142323; }
+#lesson-topics button:focus-visible, .flow-node:focus-visible { outline: 2px solid #d9c297; outline-offset: 2px; }

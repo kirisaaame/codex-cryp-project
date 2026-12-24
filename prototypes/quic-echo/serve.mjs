@@ -17,7 +17,7 @@ function loadAssets() {
     ['/frames.mjs', 'public/frames.mjs', 'text/javascript'],
     ...['endpoint', 'frame', 'index', 'session', 'trace', 'webtransport', 'websocket'].map(name =>
       ['/transport/' + name + '.mjs', '../../web/transport/' + name + '.mjs', 'text/javascript']),
-    ...['schema.mjs', 'strict.mjs', 'server-message.schema.json', 'web-control.schema.json'].map(name =>
+    ...['schema.mjs', 'strict.mjs', 'replies.mjs', 'server-message.schema.json', 'web-demo.schema.json'].map(name =>
       ['/protocol/' + name, '../../protocol/' + name, name.endsWith('.json') ? 'application/json' : 'text/javascript']),
     ['/echo.mjs', 'public/echo.mjs', 'text/javascript'],
     ['/probe.mjs', 'public/probe.mjs', 'text/javascript'],

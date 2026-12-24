@@ -46,8 +46,8 @@ test('public assets, browser modules and both schemas match their source files',
   const assets = [
     'web/public/main.mjs', 'web/public/style.css', 'web/public/assets/mark.svg', 'web/game/controller.mjs',
     'web/visualization/player.mjs', 'web/transport/index.mjs', 'web/transport/session.mjs',
-    'web/transport/webtransport.mjs', 'shared/cards.mjs', 'protocol/schema.mjs', 'protocol/strict.mjs',
-    'protocol/server-message.schema.json', 'protocol/web-control.schema.json',
+    'web/transport/webtransport.mjs', 'shared/cards.mjs', 'protocol/schema.mjs', 'protocol/strict.mjs', 'protocol/replies.mjs',
+    'protocol/server-message.schema.json', 'protocol/web-demo.schema.json',
   ];
   for (const file of assets) {
     const path = '/' + file.replace(/^web\/(public\/)?/, '');

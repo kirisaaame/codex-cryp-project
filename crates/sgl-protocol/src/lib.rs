@@ -1,6 +1,6 @@
 mod strict;
 
-use jsonschema::Validator;
+use jsonschema::{Validator, error::ValidationErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -14,13 +14,22 @@ static CLIENT: LazyLock<Validator> =
     LazyLock::new(|| contract(include_str!("../../../protocol/client-message.schema.json")));
 static SERVER: LazyLock<Validator> =
     LazyLock::new(|| contract(include_str!("../../../protocol/server-message.schema.json")));
-static CONTROL: LazyLock<Validator> =
-    LazyLock::new(|| contract(include_str!("../../../protocol/web-control.schema.json")));
+fn web_contract(branch: &str) -> Validator {
+    let mut schema: Value =
+        serde_json::from_str(include_str!("../../../protocol/web-demo.schema.json")).unwrap();
+    // Select one direction while retaining the root for local references.
+    schema.as_object_mut().unwrap().remove("anyOf");
+    schema["$ref"] = format!("#/$defs/{branch}").into();
+    jsonschema::validator_for(&schema).expect("bundled web contract")
+}
+static CONTROL: LazyLock<Validator> = LazyLock::new(|| web_contract("request"));
+static CONTROL_REPLY: LazyLock<Validator> = LazyLock::new(|| web_contract("response"));
 
 pub fn prepare() {
     LazyLock::force(&CLIENT);
     LazyLock::force(&SERVER);
     LazyLock::force(&CONTROL);
+    LazyLock::force(&CONTROL_REPLY);
 }
 
 #[derive(Debug, Deserialize)]
@@ -137,9 +146,10 @@ pub fn decode(text: &str) -> Result<Request, Fault> {
         return Err(fault("UNSUPPORTED_VERSION"));
     }
     if !schema.is_valid(&value) {
-        let unknown = schema
-            .iter_errors(&value)
-            .any(|e| e.schema_path().as_str().ends_with("/additionalProperties"));
+        let unknown = schema.iter_errors(&value).any(|e| {
+            e.schema_path().as_str().ends_with("/additionalProperties")
+                || matches!(e.kind(), ValidationErrorKind::FalseSchema)
+        });
         return Err(fault(if unknown {
             "UNKNOWN_FIELD"
         } else {
@@ -199,7 +209,7 @@ pub fn encode(reply: &Reply) -> Option<String> {
 pub fn valid_reply(text: &str) -> bool {
     strict::parse(text).is_ok_and(|v| {
         (strict::integers(&v) && SERVER.is_valid(&v))
-            || (v["protocol_version"] == "web-demo/1" && CONTROL.is_valid(&v))
+            || (v["protocol_version"] == "web-demo/1" && CONTROL_REPLY.is_valid(&v))
     })
 }
 
@@ -254,9 +264,23 @@ mod tests {
         );
         command["web_demo_version"] = 1.into();
         command["url"] = "localhost".into();
-        assert!(decode(&command.to_string()).is_err());
+        assert_eq!(
+            decode(&command.to_string()).unwrap_err().code,
+            "UNKNOWN_FIELD"
+        );
         let quick = serde_json::json!({"web_demo_version":1,"type":"QuickStart","scenario":"normal","display_name":"旅人","command_id":Uuid::new_v4()});
         assert!(matches!(decode(&quick.to_string()), Ok(Request::Web(_))));
+        assert!(!valid_reply(&quick.to_string()));
+        let mut invalid = quick.clone();
+        invalid["case"] = "hostname".into();
+        assert_eq!(
+            decode(&invalid.to_string()).unwrap_err().code,
+            "UNKNOWN_FIELD"
+        );
+        let reply = serde_json::json!({"protocol_version":"web-demo/1","type":"ControlResult",
+            "command_id":quick["command_id"], "payload":{"status":"rejected","code":"SERVER_BUSY"}});
+        assert!(valid_reply(&reply.to_string()));
+        assert!(decode(&reply.to_string()).is_err());
     }
 
     #[test]

@@ -60,7 +60,7 @@ test('strict browser decoder and bundled schemas agree on all 27 v1 examples', (
 });
 
 test('web controls have a closed schema distinct from v1', () => {
-  const schema = fixture('web-control.schema');
+  const schema = fixture('web-demo.schema');
   const command_id = crypto.randomUUID();
   const request = { web_demo_version: 1, command_id, type: 'QuickStart', scenario: 'normal', display_name: '旅人' };
   const reply = { protocol_version: 'web-demo/1', command_id, type: 'ControlResult', payload: { status: 'applied', code: null, bot_player_id: crypto.randomUUID() } };
@@ -99,12 +99,15 @@ test('bounded FIFO includes in-flight write and close fires once', async t => {
   assert.throws(() => ch.send('1'));
   await ch.ready;
   assert.throws(() => ch.send('x'.repeat(MAX_FRAME + 1)));
-  for (let i=0; i<128; i++) ch.send(String(i));
+  const completed = [];
+  const writes = Array.from({ length: 128 }, (_, i) => ch.send(String(i)).then(() => completed.push(i)));
   assert.throws(() => ch.send('129'), /队列/);
   await new Promise(setImmediate);
   assert.deepEqual(sent, ['0']);
+  assert.deepEqual(completed, []);
   pending.resolve();
-  await new Promise(setImmediate);
+  await Promise.all(writes);
+  assert.deepEqual(completed, Array.from({ length: 128 }, (_, i) => i));
   assert.deepEqual(sent, Array.from({ length: 128 }, (_, i) => String(i)));
   ch.close(); ch.close();
   assert.equal(closed, 1);
@@ -147,9 +150,11 @@ test('stalled write closes once at the deadline', async t => {
   let closed = 0;
   const ch = openWebTransport({ onText: assert.fail, onStatus: e => events.push(e), onClose: () => closed++ });
   await ch.ready;
-  ch.send('{}');
+  const inFlight = assert.rejects(ch.send('{}'), /WRITE_TIMEOUT/);
+  const queued = assert.rejects(ch.send('{}'), /WRITE_TIMEOUT/);
   await Promise.resolve();
   t.mock.timers.tick(5000);
+  await Promise.all([inFlight, queued]);
   assert.equal(closed, 1);
   assert.equal(events.at(-1).reason, 'WRITE_TIMEOUT');
   assert.throws(() => ch.send('{}'));

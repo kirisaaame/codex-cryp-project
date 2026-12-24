@@ -1,0 +1,100 @@
+{
+  "id": "F-WIN",
+  "ruleset": "coop-demo-v1",
+  "seed": 20260103,
+  "description": "敌人 6 HP，玩家甲手牌含火花突击且能量 3，一击即可胜利",
+  "state": {
+    "room_id": "05be98dd-6599-4498-9c6a-7f1745b9918a",
+    "revision": 5,
+    "lobby_generation": 1,
+    "phase": "PlayerPhase",
+    "round": 1,
+    "battle_id": "2e19dead-a15d-4028-8342-55676be3539a",
+    "enemy": {
+      "entity_id": "74538e31-521d-41dc-9b4a-a38bd4f5a36e",
+      "definition_id": "training_guard",
+      "hp": 6,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "players": [
+      {
+        "player_id": "ed525361-3b4e-454c-bcd8-103b3fa2485e",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "84d7b3f9-8069-4d04-bbdb-7493196170d6",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "ae86c315-d80e-4970-bbfa-7e0fa5d85422",
+            "definition_id": "heavy_pulse"
+          },
+          {
+            "card_instance_id": "579329cd-6694-40c8-8a54-6d87988b4d3a",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "021d4a89-4aff-4254-9067-99a319d3b2a6",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "e1c413f5-c644-44d0-a985-61ef0d912682",
+            "definition_id": "spark_strike"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      },
+      {
+        "player_id": "845f1f29-e6ae-4e74-9946-77437e12b3c6",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "31d5c7e1-76e6-4fcc-b17d-f8bbfb3216de",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "bb75855d-9a9e-4718-8b2a-9f971eee380a",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "e9916639-031c-4a44-b481-20d38eacb016",
+            "definition_id": "heavy_pulse"
+          },
+          {
+            "card_instance_id": "2ec490a5-0e29-49c0-8226-f21fc1e898f2",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "1142c519-f6cb-4ba4-87b1-42b3c47da876",
+            "definition_id": "spark_strike"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      }
+    ]
+  }
+}

@@ -9,9 +9,9 @@ export const state = {
 
 const scenes = {
   normal: { title: '合作战斗', subtitle: '并肩，击败训练守卫', description: '每一次出牌，都是一条可追踪的消息。观察它如何抵达服务端，并成为可信的战斗结果。', expected: '与 AI 队友进行一场完整合作战斗。卡牌效果由服务端计算并同步。' },
-  cert: { title: '证书验证实验', subtitle: '确认对端，才开始信任', description: '用独立的本机 TLS 端点模拟不受信任证书或主机名不符。验证由服务端的 Node TLS 客户端执行，浏览器展示真实探针结果。', expected: 'TLS 验证保持开启。无效证书被拒绝，不创建游戏房间；不会将网络超时误算为证书拒绝。' },
-  duplicate_request: { title: '重复请求实验', subtitle: '同一意图，只执行一次', description: '先打出一张牌，再原样重发已经处理的请求。相同请求 ID 不应再次扣能量、伤害敌人或移动卡牌。', expected: '服务端返回 DUPLICATE_COMMAND 和原裁决，战斗状态不再次变化。实验使用独立房间。' },
-  forged_value: { title: '数值伪造实验', subtitle: '伤害，不由客户端说了算', description: '在出牌 JSON 中额外加入 damage、energy 或 hp=9999。严格消息合同会在进入规则层之前拒绝这些字段。', expected: '返回 UNKNOWN_FIELD，生命、能量、卡牌位置与 revision 不变；拦截节点是消息解析，不是 TLS。' },
+  cert: { title: '证书验证实验', subtitle: '服务器的身份可信吗？', description: '选择不受信任的证书或主机名不符，观察 TLS 客户端在哪一步中止握手。', expected: '「服务器证书验证」节点标出拒绝原因。对比两次实验的错误码。' },
+  duplicate_request: { title: '重复请求实验', subtitle: '同一张牌会结算几次？', description: '打出一张牌，再原样重发。比较两次请求的 ID、能量、敌人生命和状态版本号。', expected: '「重复请求检查」命中记录，服务端返回 DUPLICATE_COMMAND 和原裁决，卡牌结算一次。' },
+  forged_value: { title: '数值伪造实验', subtitle: '谁来决定这张牌的伤害？', description: '给出牌消息加上 damage、energy 或 hp 字段，填入 9999，观察服务端在哪一步拦截。', expected: '「消息解析」拒绝额外字段，返回 UNKNOWN_FIELD。生命、能量、手牌和状态版本号保持原值。' },
 };
 
 export function setScene(scenario) {
@@ -56,7 +56,7 @@ export function renderGame() {
   const overlay = $('#result-overlay'); overlay.hidden = !s || !['Victory', 'Defeat', 'Aborted', 'Closed'].includes(s.phase);
   if (!overlay.hidden) {
     const won = s.phase === 'Victory', terminal = ['Victory', 'Defeat'].includes(s.phase), host = s.host_player_id === s.viewer_player_id;
-    overlay.innerHTML = `<span class="eyebrow">${won ? 'VICTORY' : s.phase === 'Defeat' ? 'DEFEAT' : 'CONNECTION ENDED'}</span><h2>${won ? '协作铸就胜利' : s.phase === 'Defeat' ? '遗迹仍待探索' : '本次战斗已中止'}</h2><p>${won ? '训练守卫已被击败。每一份战果，都来自服务端确认。' : terminal ? '调整出牌与防御节奏，再试一次。' : '连接中断后不恢复旧局，请重新创建房间。'}</p>${terminal && host && state.connected ? '<button class="button primary" id="restart-battle">再来一局</button>' : '<button class="button primary" id="new-demo">新建演示战斗</button>'}`;
+    overlay.innerHTML = `<span class="eyebrow">${won ? 'VICTORY' : s.phase === 'Defeat' ? 'DEFEAT' : 'CONNECTION ENDED'}</span><h2>${won ? '协作铸就胜利' : s.phase === 'Defeat' ? '遗迹仍待探索' : '本次战斗已中止'}</h2><p>${won ? '训练守卫已被击败。每一份战果，都来自服务端确认。' : terminal ? '调整出牌与防御节奏，再试一次。' : '连接已断开，请重新创建房间。'}</p>${terminal && host && state.connected ? '<button class="button primary" id="restart-battle">再来一局</button>' : '<button class="button primary" id="new-demo">新建演示战斗</button>'}`;
   }
   hydrateIcons();
 }
@@ -103,12 +103,12 @@ export function renderExperiment() {
   // Do not recreate a focused select on each incoming game message.
   const active = document.activeElement?.id, current = $('#forged-field')?.value ?? 'damage';
   if (state.scenario === 'cert') {
-    strip.innerHTML = `<div><strong>真实 TLS 证书探针</strong><p>${state.sceneResult ? `${state.sceneResult.blocked ? '已拒绝' : '未得到预期拒绝'} · ${esc(state.sceneResult.code)} · ${state.sceneResult.duration_ms} ms` : '执行位置：本机 Node 服务端；不代表浏览器 WS 已加密。'}</p></div><div class="experiment-controls"><select id="certificate-case" aria-label="证书错误类型"><option value="untrusted">不受信任证书</option><option value="hostname">主机名不符</option></select><button class="button quiet" id="run-certificate" ${state.busy ? 'disabled' : ''}>运行探针</button></div>`;
+    strip.innerHTML = `<div><strong>TLS 证书验证</strong><p>${state.sceneResult ? `${state.sceneResult.blocked ? '已拒绝' : state.sceneResult.verified ? '已验证' : '未判定'} · ${esc(state.sceneResult.code)} · ${state.sceneResult.duration_ms} ms` : '选择证书错误类型，观察握手结果。'}</p></div><div class="experiment-controls"><select id="certificate-case" aria-label="证书错误类型"><option value="untrusted">不受信任证书</option><option value="hostname">主机名不符</option></select><button class="button quiet" id="run-certificate" ${state.busy ? 'disabled' : ''}>运行探针</button></div>`;
     $('#certificate-case').value = state.certificateCase;
   } else if (state.scenario === 'duplicate_request') {
-    strip.innerHTML = `<div><strong>业务幂等实验</strong><p>${state.lastPlay ? `原样重发出牌 ${state.lastPlay.command_id.slice(0, 8)}；观察能量、生命与 REV。` : '先正常打出一张牌，再重发同一请求。'}</p></div><button class="button quiet" id="run-duplicate" ${!state.lastPlay || state.busy || !state.connected ? 'disabled' : ''}>重发上次请求${icon('repeat')}</button>`;
+    strip.innerHTML = `<div><strong>业务幂等实验</strong><p>${state.lastPlay ? `原样重发出牌 ${state.lastPlay.command_id.slice(0, 8)}，观察能量、生命与 REV。` : '先正常打出一张牌，再重发同一请求。'}</p></div><button class="button quiet" id="run-duplicate" ${!state.lastPlay || state.busy || !state.connected ? 'disabled' : ''}>重发上次请求${icon('repeat')}</button>`;
   } else {
-    strip.innerHTML = `<div><strong>客户端伪造数值</strong><p>额外字段 = 9999 · 预期在消息解析节点拒绝，状态不变。</p></div><div class="experiment-controls"><select id="forged-field" aria-label="伪造字段"><option value="damage">damage</option><option value="energy">energy</option><option value="hp">hp</option></select><button class="button quiet" id="run-forged" ${!state.snapshot?.self_hand.length || state.busy || !state.connected ? 'disabled' : ''}>注入请求${icon('terminal')}</button></div>`;
+    strip.innerHTML = `<div><strong>客户端伪造数值</strong><p>选一个字段，注入 9999，观察消息解析结果。</p></div><div class="experiment-controls"><select id="forged-field" aria-label="伪造字段"><option value="damage">damage</option><option value="energy">energy</option><option value="hp">hp</option></select><button class="button quiet" id="run-forged" ${!state.snapshot?.self_hand.length || state.busy || !state.connected ? 'disabled' : ''}>注入请求${icon('terminal')}</button></div>`;
     $('#forged-field').value = current;
   }
   if (active && $(`#${active}`)) $(`#${active}`).focus();

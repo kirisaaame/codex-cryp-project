@@ -25,7 +25,7 @@ async function capture(page, scenario) {
     const commands = [];
     const session = createSession(callbacks => {
       const channel = openTransport(callbacks);
-      return { ...channel, send(text) { channel.send(text); sends++; } };
+      return { ...channel, send(text) { const write = channel.send(text); sends++; return write; } };
     }, {
       onActivity() {}, onClose() {}, onError() {},
       onMessage(m) { if (m.payload.snapshot) snapshot = m.payload.snapshot; },

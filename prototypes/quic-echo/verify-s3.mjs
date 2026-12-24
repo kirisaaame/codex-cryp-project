@@ -53,7 +53,7 @@ try {
     await verifySession('ok');
     const rows = await page.locator('tbody tr').allTextContents();
     log('browser', { rows, status: await status.textContent(), errors, schemas: [...schemas], warnings });
-    assert.deepEqual([...schemas].sort(), ['/protocol/server-message.schema.json', '/protocol/web-control.schema.json']);
+    assert.deepEqual([...schemas].sort(), ['/protocol/server-message.schema.json', '/protocol/web-demo.schema.json']);
     assert.deepEqual(rows, ['1HelloHelloAck', '2JoinRoomUNKNOWN_FIELD', '3JoinRoomSERVER_BUSY']);
     await page.screenshot({ path: join(run, 'frames.png') });
     await until(() => rust.lines.some(l => l.includes('session=1 event=closed')), 'session close');

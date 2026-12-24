@@ -41,7 +41,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
     if (open && !error && !queue.length) {
       void finish();
     } else {
-      queue.length = 0;
+      for (const frame of queue.splice(0)) frame.reject(error ?? new Error('连接已结束。'));
       reader?.cancel().catch(() => {});
       writer?.abort().catch(() => {});
       transport?.close();
@@ -55,9 +55,10 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
     try {
       while (queue.length) {
         writing = setTimeout(() => stop(new Error('WRITE_TIMEOUT')), LIMIT_MS);
-        await writer.write(queue[0]);
+        await writer.write(queue[0].bytes);
         clearTimeout(writing);
-        queue.shift();
+        if (closed) return;
+        queue.shift().resolve();
       }
     } catch (error) { stop(error); }
   }
@@ -65,7 +66,10 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
   function send(text) {
     if (closed || !open) throw new Error('连接尚未就绪或已结束。');
     if (queue.length >= 128) throw new Error('发送队列已满。');
-    if (queue.push(encodeFrame(text)) === 1) queueMicrotask(flush);
+    const bytes = encodeFrame(text);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    if (queue.push({ bytes, resolve, reject }) === 1) queueMicrotask(flush);
+    return promise;
   }
 
   // Defer startup until the session has stored the synchronous channel handle.

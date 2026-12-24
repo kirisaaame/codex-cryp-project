@@ -1,27 +1,16 @@
-import { matches } from '../../protocol/schema.mjs';
-import { parseStrict } from '../../protocol/strict.mjs';
+import { matches, parseStrict } from '../../protocol/schema.mjs';
+import { REPLY_TYPE, isReplyTo, quickStartReplies, validEvidence } from '../../protocol/replies.mjs';
 import { connectionTrace } from './trace.mjs';
 
 const MAX_REQUESTS = 64;
-const replyTypes = new Map([
-  ['Hello', 'HelloAck'], ['JoinRoom', 'JoinRoomResult'], ['LeaveRoom', 'LeaveRoomResult'],
-  ['SetReady', 'CommandResult'], ['StartBattle', 'CommandResult'], ['PlayCard', 'CommandResult'],
-  ['EndTurn', 'CommandResult'], ['RestartBattle', 'CommandResult'], ['SyncState', 'StateUpdate'],
-]);
 
-function matchesRequest(request, reply) {
-  if (reply.type === 'ProtocolError') return true;
-  if (request.protocol_version === 1) {
-    return replyTypes.get(request.type) === reply.type
-      && (reply.type !== 'StateUpdate' || reply.payload.reason === 'sync');
-  }
-  if (request.web_demo_version !== 1) return false;
-  if (request.type === 'QuickStart') return reply.type === 'ControlResult';
-  if (request.type === 'CertificateProbe') {
-    return (reply.type === 'CertificateResult' && reply.payload.case === request.case)
-      || (reply.type === 'ControlResult' && reply.payload.status === 'rejected');
-  }
-  return false;
+function remember(map, id, value) {
+  map.delete(id);
+  map.set(id, value);
+  if (map.size <= MAX_REQUESTS) return;
+  const oldest = map.keys().next().value;
+  map.delete(oldest);
+  return oldest;
 }
 
 async function loadSchema(name) {
@@ -33,13 +22,16 @@ async function loadSchema(name) {
 // This module owns the v1 session, including the pending requests for this connection only.
 export function createSession(openTransport, { onMessage, onActivity, onClose, onError, onStatus, onTrace }) {
   let channel = null, instance = null, sequence = 0, uncertain = null, schemas, trace;
+  let latestProbe = null, bootstrap = null;
   const pending = new Map();
+  // Remember only IDs after delivery or eviction, never another payload.
+  const retired = new Map();
   // A timeout ends the promise, not the server operation. Retain only the
   // most recent request contexts, never their timers or promise callbacks.
   const timedOut = new Map();
 
   function notifyActivity() {
-    onActivity(Boolean(uncertain) || [...pending.values()].some(p => p.track), uncertain?.message ?? null);
+    onActivity(Boolean(uncertain) || [...pending.values()].some(p => p.track), uncertain ? JSON.parse(uncertain.text) : null);
   }
 
   function command(type, snapshot, payload = {}) {
@@ -53,78 +45,119 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     };
   }
 
-  function request(message, track = true) {
+  function request(message, track = true, onSent) {
     return new Promise((resolve, reject) => {
       if (!channel) throw new Error('连接未建立，请重新开始。');
       if (!instance && message.type !== 'Hello') throw new Error('服务端尚未确认连接。');
       if (pending.size >= MAX_REQUESTS) throw new Error('等待回执的请求过多。');
       const id = message.command_id;
       if (pending.has(id)) throw new Error('请求仍在等待回执。');
-      const attempt = trace?.attempt(message, replyTypes.has(message.type)
-        || ['QuickStart', 'CertificateProbe'].includes(message.type) ? message.type : null);
-      const context = { message, attempt };
+      const previous = timedOut.get(id) ?? (uncertain?.message.command_id === id ? uncertain : null);
+      const attempt = trace?.attempt(message, Object.hasOwn(REPLY_TYPE, message.type) ? message.type : null);
       let text;
       try { text = JSON.stringify(message); }
       catch (error) { attempt?.sent('serialize'); throw error; }
-      try { channel.send(text); }
-      catch (error) { attempt?.sent('send'); throw error; }
-      timedOut.delete(id);
-      if (uncertain?.message.command_id === id) uncertain = null;
-      const timer = setTimeout(() => {
+      if (previous ? previous.text !== text : retired.get(id) === 'expired') {
+        throw new Error('查询原请求时不能变更内容。');
+      }
+      // Never compare against a caller-owned object: targets can change in place.
+      const context = { message: JSON.parse(text), text, attempt };
+      const entry = { context, resolve, reject, track, sent: false };
+      pending.set(id, entry);
+
+      function timeout() {
         pending.delete(id);
-        if (timedOut.size >= MAX_REQUESTS) timedOut.delete(timedOut.keys().next().value);
-        timedOut.set(id, context);
-        if (message.protocol_version === 1 && !['Hello', 'JoinRoom', 'SyncState', 'LeaveRoom'].includes(message.type)) {
-          uncertain = context;
-        }
-        attempt?.state('timeout');
+        const evicted = remember(timedOut, id, context);
+        if (evicted) remember(retired, evicted, 'expired');
+        if (REPLY_TYPE[context.message.type] === 'CommandResult') uncertain = context;
+        if (context.message.type !== 'CertificateProbe' || latestProbe === id) attempt?.state('timeout');
         notifyActivity();
         reject(new Error(uncertain === context ? '结果未确认，请查询原请求。' : '请求确认超时。'));
-      }, message.type === 'Hello' ? 5000 : 7000);
-      pending.set(id, { context, resolve, reject, timer, track });
-      attempt?.sent();
-      notifyActivity();
+      }
+
+      function failed(error) {
+        if (pending.get(id) !== entry) return;
+        pending.delete(id);
+        attempt?.sent('send');
+        reject(error);
+        notifyActivity();
+      }
+
+      function sent() {
+        if (pending.get(id) !== entry) return;
+        entry.sent = true;
+        timedOut.delete(id);
+        retired.delete(id);
+        if (uncertain === previous) uncertain = null;
+        const { type, scenario } = context.message;
+        if (type === 'CertificateProbe') latestProbe = id;
+        if (type === 'QuickStart') bootstrap = { id, accept: quickStartReplies(scenario) };
+        entry.timer = setTimeout(timeout, type === 'Hello' ? 5000 : 7000);
+        attempt?.sent();
+        if (onSent) {
+          try { Promise.resolve(onSent()).catch(() => {}); } catch { /* observer only */ }
+        }
+        notifyActivity();
+        if (entry.early && pending.get(id) === entry) deliver(entry.early, context, entry);
+      }
+
+      let write;
+      try { write = channel.send(text); }
+      catch (error) { failed(error); return; }
+      // WebSocket returns synchronously. WebTransport resolves after writing this frame.
+      if (typeof write?.then === 'function') {
+        write.then(sent, failed);
+        notifyActivity();
+      } else sent();
     });
+  }
+
+  function deliver(m, context, entry) {
+    const id = m.command_id;
+    const { message: original, attempt } = context;
+    if (bootstrap?.id === id) bootstrap = null;
+    timedOut.delete(id);
+    remember(retired, id, 'delivered');
+    if (entry) {
+      clearTimeout(entry.timer);
+      pending.delete(id);
+      entry.resolve(m);
+    }
+    if (uncertain === context) uncertain = null;
+    // A superseded probe still settles its own promise, never the current display.
+    if (original.type !== 'CertificateProbe' || latestProbe === id) {
+      attempt?.received(m);
+      onMessage(m, original);
+    }
+    notifyActivity();
   }
 
   function receive(text) {
     const m = parseStrict(text);
-    const entry = pending.get(m.command_id);
+    const id = m.command_id;
+    const entry = pending.get(id);
     if (m.protocol_version === 1) {
-      if (!matches(schemas[0], m)) throw new Error('服务端消息未通过接口合同校验。');
+      if (!matches(schemas[0], m) || !validEvidence(m)) throw new Error('服务端消息与接口合同不匹配。');
       if (m.type === 'HelloAck' && (instance || entry?.context.message.type !== 'Hello')) throw new Error('握手回执不匹配。');
       if (!instance && !['HelloAck', 'ProtocolError'].includes(m.type)) throw new Error('服务端尚未确认连接。');
       if (instance && m.server_instance_id !== instance) throw new Error('服务端实例发生变化，请重新连接。');
       if (m.message_seq <= sequence) throw new Error('服务端消息序号异常。');
       sequence = m.message_seq;
       if (m.type === 'HelloAck') instance = m.server_instance_id;
-    } else if (!instance || m.protocol_version !== 'web-demo/1' || !matches(schemas[1], m)) {
+    } else if (!instance || !matches(schemas[1].$defs.response, m, schemas[1])) {
       throw new Error('未知服务端消息。');
     }
-    if (m.command_id === null) {
-      if (m.type !== 'ProtocolError' && m.type !== 'RoomClosed'
-        && !(m.type === 'StateUpdate' && m.payload.reason !== 'sync')) {
-        throw new Error('回执缺少请求编号。');
-      }
-      onMessage(m);
+    if (id === null) return onMessage(m);
+    const context = entry?.context ?? timedOut.get(id)
+      ?? (uncertain?.message.command_id === id ? uncertain : undefined);
+    if (!context && retired.has(id)) return;
+    if (!context && bootstrap?.accept(m)) return onMessage(m);
+    if (!isReplyTo(context?.message, m)) throw new Error('回执类型与请求不匹配。');
+    if (entry && !entry.sent) {
+      entry.early ??= m;
       return;
     }
-    const context = entry?.context ?? timedOut.get(m.command_id)
-      ?? (uncertain?.message.command_id === m.command_id ? uncertain : undefined);
-    // A duplicate verdict or an evicted late response cannot update the game.
-    if (!context) return;
-    const { message: original, attempt } = context;
-    if (!matchesRequest(original, m)) throw new Error('回执类型与请求不匹配。');
-    timedOut.delete(m.command_id);
-    attempt?.received(m);
-    onMessage(m, original);
-    if (entry) {
-      clearTimeout(entry.timer);
-      pending.delete(m.command_id);
-      entry.resolve(m);
-    }
-    if (uncertain === context) uncertain = null;
-    notifyActivity();
+    deliver(m, context, entry);
   }
 
   function end(state) {
@@ -133,6 +166,7 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     previous?.close();
     for (const p of pending.values()) {
       clearTimeout(p.timer);
+      if (!p.sent) p.context.attempt?.sent('send');
       p.context.attempt?.state(state);
       p.reject(new Error('连接已结束。'));
     }
@@ -140,6 +174,9 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     trace = null;
     pending.clear();
     timedOut.clear();
+    retired.clear();
+    latestProbe = null;
+    bootstrap = null;
     instance = null;
     sequence = 0;
     uncertain = null;
@@ -158,7 +195,8 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       onStatus(event) {
         if (current !== channel) return;
         if (event.state === 'failed') terminal = 'failed';
-        if (['connecting', 'ready', 'failed', 'closed'].includes(event.state)) trace?.state(event.state);
+        // end() records outstanding write failures before the terminal status.
+        if (['connecting', 'ready'].includes(event.state)) trace?.state(event.state);
         onStatus?.(event);
       },
       onText(text) {
@@ -180,7 +218,7 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       current = openTransport(callbacks);
       channel = current;
       const [, contract] = await Promise.all([current.ready, schemas ?? Promise.all([
-        loadSchema('server-message'), loadSchema('web-control'),
+        loadSchema('server-message'), loadSchema('web-demo'),
       ])]);
       if (current !== channel) throw new Error('连接已结束。');
       trace?.state('ready');
