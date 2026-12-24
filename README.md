@@ -1,42 +1,25 @@
 # SecureGameLink
 
-多人合作卡牌战斗与通信安全可视化教学系统。
+SecureGameLink 以联机卡牌对局为场景，通过**右侧节点动画**演示通信中的密码学。玩家可以观察 TLS 如何验证服务器身份，了解认证加密如何保护消息，再通过重发请求和伪造数值，理解为什么加密后仍需服务端校验。
 
-当前已实现本机 Web 初版，支持 Node.js 服务端裁决、双窗口联机、AI 队友和三类安全实验。下一步让浏览器通过 WebTransport 和 QUIC 直连 Rust 游戏服务端，Bevy 桌面客户端留作扩展。
+## Quick Start
 
-新组员请先阅读[项目交接与四人分工](docs/13-项目交接与四人分工.md)，了解当前进度、各自的首项任务、运行方法和联调标准。
+安装 Node.js 22 或更高版本、npm 和 OpenSSL，准备好 Chrome 或 Edge 浏览器。在项目根目录运行以下命令。
 
-## 启动 Web Demo
-
-需要 Node.js 22+ 和 OpenSSL（可用 `openssl version` 检查）。在本目录执行：
-
-```powershell
+```sh
 npm ci
 npm start
 ```
 
-打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)，点击「快速体验」与 AI 队友战斗；也可使用「双人联机」创建房间并邀请第二个浏览器窗口。
+打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)，用两个实验对比连接验证和出牌校验。
 
-默认 HTTP/WS 仅限回环网络，**没有链路加密**。证书实验由独立的真实 Node TLS 验证探针执行，界面明确标记执行位置。QUIC 与内部密码过程仍是教学示意；可选 HTTPS/WSS 配置见运行指南。
+1. 左侧选「证书验证」→「确认开始」。点击右侧「服务器证书验证」节点，查看验证方和失败原因。
+2. 选「重复请求」→「确认开始」。选牌和目标，点击「确认出牌」。看完动画后点击「重发上次请求」，对比两次轨迹中「权威状态提交」是否执行。
 
-- [Web 运行与操作指南](web/README.md)
-- [Web 适配设计、实现范围及验证记录](docs/11-Web初版适配与验证.md)
-- [后续 QUIC 原型到最终程序的过程计划](docs/12-QUIC原型验证到最终落地过程计划.md)
+默认使用本机 HTTP/WS，通信未加密。「链路加密原理」为教学示意，证书验证由独立的 TLS 探针实际执行。启用 HTTPS/WSS 见 [Web 运行指南](web/README.md)。
 
-```powershell
-npm test
-npm run test:e2e
-```
+## 已实现的功能
 
-浏览器测试优先使用本机 Chrome/Edge，可用 `CHROME_PATH` 指定浏览器；没有可用浏览器时先执行 `npx playwright install chromium`。
-
-## 协作入口
-
-| 负责人 | 主要目录 | 负责内容 |
-|---|---|---|
-| A | [protocol](protocol)、[tests](tests) | 消息格式、样例、集成验收 |
-| B | [server/transport](server/transport)、[server/security](server/security)、[web/transport](web/transport) | 连接、传输、证书 |
-| C | [server/game](server/game)、[server/room](server/room)、[shared](shared) | 规则、房间、卡牌 |
-| D | [web/public](web/public)、[web/game](web/game)、[web/visualization](web/visualization) | 界面、对局交互、验证动画 |
-
-按任务从最新 `main` 建分支，提交合并请求时写明改动、验证命令和结果。目标范围见[需求分析](SecureGameLink_需求分析.md)，设计与验收见[文档索引](docs/README.md)。
+- **右侧节点动画**　点击节点查看说明和事件来源。可暂停、调速或重播当前轨迹，重播不会再次发送请求。
+- **三类对照实验**　证书验证可比较不受信任和主机名不符两种结果。重复请求返回原裁决，数值伪造在「消息解析」时被拒绝。
+- **联机卡牌场景**　「快速体验」可与 AI 组队，「双人联机」支持本机双窗口协作。出牌和结束回合都会触发动画。
