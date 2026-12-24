@@ -72,12 +72,14 @@ test('certificate scene performs both real TLS failure cases without joining a r
 });
 test('settings support preview cancel, persistence and restoring defaults', async ({ page }) => {
   await page.goto('/'); await page.locator('#open-settings').click(); await page.locator('#scale-input').focus(); await page.locator('#scale-input').press('ArrowRight');
-  await page.locator('[data-close=settings-dialog]').last().click(); expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--ui-scale'))).toBe('1');
+  await page.locator('[data-close=settings-dialog]').last().click();
+  // Cancellation restores the preview in the dialog's asynchronous close handler.
+  await expect(page.locator('html')).toHaveCSS('--ui-scale', '1');
   await page.locator('#open-settings').click(); await page.locator('#scale-input').focus(); await page.locator('#scale-input').press('ArrowRight');
   await page.locator('#sound-input').uncheck(); await page.locator('#settings-form button[type=submit]').click(); await page.reload();
-  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--ui-scale'))).toBe('1.05');
+  await expect(page.locator('html')).toHaveCSS('--ui-scale', '1.05');
   await page.locator('#open-settings').click(); await expect(page.locator('#sound-input')).not.toBeChecked(); await page.locator('#restore-settings').click(); await page.locator('#settings-form button[type=submit]').click();
-  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--ui-scale'))).toBe('1');
+  await expect(page.locator('html')).toHaveCSS('--ui-scale', '1');
 });
 test('mobile game keeps the central actions usable and opens both drawers', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/'); await page.locator('#quick-start').click(); await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
