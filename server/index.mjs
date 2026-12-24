@@ -13,6 +13,8 @@ const publicRoot = resolve(webRoot, 'public');
 const sharedAssets = new Map([
   ['/shared/cards.mjs', new URL('../shared/cards.mjs', import.meta.url)],
   ['/protocol/schema.mjs', new URL('../protocol/schema.mjs', import.meta.url)],
+  ['/protocol/replies.mjs', new URL('../protocol/replies.mjs', import.meta.url)],
+  ['/protocol/web-demo.schema.json', new URL('../protocol/web-demo.schema.json', import.meta.url)],
   ['/protocol/server-message.schema.json', new URL('../protocol/server-message.schema.json', import.meta.url)],
 ]);
 

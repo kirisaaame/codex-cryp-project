@@ -3,16 +3,17 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#12191d">
-  <meta name="description" content="双人合作卡牌战斗与通信安全可视化教学实验室。">
+  <meta name="description" content="跟随联机卡牌对局的右侧节点动画，了解服务器身份验证、消息保护和出牌校验。">
   <title>SecureGameLink · 安全通信实验室</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/teaching.css">
 </head>
 <body>
 <div class="app-shell">
   <header class="topbar">
     <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="34" height="38"><span>SecureGameLink<small>安全通信实验室</small></span><span class="version">WEB 0.1</span></a>
-    <div class="topbar-right"><span class="transport-tag" id="transport-tag"><i></i> 本机 WS · 未加密</span><button class="icon-button mobile-toggle" data-toggle="scenes" aria-label="打开场景栏" data-icon="layers"></button><button class="icon-button mobile-toggle" data-toggle="flow" aria-label="打开流程面板" data-icon="activity"></button><button class="icon-button" id="settings-top" aria-label="设置" data-icon="settings"></button><span class="user-mark">P1</span></div>
+    <div class="topbar-right"><span class="transport-tag" id="transport-tag"><i></i> 本机 WS · 明文</span><button class="icon-button mobile-toggle" data-toggle="scenes" aria-label="打开场景栏" data-icon="layers"></button><button class="icon-button mobile-toggle" data-toggle="flow" aria-label="打开流程面板" data-icon="activity"></button><button class="icon-button" id="settings-top" aria-label="设置" data-icon="settings"></button><span class="user-mark">P1</span></div>
   </header>
   <div class="workspace">
     <aside class="sidebar" id="scenes-panel">
@@ -26,7 +27,7 @@
         <button class="nav-item" data-scene="forged_value"><span data-icon="terminal"></span><span>数值伪造<small>权威规则与输入校验</small></span></button>
       </nav>
       <section class="scene-guide"><span class="eyebrow">当前场景 / SCENARIO</span><h2 id="scene-title">并肩，击败训练守卫</h2><p id="scene-description">每一次出牌，都是一条可追踪的消息。观察它如何抵达服务端，并成为可信的战斗结果。</p><div class="guide-line"><span data-icon="users"></span><span>2 人合作 · 4 种卡牌</span></div><div class="guide-line"><span data-icon="layers"></span><span>单场战斗 · 固定卡组</span></div></section>
-      <div class="sidebar-footer"><div class="local-note"><i></i><span>本地课程演示<small>运行时事件与教学示意分开展示</small></span></div><button class="sidebar-link" id="open-settings"><span data-icon="settings"></span>偏好设置</button><button class="sidebar-link" id="leave-game"><span data-icon="logout"></span>离开连接</button></div>
+      <div class="sidebar-footer"><div class="local-note"><i></i><span>本地课程演示<small>点击右侧节点查看通信过程</small></span></div><button class="sidebar-link" id="open-settings"><span data-icon="settings"></span>偏好设置</button><button class="sidebar-link" id="leave-game"><span data-icon="logout"></span>离开连接</button></div>
     </aside>
     <main class="game-panel">
       <div class="page-heading"><div><div class="breadcrumb">实验室 <span>/</span> <span id="breadcrumb-current">合作战斗</span></div><h1 id="page-title">余烬协定 <span>CO-OP BATTLE</span></h1></div><button class="button quiet small" id="room-button"><span data-icon="users"></span>双人联机</button></div>
@@ -51,20 +52,25 @@
       <footer class="game-footer"><span><i></i> SecureGameLink · Web 原型</span><span>本机运行 / 无账号 / 无持久化对局</span></footer>
     </main>
     <aside class="flow-panel" id="flow-panel">
-      <div class="flow-heading"><span class="eyebrow">UNDER THE HOOD</span><h2>通信与校验 <span data-icon="activity"></span></h2><p>从一次操作，看见信任的边界。</p></div>
+      <div class="flow-heading"><span class="eyebrow">UNDER THE HOOD</span><h2>通信与校验 <span data-icon="activity"></span></h2><p>点击节点，查看原理和本次结果。</p></div>
       <div class="flow-legend"><span><i class="runtime-dot"></i>运行时事件</span><span><i class="teaching-dot"></i>教学示意</span></div>
       <div class="trace-summary"><span id="trace-status">等待玩家操作</span><span class="trace-id" id="trace-id">TRACE —</span></div>
       <div class="flow-nodes" id="flow-nodes"></div>
       <div class="animation-controls"><button class="icon-button" id="pause-animation" aria-label="暂停动画" data-icon="pause"></button><button class="icon-button" id="replay-animation" aria-label="重播当前轨迹" data-icon="repeat"></button><span class="animation-track"><i id="animation-progress"></i></span><select id="animation-speed" aria-label="动画速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
-      <div class="node-explanation"><div class="eyebrow" id="explanation-label">为什么需要服务端校验？</div><p id="node-explanation">加密保护传输链路。卡牌是否属于你、能量是否足够、伤害如何计算，仍然需要权威服务端验证。</p></div>
-      <div class="transport-note"><span data-icon="info"></span><p id="transport-explanation">当前本机演示使用 HTTP / WS，未加密。TLS / AEAD 动画为教学示意；证书场景使用独立的真实 TLS 探针。</p></div>
+      <section class="node-explanation" aria-label="节点说明">
+        <div class="eyebrow" id="explanation-label"></div>
+        <div id="lesson-topics" role="group" aria-label="加密原理教学示意" hidden></div>
+        <p id="node-explanation" aria-live="polite"></p>
+        <p id="node-observation" hidden></p>
+      </section>
+      <div class="transport-note"><span data-icon="info"></span><p>暂停后可逐个查看节点，点击重播可再次观看这条轨迹。</p></div>
       <button class="button quiet export-button" id="export-events"><span data-icon="download"></span>导出本次事件记录</button>
     </aside>
   </div>
 </div>
-<dialog id="room-dialog"><form id="room-form"><div class="dialog-heading"><div><span class="eyebrow">MULTIPLAYER</span><h2>一起进入遗迹</h2></div><button type="button" class="icon-button" data-close="room-dialog" aria-label="关闭" data-icon="close"></button></div><p>使用同一台电脑上的两个浏览器窗口。房间 ID 仅用于定位，不代表玩家账号认证。</p><label>玩家名称<input name="name" id="player-name" maxlength="16" value="旅人" required autocomplete="off"></label><div class="segmented"><label><input type="radio" name="mode" value="create" checked><span>创建房间</span></label><label><input type="radio" name="mode" value="join"><span>加入房间</span></label></div><label id="room-id-field" hidden>房间 ID<input name="room" id="room-id-input" placeholder="粘贴完整房间 ID" autocomplete="off"></label><p class="dialog-warning" id="room-warning" hidden>当前连接将断开，进行中的战斗会中止。</p><div class="dialog-actions"><button type="button" class="button quiet" data-close="room-dialog">取消</button><button class="button primary" type="submit">进入大厅<span data-icon="arrow"></span></button></div></form></dialog>
+<dialog id="room-dialog"><form id="room-form"><div class="dialog-heading"><div><span class="eyebrow">MULTIPLAYER</span><h2>一起进入遗迹</h2></div><button type="button" class="icon-button" data-close="room-dialog" aria-label="关闭" data-icon="close"></button></div><p>在同一台电脑上打开两个浏览器窗口，使用房间 ID 邀请队友加入。</p><label>玩家名称<input name="name" id="player-name" maxlength="16" value="旅人" required autocomplete="off"></label><div class="segmented"><label><input type="radio" name="mode" value="create" checked><span>创建房间</span></label><label><input type="radio" name="mode" value="join"><span>加入房间</span></label></div><label id="room-id-field" hidden>房间 ID<input name="room" id="room-id-input" placeholder="粘贴完整房间 ID" autocomplete="off"></label><p class="dialog-warning" id="room-warning" hidden>当前连接将断开，进行中的战斗会中止。</p><div class="dialog-actions"><button type="button" class="button quiet" data-close="room-dialog">取消</button><button class="button primary" type="submit">进入大厅<span data-icon="arrow"></span></button></div></form></dialog>
 <dialog id="scene-dialog"><div class="dialog-heading"><div><span class="eyebrow">CONTROLLED EXPERIMENT</span><h2 id="scene-dialog-title"></h2></div><button class="icon-button" data-close="scene-dialog" aria-label="关闭" data-icon="close"></button></div><p id="scene-dialog-description"></p><div class="experiment-expectation"><span class="eyebrow">预期结果</span><p id="scene-dialog-expected"></p></div><p class="dialog-warning">启动后使用独立实验房间或 TLS 端点；当前游戏连接会断开，进行中的战斗会中止。</p><div class="dialog-actions"><button class="button quiet" data-close="scene-dialog">取消</button><button class="button primary" id="start-scene">确认开始<span data-icon="arrow"></span></button></div></dialog>
-<dialog id="settings-dialog"><form id="settings-form"><div class="dialog-heading"><div><span class="eyebrow">PREFERENCES</span><h2>偏好设置</h2></div><button type="button" class="icon-button" data-close="settings-dialog" aria-label="关闭" data-icon="close"></button></div><label>主音量 <output id="volume-output">70%</output><input name="volume" id="volume-input" type="range" min="0" max="1" step="0.05"></label><label class="check-label"><input name="sound" id="sound-input" type="checkbox">出牌与结算提示音</label><label>界面缩放 <output id="scale-output">100%</output><input name="scale" id="scale-input" type="range" min="0.75" max="1.5" step="0.05"></label><label>动画速度<select name="speed" id="speed-input"><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label><p>设置保存在当前浏览器。动画只回放事件，不改变网络与战斗时序。</p><div class="dialog-actions"><button type="button" class="text-button" id="restore-settings">恢复默认</button><button type="button" class="button quiet" data-close="settings-dialog">取消</button><button class="button primary" type="submit">保存设置</button></div></form></dialog>
+<dialog id="settings-dialog"><form id="settings-form"><div class="dialog-heading"><div><span class="eyebrow">PREFERENCES</span><h2>偏好设置</h2></div><button type="button" class="icon-button" data-close="settings-dialog" aria-label="关闭" data-icon="close"></button></div><label>主音量 <output id="volume-output">70%</output><input name="volume" id="volume-input" type="range" min="0" max="1" step="0.05"></label><label class="check-label"><input name="sound" id="sound-input" type="checkbox">出牌与结算提示音</label><label>界面缩放 <output id="scale-output">100%</output><input name="scale" id="scale-input" type="range" min="0.75" max="1.5" step="0.05"></label><label>动画速度<select name="speed" id="speed-input"><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label><p>设置保存在当前浏览器。可在右侧面板随时调整动画速度。</p><div class="dialog-actions"><button type="button" class="text-button" id="restore-settings">恢复默认</button><button type="button" class="button quiet" data-close="settings-dialog">取消</button><button class="button primary" type="submit">保存设置</button></div></form></dialog>
 <dialog id="leave-dialog"><div class="dialog-heading"><h2>离开当前连接？</h2><button class="icon-button" data-close="leave-dialog" aria-label="关闭" data-icon="close"></button></div><p>正在进行的双人战斗将中止。对局不保存；你可以随时重新开始。</p><div class="dialog-actions"><button class="button quiet" data-close="leave-dialog">取消</button><button class="button primary" id="confirm-leave">确认离开</button></div></dialog>
 <script type="module" src="/main.mjs"></script>
 </body>

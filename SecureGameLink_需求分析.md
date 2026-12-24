@@ -88,7 +88,7 @@ Web 初版用独立 TLS 探针验证证书，用教学动画说明链路加密�
 
 ### 4.1 推荐实现路线
 
-先用 Web 初版的真实事件打磨右侧动画，再按[实施计划](docs/12-QUIC原型验证到最终落地过程计划.md)核验 WebTransport 端点，决定服务端选型。上表中的 Bevy 与 Quinn/rustls 供桌面方案参考。
+本期按[端点复验结果](docs/progress/A-03-复审与选型.md)选用 Rust WebTransport 服务端。现有 Node.js Web 版继续验证教学动画和游戏规则。Bevy 供桌面方案参考。
 
 ## 5. 系统角色、架构和数据流程
 

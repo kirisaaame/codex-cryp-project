@@ -6,6 +6,7 @@ export const CARDS = Object.freeze({
   heavy_pulse: { name: '重脉冲', subtitle: 'HEAVY PULSE', cost: 2, kind: 'attack', amount: 11, copies: 1, description: '对敌人造成 11 点伤害。', flavor: '积蓄，然后击穿沉默。', icon: 'pulse' },
 });
 export const ERROR_TEXT = {
+  FRAME_TIMEOUT: '消息未在规定时间内接收完整，请重新连接。',
   UNKNOWN_FIELD: '请求包含协议不允许的字段，已拒绝。', MALFORMED_MESSAGE: '消息格式无效。',
   UNSUPPORTED_VERSION: '协议版本不兼容。', UNEXPECTED_MESSAGE: '当前连接不能处理这类消息。',
   HELLO_REQUIRED: '连接尚未初始化。', INSTANCE_MISMATCH: '服务端已重启，请重新连接。',
@@ -19,6 +20,6 @@ export const ERROR_TEXT = {
   BATTLE_MISMATCH: '此操作不属于当前战斗。', ROUND_MISMATCH: '此操作属于其他回合。',
   PLAYER_DEAD: '角色已倒下，等待队友继续。', ALREADY_ENDED: '你已经结束本回合。',
   CARD_NOT_OWNED: '这张牌不在你的手牌中。', INVALID_TARGET: '此卡牌不能选择这个目标。',
-  INSUFFICIENT_ENERGY: '能量不足。', DUPLICATE_COMMAND: '重复请求已识别，没有再次执行。',
+  INSUFFICIENT_ENERGY: '能量不足。', DUPLICATE_COMMAND: '重复请求已识别。',
   INTERNAL_ERROR: '内部处理失败，请重新连接。', FRAME_TOO_LARGE: '消息超过大小限制。',
 };

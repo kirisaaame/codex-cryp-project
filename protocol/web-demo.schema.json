@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:securegamelink:web-demo:1",
+  "title": "Web demo controls and results (independent of v1 gameplay)",
+  "anyOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
+  "$defs": {
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "case": {"enum": ["untrusted", "hostname"]},
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["web_demo_version", "type", "command_id"],
+      "properties": {
+        "web_demo_version": {"const": 1},
+        "type": {"enum": ["QuickStart", "CertificateProbe"]},
+        "command_id": {"$ref": "#/$defs/uuid"},
+        "scenario": {"enum": ["normal", "duplicate_request", "forged_value"]},
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"},
+        "case": {"$ref": "#/$defs/case"}
+      },
+      "if": {"properties": {"type": {"const": "QuickStart"}}},
+      "then": {"required": ["scenario", "display_name"], "properties": {"case": false}},
+      "else": {"required": ["case"], "properties": {"scenario": false, "display_name": false}}
+    },
+    "response": {
+      "type": "object", "additionalProperties": false,
+      "required": ["protocol_version", "command_id", "type", "payload"],
+      "properties": {
+        "protocol_version": {"const": "web-demo/1"},
+        "command_id": {"$ref": "#/$defs/uuid"},
+        "type": {"enum": ["ControlResult", "CertificateResult"]},
+        "payload": {"type": "object"}
+      },
+      "if": {"properties": {"type": {"const": "ControlResult"}}},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/control"}}},
+      "else": {"properties": {"payload": {"$ref": "#/$defs/probe"}}}
+    },
+    "control": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "code"],
+      "properties": {
+        "status": {"enum": ["applied", "rejected"]},
+        "code": {"enum": [null, "ALREADY_JOINED", "SERVER_BUSY", "INTERNAL_ERROR"]},
+        "bot_player_id": {"$ref": "#/$defs/uuid"}
+      },
+      "if": {"properties": {"status": {"const": "applied"}}},
+      "then": {"required": ["bot_player_id"], "properties": {"code": {"type": "null"}}},
+      "else": {"properties": {"code": {"type": "string"}, "bot_player_id": false}}
+    },
+    "probe": {
+      "type": "object", "additionalProperties": false,
+      "required": ["run_id", "event_id", "case", "source", "executor", "verified", "blocked", "code", "category", "duration_ms", "protocol", "cipher", "certificate_fingerprint256"],
+      "properties": {
+        "run_id": {"$ref": "#/$defs/uuid"}, "event_id": {"$ref": "#/$defs/uuid"},
+        "case": {"$ref": "#/$defs/case"},
+        "source": {"const": "server_runtime"}, "executor": {"const": "node_tls_probe"},
+        "verified": {"type": "boolean"}, "blocked": {"type": "boolean"},
+        "code": {"anyOf": [{"type": "null"}, {"type": "string", "minLength": 1, "maxLength": 128}]},
+        "category": {"enum": ["verified", "certificate_error", "transport_error"]},
+        "duration_ms": {"type": "number", "minimum": 0, "maximum": 9007199254740991},
+        "protocol": {"enum": [null, "TLSv1.3"]},
+        "cipher": {"anyOf": [{"type": "string", "maxLength": 128}, {"type": "null"}]},
+        "certificate_fingerprint256": {"type": "string", "pattern": "^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$"}
+      },
+      "if": {"properties": {"category": {"const": "verified"}}},
+      "then": {"properties": {"verified": {"const": true}, "blocked": {"const": false}, "code": {"type": "null"}, "protocol": {"const": "TLSv1.3"}}},
+      "else": {
+        "properties": {"verified": {"const": false}, "protocol": {"type": "null"}, "cipher": {"type": "null"}, "code": {"type": "string"}},
+        "if": {"properties": {"category": {"const": "certificate_error"}}},
+        "then": {"properties": {"blocked": {"const": true}, "code": {"enum": ["DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "ERR_TLS_CERT_ALTNAME_INVALID"]}}},
+        "else": {"properties": {"blocked": {"const": false}}}
+      }
+    }
+  }
+}

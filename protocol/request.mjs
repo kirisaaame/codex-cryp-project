@@ -1,48 +1,28 @@
 import { readFileSync } from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
+import { parseStrict } from './schema.mjs';
+export { parseStrict };
 
 const schema = JSON.parse(readFileSync(new URL('./client-message.schema.json', import.meta.url)));
-const validate = new Ajv({ allErrors: true, strict: false }).compile(schema);
-export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const web = JSON.parse(readFileSync(new URL('./web-demo.schema.json', import.meta.url)));
+const ajv = new Ajv({ allErrors: true, strict: false });
+const validateGame = ajv.compile(schema);
+const validateWeb = ajv.compile({ $defs: web.$defs, $ref: '#/$defs/request' });
+export const uuidPattern = new RegExp(schema.$defs.uuid.pattern);
 
-// JSON.parse alone silently accepts duplicate object keys. Check tokens separately.
-export function parseStrict(text) {
-  if (Buffer.byteLength(text) > 65536) throw new Error('FRAME_TOO_LARGE');
-  const value = JSON.parse(text);
-  const stack = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '"') {
-      const start = i;
-      for (i++; i < text.length; i++) {
-        if (text[i] === '\\') i++;
-        else if (text[i] === '"') break;
-      }
-      let after = i + 1;
-      while (/\s/.test(text[after] ?? '') && after < text.length) after++;
-      if (text[after] === ':') {
-        const keys = stack.at(-1);
-        const key = JSON.parse(text.slice(start, i + 1));
-        if (!(keys instanceof Set) || keys.has(key)) throw new Error('MALFORMED_MESSAGE');
-        keys.add(key);
-      }
-    } else if (ch === '{' || ch === '[') {
-      stack.push(ch === '{' ? new Set() : null);
-      if (stack.length > 16) throw new Error('MALFORMED_MESSAGE');
-    } else if (ch === '}' || ch === ']') stack.pop();
-  }
-  return value;
-}
-
-export function decode(text) {
+export function decode(text, { allowWeb = false } = {}) {
   let msg;
   try { msg = parseStrict(text); }
   catch (e) { return { error: e.message === 'FRAME_TOO_LARGE' ? e.message : 'MALFORMED_MESSAGE', command_id: null }; }
+  const control = allowWeb && msg != null && Object.hasOwn(msg, 'web_demo_version');
+  const validate = control ? validateWeb : validateGame;
   if (!validate(msg)) {
     const errors = validate.errors;
-    const error = msg?.protocol_version !== 1 ? 'UNSUPPORTED_VERSION'
-      : errors.some(e => e.keyword === 'additionalProperties') ? 'UNKNOWN_FIELD' : 'MALFORMED_MESSAGE';
-    return { error, command_id: uuidPattern.test(msg?.command_id) ? msg.command_id : null };
+    const version = control ? msg.web_demo_version : msg?.protocol_version;
+    const error = version !== undefined && version !== 1 ? 'UNSUPPORTED_VERSION'
+      : errors.some(e => ['additionalProperties', 'false schema'].includes(e.keyword)) ? 'UNKNOWN_FIELD' : 'MALFORMED_MESSAGE';
+    const id = msg?.command_id;
+    return { error, command_id: typeof id === 'string' && uuidPattern.test(id) ? id : null };
   }
   return { message: msg };
 }

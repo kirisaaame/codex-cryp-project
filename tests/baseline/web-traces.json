@@ -1,0 +1,272 @@
+[
+  {
+    "scenario": "normal",
+    "revision_deltas": [
+      1
+    ],
+    "traces": [
+      {
+        "command": 1,
+        "attempt": 2,
+        "status": "applied",
+        "code": null,
+        "events": [
+          {
+            "node": "player_action",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "serialize",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "transport_protect",
+            "source": "teaching_model",
+            "outcome": "info"
+          },
+          {
+            "node": "transport_send",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "decode",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "authorize",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "dedup",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "rule_check",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "state_commit",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "receipt",
+            "source": "client_runtime",
+            "outcome": "passed"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "cert",
+    "revision_deltas": [],
+    "traces": [
+      {
+        "command": 1,
+        "attempt": 2,
+        "status": "blocked",
+        "code": "DEPTH_ZERO_SELF_SIGNED_CERT",
+        "events": [
+          {
+            "node": "player_action",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "serialize",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "transport_send",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "certificate_verify",
+            "source": "server_runtime",
+            "outcome": "rejected",
+            "code": "DEPTH_ZERO_SELF_SIGNED_CERT",
+            "executor": "node_tls_probe"
+          },
+          {
+            "node": "receipt",
+            "source": "client_runtime",
+            "outcome": "passed"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "duplicate_request",
+    "revision_deltas": [
+      1,
+      1
+    ],
+    "traces": [
+      {
+        "command": 1,
+        "attempt": 2,
+        "status": "applied",
+        "code": null,
+        "events": [
+          {
+            "node": "player_action",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "serialize",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "transport_protect",
+            "source": "teaching_model",
+            "outcome": "info"
+          },
+          {
+            "node": "transport_send",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "decode",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "authorize",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "dedup",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "rule_check",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "state_commit",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "receipt",
+            "source": "client_runtime",
+            "outcome": "passed"
+          }
+        ]
+      },
+      {
+        "command": 1,
+        "attempt": 3,
+        "status": "duplicate",
+        "code": "DUPLICATE_COMMAND",
+        "events": [
+          {
+            "node": "player_action",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "serialize",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "transport_protect",
+            "source": "teaching_model",
+            "outcome": "info"
+          },
+          {
+            "node": "transport_send",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "decode",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "authorize",
+            "source": "server_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "dedup",
+            "source": "server_runtime",
+            "outcome": "info",
+            "code": "DUPLICATE_COMMAND"
+          },
+          {
+            "node": "receipt",
+            "source": "client_runtime",
+            "outcome": "passed"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "forged_value",
+    "revision_deltas": [
+      0
+    ],
+    "traces": [
+      {
+        "command": 1,
+        "attempt": 2,
+        "status": "rejected",
+        "code": "UNKNOWN_FIELD",
+        "events": [
+          {
+            "node": "player_action",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "serialize",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "transport_protect",
+            "source": "teaching_model",
+            "outcome": "info"
+          },
+          {
+            "node": "transport_send",
+            "source": "client_runtime",
+            "outcome": "passed"
+          },
+          {
+            "node": "decode",
+            "source": "server_runtime",
+            "outcome": "rejected",
+            "code": "UNKNOWN_FIELD"
+          },
+          {
+            "node": "receipt",
+            "source": "client_runtime",
+            "outcome": "passed"
+          }
+        ]
+      }
+    ]
+  }
+]
