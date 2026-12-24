@@ -98,7 +98,7 @@ test('Web control schema is opt-in, closed and consistent between Ajv, browser a
 });
 
 // Run the real server and browser session in memory. Only delivery time is controlled.
-async function sessionFixture(t) {
+async function sessionFixture(t, failSend) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(globalThis, 'fetch', async path => ({ ok: true, json: () => load(path.split('/').at(-1)) }));
   const sent = [], inbox = [], rendered = [], errors = [];
@@ -114,7 +114,9 @@ async function sessionFixture(t) {
     return {
       ready: Promise.resolve(), close: () => game.disconnect(client),
       send(text) {
-        sent.push(JSON.parse(text));
+        const request = JSON.parse(text);
+        if (request.type === failSend) throw new Error('send failed');
+        sent.push(request);
         game.receive(client, text);
         if (sent.at(-1).type === 'Hello') queueMicrotask(() => receive(inbox.shift()));
       },
@@ -191,6 +193,7 @@ test('unconfirmed mutation retries the same intent, applies one snapshot and rej
   const original = f.session.request(command);
   await f.expire(original);
   assert.deepEqual(f.uncertain(), command);
+  await assert.rejects(f.session.request({ ...command, round: command.round + 1 }), /不能变更内容/);
   assert.equal(f.sent.length, 3);
   const retry = f.session.request(structuredClone(command));
   assert.equal(f.inbox[0].payload.status, 'applied');
@@ -220,4 +223,134 @@ test('a fresh session rejects an unsolicited control reply and ignores the old c
   f.inbox.push(late);
   f.deliver(); // Same message on the new channel has no matching request.
   assert.match(f.errors[0], /不匹配/);
+});
+
+test('SyncState only resolves on its own reply, never on a peer push or an uncorrelated error', async t => {
+  const f = await sessionFixture(t);
+  const start = f.session.request(quick());
+  f.deliver(); await start;
+  const snapshot = f.rendered.findLast(m => m.payload.snapshot).payload.snapshot;
+  const request = f.session.command('SyncState', snapshot);
+  const pending = f.session.request(request);
+  const sync = f.inbox.shift();
+  const push = { ...sync, command_id: null, payload: { ...sync.payload, reason: 'ready' } };
+  f.receive(push);
+  f.receive({ ...push, message_seq: sync.message_seq + 1, type: 'ProtocolError',
+    payload: { stage: 'session', fatal: false, code: 'RATE_LIMITED', events: [] } });
+  await assert.rejects(f.session.request(request), /等待回执/);
+  f.receive({ ...sync, message_seq: sync.message_seq + 2 });
+  assert.equal((await pending).payload.reason, 'sync');
+  assert.deepEqual(f.errors, []);
+});
+
+for (const [issue, change] of [
+  ['stale sequence', m => { m.message_seq = 1; }],
+  ['wrong instance', m => { m.server_instance_id = randomUUID(); }],
+  ['wrong ID', m => { m.command_id = randomUUID(); }],
+  ['extra field', m => { m.payload.unexpected = 1; }],
+  ['wrong type', m => { m.type = 'CommandResult'; m.payload = { ...example('play_applied').payload, events: [] }; }],
+]) {
+  test('JoinRoom rejects ' + issue + ' before applying a snapshot', async t => {
+    const f = await sessionFixture(t);
+    const pending = f.session.request(f.session.command('JoinRoom', null, {
+      mode: 'create', target_room_id: null, display_name: '甲', experiment_run_id: null,
+    }));
+    const reply = f.inbox.shift();
+    change(reply);
+    f.receive(reply);
+    await assert.rejects(pending, /连接已结束/);
+    assert.equal(f.errors.length, 1);
+    assert.deepEqual(f.rendered.map(m => m.type), ['HelloAck']);
+  });
+}
+
+test('a failed send never starts an animation or arms a timeout', async t => {
+  const f = await sessionFixture(t, 'CertificateProbe');
+  let started = false;
+  await assert.rejects(f.session.request(probe(), true, () => { started = true; }), /send failed/);
+  t.mock.timers.tick(7000);
+  assert.equal(started, false);
+  assert.deepEqual(f.sent.map(m => m.type), ['Hello']);
+  assert.deepEqual(f.errors, []);
+});
+
+test('the 7 s deadline distinguishes late reports, without sending a replacement request', async t => {
+  const f = await sessionFixture(t);
+  const early = f.session.request(probe());
+  await setImmediate();
+  t.mock.timers.tick(6999);
+  f.deliver();
+  assert.equal((await early).type, 'CertificateResult');
+  const late = f.session.request(probe());
+  await setImmediate();
+  await f.expire(late);
+  assert.equal(f.uncertain(), null);
+  f.deliver();
+  assert.equal(f.rendered.filter(m => m.type === 'CertificateResult').length, 2);
+  assert.equal(f.sent.length, 3);
+  assert.deepEqual(f.errors, []);
+});
+
+test('a certificate response for a different case never reaches the player', async t => {
+  const f = await sessionFixture(t);
+  const pending = f.session.request(probe());
+  await setImmediate();
+  const reply = f.inbox.shift();
+  reply.payload.case = 'hostname';
+  reply.payload.code = 'ERR_TLS_CERT_ALTNAME_INVALID';
+  assert.ok(validateWeb(reply));
+  f.receive(reply);
+  await assert.rejects(pending, /连接已结束/);
+  assert.match(f.errors[0], /不匹配/);
+  assert.equal(f.rendered.length, 1);
+});
+
+test('event checks allow omitted steps but reject contradictory, reordered or duplicated evidence', () => {
+  const good = example('play_applied');
+  for (const events of [[], good.payload.events.slice(-1)]) {
+    assert.ok(validEvidence({ ...good, payload: { ...good.payload, events } }));
+  }
+  for (const change of [
+    es => { es[1].event_id = es[0].event_id; },
+    es => { es[1].sequence = es[0].sequence; },
+    es => { es[1].room_id = randomUUID(); },
+    es => { es[1].node = 'decode'; es[1].explanation_key = 'decode.passed'; },
+    es => { es[1].node = 'rule_check'; es[1].explanation_key = 'rule_check.passed'; },
+    es => { es[1].code = 'NOT_HOST'; },
+    es => { es[1].outcome = 'rejected'; es[1].explanation_key = 'authorize.rejected'; },
+  ]) {
+    const changed = structuredClone(good);
+    change(changed.payload.events);
+    assert.ok(validateServer(changed)); // Structure alone cannot establish this relationship.
+    assert.equal(validEvidence(changed), false);
+  }
+  const duplicate = example('duplicate');
+  const extra = good.payload.events[3];
+  duplicate.payload.events.push({ ...extra, sequence: 7, command_id: duplicate.command_id, trace_id: duplicate.command_id });
+  assert.equal(validEvidence(duplicate), false);
+  duplicate.payload.events = [{ ...duplicate.payload.events.at(-1), outcome: 'entered', explanation_key: 'rule_check.entered' }];
+  assert.equal(validEvidence(duplicate), false);
+  const refused = example('unknown_field');
+  const wrong = structuredClone(refused);
+  Object.assign(wrong.payload.events[0], { outcome: 'passed', code: null, explanation_key: 'decode.passed' });
+  assert.ok(validateServer(wrong));
+  assert.equal(validEvidence(wrong), false);
+  refused.payload.events[0].node = 'authorize';
+  refused.payload.events[0].explanation_key = 'authorize.rejected';
+  assert.equal(validEvidence(refused), false);
+});
+
+test('protocol errors do not echo invalid identifiers and repeated malformed controls close the session', () => {
+  const game = new GameService();
+  let closed = false;
+  const replies = [];
+  const client = game.register(m => replies.push(m), () => { closed = true; });
+  try {
+    for (const command_id of [null, 'bad', [randomUUID()]]) {
+      game.receive(client, JSON.stringify({ ...probe(), command_id }));
+    }
+    assert.deepEqual(replies.map(m => m.payload.fatal), [false, false, true]);
+    assert.ok(replies.every(m => m.command_id === null && m.payload.code === 'MALFORMED_MESSAGE' && validateServer(m)));
+    assert.equal(closed, true);
+  } finally { game.close(); }
 });

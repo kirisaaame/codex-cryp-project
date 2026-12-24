@@ -41,17 +41,36 @@ export function quickStartReplies(scenario) {
   };
 }
 
-// Empty or partial event lists are legal. Never infer a passed step from the final status.
+// Empty and partial traces are legal. The declared steps must be consistent with the verdict.
+const stages = ['command_received', 'decode', 'authorize', 'dedup', 'rule_check', 'state_commit'];
 export function validEvidence({ type, command_id, payload }) {
   if (type === 'JoinRoomResult' && payload.snapshot && payload.snapshot.viewer_player_id !== payload.player_id) return false;
-  let last = -1;
+  const failureStage = type === 'ProtocolError' ? (payload.stage === 'session' ? 'authorize' : 'decode') : null;
+  const lastStage = failureStage ?? (payload.status === 'duplicate' ? 'dedup' : 'state_commit');
+  let sequence = -1, stage = -1, entered = false, terminal = false;
   const seen = new Set();
   for (const e of payload.events ?? []) {
+    const index = stages.indexOf(e.node);
+    if (terminal || index < 0 || index < stage || index > stages.indexOf(lastStage)) return false;
+    if (index === stage && (!entered || e.outcome === 'entered')) return false;
+    if (e.node === failureStage && !['entered', 'rejected'].includes(e.outcome)) return false;
     if (e.command_id !== command_id || (command_id && e.trace_id !== command_id)
-      || e.explanation_key !== e.node + '.' + e.outcome || e.sequence <= last || seen.has(e.event_id)) return false;
+      || e.explanation_key !== e.node + '.' + e.outcome || e.sequence <= sequence || seen.has(e.event_id)) return false;
+    if (payload.snapshot && e.room_id && e.room_id !== payload.snapshot.room_id) return false;
     if (e.node === 'state_commit' && payload.status !== 'applied') return false;
-    if (e.outcome === 'rejected' && (e.code !== payload.code || (type !== 'ProtocolError' && payload.status !== 'rejected'))) return false;
-    last = e.sequence;
+    if (e.outcome === 'rejected') {
+      if (e.code !== payload.code || (type !== 'ProtocolError' && payload.status !== 'rejected')) return false;
+      if (failureStage && e.node !== failureStage) return false;
+      terminal = true;
+    } else if (e.node === 'dedup' && e.outcome === 'info') {
+      if (payload.status !== 'duplicate' || e.code !== 'DUPLICATE_COMMAND') return false;
+      terminal = true;
+    } else if (e.code !== null || (payload.status === 'duplicate' && e.node === 'dedup' && e.outcome !== 'entered')) {
+      return false;
+    }
+    stage = index;
+    entered = e.outcome === 'entered';
+    sequence = e.sequence;
     seen.add(e.event_id);
   }
   return true;

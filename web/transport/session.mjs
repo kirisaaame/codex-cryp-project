@@ -32,16 +32,16 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     };
   }
 
-  function request(message, track = true) {
+  function request(message, track = true, onSent) {
     return new Promise((resolve, reject) => {
       if (!channel) throw new Error('连接未建立，请重新开始。');
       const id = message.command_id;
       if (pending.has(id)) throw new Error('请求仍在等待回执。');
       const text = JSON.stringify(message);
       if (late.has(id) && JSON.stringify(late.get(id).message) !== text) throw new Error('查询原请求时不能变更内容。');
+      channel.send(text);
       if (message.type === 'QuickStart') bootstrap = quickStartReplies(message.scenario);
       if (message.type === 'CertificateProbe') latestProbe = id;
-      channel.send(text);
       if (uncertain?.command_id === id) uncertain = null;
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -55,6 +55,7 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       }, RECEIPT_TIMEOUT_MS);
       pending.set(id, { message, resolve, reject, timer, track });
       notifyActivity();
+      onSent?.();
     });
   }
 
