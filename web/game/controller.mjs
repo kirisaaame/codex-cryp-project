@@ -3,7 +3,7 @@ import { $, uid, notice } from '/ui.mjs';
 import { beep, openSettings, restoreSettings } from '/settings.mjs';
 import { createSession } from '../transport/session.mjs';
 import { openWebSocket, transportName } from '../transport/websocket.mjs';
-import { beginTrace, finishTrace, resetPlayer, exportEvents } from '../visualization/player.mjs';
+import { beginTrace, finishTrace, markUnconfirmed, resetPlayer, exportEvents } from '../visualization/player.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
 const session = createSession(openWebSocket, {
@@ -16,7 +16,7 @@ const session = createSession(openWebSocket, {
   onClose() {
     state.connected = false;
     renderGame();
-    notice('连接已断开；旧对局不会自动恢复，可以重新开始。', 'error');
+    notice('连接已断开，请重新开始。', 'error');
   },
   onError(message) { notice(message, 'error'); },
 });
@@ -25,9 +25,16 @@ function buildCommand(type, payload) {
   return session.command(type, state.snapshot, payload);
 }
 
-function request(command, { trace, certificate = false, track = true } = {}) {
-  if (trace) beginTrace(command, trace, certificate);
-  return session.request(command, track);
+async function request(command, { trace, certificate = false, track = true } = {}) {
+  let attempt;
+  try {
+    return await session.request(command, track, () => {
+      if (trace) attempt = beginTrace(command, trace, certificate);
+    });
+  } catch (error) {
+    if (attempt) markUnconfirmed(attempt);
+    throw error;
+  }
 }
 
 function disconnect() {
@@ -84,7 +91,8 @@ function onMessage(m, command) {
   if (m.type === 'CertificateResult') {
     state.sceneResult = m.payload;
     finishTrace(m);
-    notice(m.payload.blocked ? `真实 TLS 探针已拒绝证书：${m.payload.code}（${m.payload.duration_ms} ms）。未创建游戏房间。` : '探针未得到预期的证书拒绝，请查看实际结果。', m.payload.blocked ? 'success' : 'error');
+    const result = m.payload.blocked ? '证书已拒绝' : m.payload.verified ? '证书验证通过' : '验证结果未判定';
+    notice(`${result} · ${m.payload.code}（${m.payload.duration_ms} ms）`, m.payload.blocked || m.payload.verified ? 'success' : 'error');
     renderExperiment();
   }
 }
@@ -98,6 +106,8 @@ async function quickStart(scenario = 'normal') {
   renderExperiment();
 }
 async function probeCertificate() {
+  state.sceneResult = null;
+  renderExperiment();
   const command = { web_demo_version: 1, type: 'CertificateProbe', command_id: uid(), case: state.certificateCase };
   await request(command, { trace: '服务器证书验证', certificate: true });
 }

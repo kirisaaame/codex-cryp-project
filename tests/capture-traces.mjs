@@ -82,10 +82,8 @@ try {
   await writeFile(file, JSON.stringify(captured, null, 2) + '\n');
   console.log('Captured browser exports:', file);
   const baseline = new URL('./baseline/web-traces.json', import.meta.url);
-  if (existsSync(baseline)) {
-    assert.deepEqual(captured, JSON.parse(await readFile(baseline, 'utf8')));
-    console.log('All four paths match the baseline.');
-  }
+  assert.deepEqual(captured, JSON.parse(await readFile(baseline, 'utf8')));
+  console.log('All four paths match the baseline.');
 } finally {
   await browser?.close();
   await app.close();

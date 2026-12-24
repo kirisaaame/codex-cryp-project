@@ -20,6 +20,6 @@ export const ERROR_TEXT = {
   BATTLE_MISMATCH: '此操作不属于当前战斗。', ROUND_MISMATCH: '此操作属于其他回合。',
   PLAYER_DEAD: '角色已倒下，等待队友继续。', ALREADY_ENDED: '你已经结束本回合。',
   CARD_NOT_OWNED: '这张牌不在你的手牌中。', INVALID_TARGET: '此卡牌不能选择这个目标。',
-  INSUFFICIENT_ENERGY: '能量不足。', DUPLICATE_COMMAND: '重复请求已识别，没有再次执行。',
+  INSUFFICIENT_ENERGY: '能量不足。', DUPLICATE_COMMAND: '重复请求已识别。',
   INTERNAL_ERROR: '内部处理失败，请重新连接。', FRAME_TOO_LARGE: '消息超过大小限制。',
 };

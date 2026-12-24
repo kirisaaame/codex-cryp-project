@@ -1,18 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-async function playOne(page) {
-  const attacks = page.locator('.card.attack:not([disabled])'), guards = page.locator('.card.guard:not([disabled])'), heals = page.locator('.card.heal:not([disabled])');
-  const card = await attacks.count() ? attacks.first() : await guards.count() ? guards.first() : heals.first();
-  if (!await card.count()) return false;
-  const cost = Number(await card.locator('.card-cost').innerText()), energy = Number(await page.locator('#energy-value').innerText());
-  const healing = await card.evaluate(e => e.classList.contains('heal'));
-  await card.click(); if (healing) await page.locator('#self-target').click();
-  await page.locator('#confirm-card').click(); await expect(page.locator('#energy-value')).toHaveText(String(energy - cost)); return true;
-}
-async function scene(page, name) {
-  await page.locator(`[data-scene="${name}"]`).click(); await page.locator('#start-scene').click();
-  if (name !== 'cert') await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
-}
+import { playOne, scene } from './actions.mjs';
+
 test('AI cooperative battle reaches victory and restarts without browser errors', async ({ page }) => {
   const errors = []; page.on('pageerror', e => errors.push(e.message)); await page.goto('/');
   await page.locator('#quick-start').click(); await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
@@ -60,7 +49,7 @@ test('pausing and replaying the trace never resends the command or changes the b
   await page.locator('#pause-animation').click();
   await expect(page.locator('#pause-animation')).toHaveAttribute('aria-label', '继续动画');
   await page.locator('#flow-nodes [data-node="dedup"]').click();
-  await expect(page.locator('#node-explanation')).toContainText('不重复计算');
+  await expect(page.locator('#node-explanation')).toContainText('返回原裁决');
   await page.locator('#animation-speed').selectOption('4');
   await page.locator('#replay-animation').click();
   await expect(page.locator('#flow-nodes [data-node="receipt"]')).toHaveClass(/passed/);
