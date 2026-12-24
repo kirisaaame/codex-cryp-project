@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>应用帧验证 · SecureGameLink</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/frames.css">
+  <script type="module" src="/frames.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><img src="/mark.svg" width="30" height="35" alt="">SecureGameLink <small>S3 / 应用帧</small></header>
+    <h1>QUIC 会话验证</h1>
+    <p>在一条双向流上完成 Hello、字段校验与中文请求。原型未接入房间服务。</p>
+    <section>
+      <code>WebTransport · https://localhost:4433/game</code>
+      <form>
+        <label>玩家名称<input id="name" value="旅人" maxlength="16" required></label>
+        <button type="submit">验证会话</button>
+      </form>
+      <p role="status" id="status">尚未连接 · 连接失败时不切换协议。</p>
+    </section>
+    <h2>本次回执 <small>按服务端序号排列</small></h2>
+    <table>
+      <thead><tr><th>序号</th><th>请求</th><th>回执</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <footer>预期先收到 HelloAck。多余字段会触发 UNKNOWN_FIELD，合法建房请求会收到 SERVER_BUSY，表示房间服务尚未接入。</footer>
+  </main>
+</body>
+</html>

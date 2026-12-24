@@ -1,0 +1,53 @@
+[
+  {
+    "hex": "000000027b7d",
+    "texts": [
+      "{}"
+    ]
+  },
+  {
+    "hex": "0000000822e69785e4baba22000000025b5d",
+    "texts": [
+      "\"旅人\"",
+      "[]"
+    ]
+  },
+  {
+    "hex": "0000000622f09f988022",
+    "texts": [
+      "\"😀\""
+    ]
+  },
+  {
+    "hex": "00000000",
+    "error": "length"
+  },
+  {
+    "hex": "00010001",
+    "error": "length"
+  },
+  {
+    "hex": "ffffffff",
+    "error": "length"
+  },
+  {
+    "hex": "000000",
+    "error": "truncated"
+  },
+  {
+    "hex": "00000002",
+    "error": "truncated"
+  },
+  {
+    "hex": "000000027b",
+    "error": "truncated"
+  },
+  {
+    "hex": "00000002c080",
+    "error": "utf8"
+  },
+  {
+    "hex": "00000001ff",
+    "error": "utf8"
+  }
+]

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QUIC 往返测试 · SecureGameLink</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/echo.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><img src="/mark.svg" width="30" height="35" alt="">SecureGameLink <small>S1 / 传输原型</small></header>
+    <h1>QUIC 往返测试</h1>
+    <p>每次通过 WebTransport 新建一条双向流，核对 Rust 服务回送的编号。</p>
+    <section>
+      <code>https://localhost:4433/game</code>
+      <form>
+        <label>探测编号<input id="id" type="number" min="0" max="4294967295" step="1" value="1001" required></label>
+        <button type="submit">发送探测</button>
+      </form>
+      <p role="status" id="status">等待发送 · 5 秒超时，不回退到 WebSocket。</p>
+    </section>
+    <h2>本页记录 <small>最近 16 次</small></h2>
+    <table>
+      <thead><tr><th>发送</th><th>收到</th><th>耗时 (ms)</th><th>结果</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <footer>耗时包含建连、收发和编号校验。刷新后清空记录。</footer>
+  </main>
+</body>
+</html>
