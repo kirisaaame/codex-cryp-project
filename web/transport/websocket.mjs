@@ -5,7 +5,7 @@ export const transportName = secure ? 'wss' : 'ws_unencrypted';
 export function openWebSocket({ onText, onClose }) {
   const socket = new WebSocket(`${secure ? 'wss' : 'ws'}://${location.host}/socket`);
   const ready = new Promise((resolve, reject) => {
-    const fail = () => reject(new Error('无法连接本机服务端，请确认 npm start 正在运行。'));
+    const fail = () => reject(new Error('无法连接游戏服务，请确认服务仍在运行。局域网玩家请核对本次邀请。'));
     socket.addEventListener('open', resolve, { once: true });
     socket.addEventListener('error', fail, { once: true });
     socket.addEventListener('close', fail, { once: true });

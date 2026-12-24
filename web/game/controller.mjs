@@ -115,13 +115,35 @@ async function probeCertificate() {
 const run = async action => { try { await action(); } catch (e) { notice(e.message || '操作失败。', 'error'); } };
 
 export function initGame() {
-  $('#room-form').addEventListener('change', () => { $('#room-id-field').hidden = $('#room-form').elements.mode.value !== 'join'; });
+  $('#room-id-input').addEventListener('input', e => e.target.setCustomValidity(''));
+  $('#room-form').addEventListener('change', () => {
+    $('#room-id-field').hidden = $('#room-form').elements.mode.value !== 'join';
+    if ($('#room-id-field').hidden) $('#room-id-input').setCustomValidity('');
+  });
   $('#room-form').addEventListener('submit', e => { e.preventDefault(); run(async () => {
-    const mode = $('#room-form').elements.mode.value, name = $('#player-name').value.trim(), target = $('#room-id-input').value.trim();
-    if (!name || (mode === 'join' && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target))) throw new Error('请填写有效的玩家名称和完整房间 ID。');
+    const mode = $('#room-form').elements.mode.value, name = $('#player-name').value.trim();
+    let target = $('#room-id-input').value.trim();
+    if (mode === 'join' && state.lan && target.startsWith('https://')) {
+      const invite = URL.parse(target);
+      if (!invite || invite.origin !== location.origin || invite.pathname !== '/') {
+        $('#room-id-input').setCustomValidity('请使用当前房主生成的邀请链接。');
+        $('#room-id-input').reportValidity();
+        return;
+      }
+      target = invite.searchParams.get('room') ?? '';
+    }
+    if (!name) throw new Error('请填写玩家名称。');
+    if (mode === 'join' && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target)) {
+      $('#room-id-input').setCustomValidity(state.lan ? '请粘贴完整邀请链接或房间 ID。' : '请粘贴完整房间 ID。');
+      $('#room-id-input').reportValidity();
+      return;
+    }
     $('#room-dialog').close(); setScene('normal'); await connect();
     const response = await request(buildCommand('JoinRoom', { mode, target_room_id: mode === 'join' ? target : null, display_name: name, experiment_run_id: null }));
-    if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') notice(mode === 'create' ? '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。' : '已加入房间。双方准备后由房主开始。', 'success');
+    if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') {
+      const created = state.lan ? '已建房。点击「分享邀请」，把链接发给同一局域网的队友。' : '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。';
+      notice(mode === 'create' ? created : '已加入房间。双方准备后由房主开始。', 'success');
+    }
   }); });
   document.addEventListener('change', e => {
     if (e.target.id === 'certificate-case') state.certificateCase = e.target.value;
@@ -149,7 +171,29 @@ export function initGame() {
         case 'ready-player': await request(buildCommand('SetReady', { ready: !me().ready, lobby_generation: state.snapshot.lobby_generation })); break;
         case 'start-battle': await request(buildCommand('StartBattle', { lobby_generation: state.snapshot.lobby_generation })); break;
         case 'copy-room': await navigator.clipboard.writeText(state.snapshot.room_id); notice('已复制完整房间 ID。', 'success'); break;
-        case 'invite-peer': window.open(`${location.origin}/?room=${state.snapshot.room_id}`, '_blank', 'noopener'); notice('已打开第二个窗口，也可以复制房间 ID 邀请玩家。'); break;
+        case 'invite-peer': {
+          const url = new URL('/', location.origin);
+          url.searchParams.set('room', state.snapshot.room_id);
+          if (state.lan) {
+            $('#lan-invite').value = url.href;
+            $('#lan-copy').textContent = '复制链接';
+            $('#lan-dialog').showModal();
+            $('#lan-invite').select();
+          } else {
+            window.open(url.href, '_blank', 'noopener');
+            notice('已打开第二个窗口，也可以复制房间 ID 邀请玩家。');
+          }
+          break;
+        }
+        case 'lan-copy':
+          try {
+            await navigator.clipboard.writeText($('#lan-invite').value);
+            button.textContent = '已复制';
+          } catch {
+            $('#lan-invite').select();
+            button.textContent = '请按 Ctrl+C';
+          }
+          break;
         case 'end-turn': await request(buildCommand('EndTurn'), { trace: '结束回合' }); break;
         case 'enemy-target': case 'self-target': case 'peer-target': {
           if (!button.classList.contains('targetable')) break;

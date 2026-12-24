@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { attachWebSocket } from './transport/websocket.mjs';
 import { GameService } from './room/game.mjs';
 import { createTlsLab } from './security/tls-lab.mjs';
+import { allowRequest, selectAddress } from './lan/access.mjs';
 
 const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
 const publicRoot = resolve(webRoot, 'public');
@@ -30,7 +31,13 @@ function assetPath(path) {
 
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-export async function createApp({ port = 3000, auditPath = null, lab = true, botDelay = 600, rate = 20, tlsConfig = null } = {}) {
+export async function createApp({ port = 3000, auditPath = null, lab = true, botDelay = 600, rate = 20, tlsConfig = null, lan = null } = {}) {
+  if (lan && (!tlsConfig?.cert || !tlsConfig?.key || typeof lan.token !== 'string' || !/^[a-f0-9]{64}$/.test(lan.token) || !lan.address)) {
+    throw new Error('局域网模式需要指定网卡地址、TLS 证书和邀请凭据。');
+  }
+  const access = { secure: Boolean(tlsConfig),
+    lan: lan ? { ...selectAddress(lan.address), token: lan.token } : null };
+  const address = access.lan?.address ?? '127.0.0.1';
   const tlsLab = lab ? await createTlsLab() : null;
   let log;
   let auditFailed = false;
@@ -42,8 +49,7 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
     if (!tlsLab) throw new Error('TLS lab unavailable'); return tlsLab.probe(kind);
   }, audit: record => { if (log && !auditFailed && log.writableLength < 1024 * 1024) log.write(JSON.stringify(record) + '\n'); else if (log) auditFailed = true; }, botDelay, rate });
   const handler = async (req, res) => {
-    const allowedHost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host ?? '');
-    if (!allowedHost) { res.writeHead(403); res.end('Loopback only'); return; }
+    if (!allowRequest(req, access)) { res.writeHead(403); res.end('Access denied'); return; }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'");
@@ -54,7 +60,7 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ status: 'ok', protocol: 'web-demo/1', rooms: game.rooms.size,
         connections: [...game.clients.values()].filter(c => !c.bot).length, tls_lab: Boolean(tlsLab),
-        transport: tlsConfig ? 'wss' : 'ws', audit_available: Boolean(log) && !auditFailed })); return;
+        transport: tlsConfig ? 'wss' : 'ws', mode: lan ? 'lan' : 'local', audit_available: Boolean(log) && !auditFailed })); return;
     }
     const asset = assetPath(path);
     if (!asset) { res.writeHead(403); res.end(); return; }
@@ -67,10 +73,10 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
   const server = tlsConfig ? https.createServer({ ...tlsConfig, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' }, handler) : http.createServer(handler);
   const sockets = new Set();
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
-  const closeWebSocket = attachWebSocket(server, game, Boolean(tlsConfig));
-  try { await new Promise((yes, no) => { server.once('error', no); server.listen(port, '127.0.0.1', yes); }); }
+  const closeWebSocket = attachWebSocket(server, game, access);
+  try { await new Promise((yes, no) => { server.once('error', no); server.listen(port, address, yes); }); }
   catch (error) { closeWebSocket(); game.close(); await tlsLab?.close(); log?.end(); throw error; }
-  return { server, game, tlsLab, url: `${tlsConfig ? 'https' : 'http'}://127.0.0.1:${server.address().port}`,
+  return { server, game, tlsLab, url: new URL(`${tlsConfig ? 'https' : 'http'}://${address}:${server.address().port}`).origin,
     async close() {
       closeWebSocket(); game.close();
       for (const socket of sockets) socket.destroy();

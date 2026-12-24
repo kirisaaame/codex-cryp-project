@@ -8,6 +8,10 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
+    "lan": "node server/lan/host.mjs",
+    "lan:open": "node server/lan/browser.mjs",
+    "lan:setup": "node server/lan/browser.mjs --install",
+    "test:lan": "node tests/lan-browser.mjs",
     "dev": "node --watch server/index.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:e2e": "playwright test",

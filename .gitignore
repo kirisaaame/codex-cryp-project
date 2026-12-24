@@ -2,6 +2,7 @@ node_modules/
 .npm-cache/
 .browser-cache/
 local-data/
+sgl-lan*.json
 artifacts/
 /output/
 test-results/
