@@ -1,4 +1,5 @@
 import tls from 'node:tls';
+import { Duplex, PassThrough } from 'node:stream';
 import { X509Certificate, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -28,43 +29,51 @@ export async function createTlsLab() {
     // Only delete the exact temporary directory created by this function.
     if (dirname(resolve(directory)) === resolve(tmpdir()) && basename(directory).startsWith('sgl-tls-')) await rm(directory, { recursive: true, force: true });
   }
-  const servers = [], sockets = new Set();
-  try {
-    for (const material of materials) {
-      const server = tls.createServer({ ...material, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' }, socket => socket.end());
-      server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
-      server.on('tlsClientError', () => {});
-      await new Promise((yes, no) => { server.once('error', no); server.listen(0, '127.0.0.1', yes); }); servers.push(server);
-    }
-  } catch (error) { for (const server of servers) server.close(); throw error; }
+  // Test only the generated identities. A local HTTPS inspector can replace a
+  // certificate on a loopback TCP connection, even when the CA is pinned.
+  const sessions = new Set();
+  const versions = { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3' };
+  const contexts = materials.map(m => tls.createSecureContext({ ...versions, ...m }));
+  let closed = false;
   return {
     probe(kind) {
-      const index = kind === 'hostname' ? 1 : 0, material = materials[index], server = servers[index];
+      if (closed) throw new Error('TLS lab closed');
+      const index = kind === 'hostname' ? 1 : 0, material = materials[index];
       const runId = randomUUID(), eventId = randomUUID(), started = performance.now();
       return new Promise(resolveProbe => {
         let finished = false;
-        const socket = tls.connect({ host: '127.0.0.1', port: server.address().port, servername: 'localhost',
-          rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3',
-          ...(kind === 'hostname' || kind === 'trusted' ? { ca: material.cert } : {}) });
+        // Two crossed streams keep this fixture local. Both sides run Node TLS.
+        const upstream = new PassThrough(), downstream = new PassThrough();
+        const peer = new tls.TLSSocket(Duplex.from({ readable: upstream, writable: downstream }),
+          { isServer: true, secureContext: contexts[index] });
+        const socket = tls.connect({ ...versions, socket: Duplex.from({ readable: downstream, writable: upstream }),
+          servername: 'localhost', rejectUnauthorized: true, ca: kind === 'untrusted' ? [] : [material.cert] });
         const finish = (authorized, code, category) => {
           if (finished) return; finished = true;
           const protocol = authorized ? socket.getProtocol() : null;
           const cipher = authorized ? socket.getCipher()?.standardName ?? null : null;
+          clearTimeout(timer);
+          sessions.delete(cancel);
           socket.destroy();
+          peer.destroy();
           resolveProbe({ run_id: runId, event_id: eventId, case: kind, source: 'server_runtime', executor: 'node_tls_probe',
             verified: authorized, blocked: !authorized && category === 'certificate_error', code, category,
             duration_ms: Math.round((performance.now() - started) * 1000) / 1000, protocol, cipher,
             certificate_fingerprint256: new X509Certificate(material.cert).fingerprint256 });
         };
-        socket.setTimeout(3000, () => finish(false, 'PROBE_TIMEOUT', 'transport_error'));
+        const cancel = () => finish(false, 'PROBE_CLOSED', 'transport_error');
+        sessions.add(cancel);
+        const timer = setTimeout(() => finish(false, 'PROBE_TIMEOUT', 'transport_error'), 3000);
+        // Destroying a Duplex can emit a second abort error during cleanup.
+        peer.on('error', () => finish(false, 'TLS_ERROR', 'transport_error'));
         socket.once('secureConnect', () => finish(socket.authorized, null, 'verified'));
-        socket.once('error', error => finish(false, error.code || 'TLS_ERROR',
+        socket.on('error', error => finish(false, error.code || 'TLS_ERROR',
           ['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID'].includes(error.code) ? 'certificate_error' : 'transport_error'));
       });
     },
     async close() {
-      for (const socket of sockets) socket.destroy();
-      await Promise.all(servers.map(server => new Promise(resolveClose => server.close(resolveClose))));
+      closed = true;
+      for (const cancel of sessions) cancel();
     },
   };
 }

@@ -1,0 +1,112 @@
+{
+  "id": "F-DECK",
+  "ruleset": "coop-demo-v1",
+  "seed": 20260105,
+  "description": "玩家甲抽牌堆 1 张、手牌 0 张、弃牌堆 8 张，固定 RNG 可重现洗回",
+  "state": {
+    "room_id": "60fdb7e7-3626-441a-b86d-94b18887065c",
+    "revision": 5,
+    "lobby_generation": 1,
+    "phase": "PlayerPhase",
+    "round": 1,
+    "battle_id": "0baed237-0370-4a2a-be4c-b381fd7276ec",
+    "enemy": {
+      "entity_id": "53ad055b-f23d-4afe-8b5d-664503a9a2e0",
+      "definition_id": "training_guard",
+      "hp": 60,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "players": [
+      {
+        "player_id": "96ceee0b-96dc-4bee-82df-427513acf150",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [],
+        "hand_count": 0,
+        "draw_count": 1,
+        "discard": [
+          {
+            "card_instance_id": "7af07c6b-72aa-46ce-b130-bfd564248f30",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "140df77b-fcc2-469e-b960-bd65b0abcf80",
+            "definition_id": "field_mend"
+          },
+          {
+            "card_instance_id": "2092d257-ee31-4bca-9fdc-48a1f747c98c",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "78da1063-dbb4-4a66-a7d0-8e8d06975e88",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "ead178bf-69d5-4f12-a5c5-8349abe6b414",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "1d10f047-ecf6-40fa-be60-4c11734a963c",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "df0758cf-2967-4fe2-ad5c-2dd9be92bd64",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "ed557cdf-8b4e-44b2-8767-bc6958065ab4",
+            "definition_id": "heavy_pulse"
+          }
+        ]
+      },
+      {
+        "player_id": "86690f13-64a1-4956-853d-f0bd70f47af8",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "fe39e277-5339-4d6a-a3f1-6dc1f9456c2c",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "c4dce4ef-9a34-4d82-acb1-2ef9b0768c04",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "1aa1a793-5cc4-47d6-9168-9d3de85a3d78",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "e5357867-f02e-4a9a-a669-a9310eff10dc",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "cf868ca3-1e38-49a6-8a55-94cd64162fc8",
+            "definition_id": "heavy_pulse"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      }
+    ]
+  }
+}

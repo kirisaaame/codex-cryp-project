@@ -11,7 +11,7 @@ Web 初版用右侧节点动画讲解服务器身份验证、消息保护与业�
 ## 2. 已完成范围
 
 - FR-01/08/09　左侧选场景，右侧播放节点动画，中央显示牌局。窄屏可展开侧栏。点击节点查看执行方与说明，暂停、调速和重播只影响播放。
-- FR-07　证书实验使用独立回环 TLS 端点。重复请求和数值伪造分别在「重复请求检查」和「消息解析」显示处理结果。实验按 run_id 和房间隔离，共用 Node 进程。
+- FR-07　独立 TLS 探针验证服务器证书。重复请求与数值伪造分别在「重复请求检查」和「消息解析」给出裁决。实验按 run_id 和房间隔离。
 - FR-02：四种卡牌、9 张牌/人、双人合作、敌方回合、胜负、重新开始；支持两个真实浏览器窗口，以及服务端 AI 便捷入口。
 - FR-03：Node 单事件循环同步裁决；候选状态校验后替换，客户端不能提交派生数值修改权威状态。
 - FR-04：复用原 v1 JSON 请求/回复 Schema、UUID 上下文、严格字段、重复键/深度/64 KiB 上限、消息序号。WebSocket 提供消息边界，取消 QUIC 流的额外四字节帧头。
@@ -47,7 +47,7 @@ QuickStart 只允许尚未入房、完成 Hello 的连接；scenario 只允许 n
 
 case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻只运行一个探针。返回 CertificateResult，含 run_id/event_id、case、executor=node_tls_probe、verified/blocked/code/category、duration_ms 和公共证书指纹。`blocked=true` 仅用于已确认的证书验证错误，网络错误不能算通过。
 
-**WEB-ADR-004**：证书验证由真正 Node TLS 客户端执行，证书夹具是两个自签端点（正常名称/错误名称）；名称错误子场景显式信任该测试证书后仍验证 localhost。自动测试另有显式信任正常证书的成功对照。它没有验证浏览器的 WS 链路，也不替代原设计完整 CA 链配置验收。
+**WEB-ADR-004**　[证书探针](../server/security/tls-lab.mjs)通过[进程内双向流](https://nodejs.org/api/tls.html#tlsconnectoptions-callback)连接 Node 客户端和服务端，执行 TLS 1.3 握手。该设计避免本机 HTTPS 检查替换回环测试证书。保持 `rejectUnauthorized=true`，用两张自签名证书验证信任与名称，另设成功对照。结果只针对这次握手，不覆盖浏览器游戏链路或完整 CA 链验收。
 
 **WEB-ADR-005**：实验隔离使用同进程不同房间/run_id 和连接上下文，不暴露本地进程管理 API。便捷 AI 重置后自动准备，真人仍需各自准备；点击 AI 局的“再来一局”将依次重置/准备/开始。普通真人局维持双方重新准备的语义。
 

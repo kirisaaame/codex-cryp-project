@@ -1,0 +1,100 @@
+{
+  "id": "F-NORMAL",
+  "ruleset": "coop-demo-v1",
+  "seed": 20260101,
+  "description": "两名玩家各 40 HP / 3 能量，敌人 60 HP，round=1；玩家甲手牌固定含一张火花突击",
+  "state": {
+    "room_id": "c9a30b03-8364-4486-a98f-822dbcfb7da8",
+    "revision": 5,
+    "lobby_generation": 1,
+    "phase": "PlayerPhase",
+    "round": 1,
+    "battle_id": "7253b853-663b-4196-9dfa-abfdee657d38",
+    "enemy": {
+      "entity_id": "01f29f37-8d8f-432a-86bb-08816deac7ec",
+      "definition_id": "training_guard",
+      "hp": 60,
+      "max_hp": 60,
+      "block": 0,
+      "intent_damage": 6
+    },
+    "players": [
+      {
+        "player_id": "4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c",
+        "seat": 1,
+        "display_name": "甲",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "e30f225b-26c6-43fe-8d8e-8b4591e683e0",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "2b256673-5561-4936-b1fa-1f1d385d15d8",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "51f51f57-1fdd-44ca-a56d-1da181809a8c",
+            "definition_id": "field_mend"
+          },
+          {
+            "card_instance_id": "21d405cf-ffba-48e2-aca6-62d9f3756e64",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "2536947b-5f60-4f9e-bd9c-626508713080",
+            "definition_id": "heavy_pulse"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      },
+      {
+        "player_id": "cdce416f-41d1-4002-8d45-3f79330e6284",
+        "seat": 2,
+        "display_name": "乙",
+        "ready": true,
+        "connected": true,
+        "bot": false,
+        "hp": 40,
+        "max_hp": 40,
+        "energy": 3,
+        "block": 0,
+        "ended_turn": false,
+        "hand": [
+          {
+            "card_instance_id": "e5d8fdff-2b8e-4352-b79f-7a89d1bbc254",
+            "definition_id": "heavy_pulse"
+          },
+          {
+            "card_instance_id": "308a169b-ed96-4b3e-9180-c985de412d20",
+            "definition_id": "field_mend"
+          },
+          {
+            "card_instance_id": "800169df-a377-4db2-bc13-316902594bb4",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "53b58383-a6d7-4306-8f0f-0eadaef0a028",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "9c3811ef-42c4-4682-b40d-e3f96d49bd04",
+            "definition_id": "iron_guard"
+          }
+        ],
+        "hand_count": 5,
+        "draw_count": 4,
+        "discard": []
+      }
+    ]
+  }
+}

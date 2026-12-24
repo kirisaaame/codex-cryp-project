@@ -86,3 +86,15 @@ test('real TLS verification rejects untrusted and mismatched certs, with a trust
     assert.equal(JSON.stringify(untrusted).includes('PRIVATE KEY'), false);
   } finally { await lab.close(); }
 });
+
+test('closing the lab settles an active probe without a certificate verdict', async () => {
+  const lab = await createTlsLab();
+  const pending = lab.probe('trusted');
+  await lab.close();
+  const outcome = await pending;
+  assert.equal(outcome.blocked, false);
+  assert.equal(outcome.verified, false);
+  assert.equal(outcome.category, 'transport_error');
+  assert.equal(outcome.code, 'PROBE_CLOSED');
+  assert.throws(() => lab.probe('trusted'), /closed/);
+});
