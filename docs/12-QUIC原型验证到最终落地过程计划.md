@@ -1,10 +1,10 @@
 # 从最小 QUIC 原型到最终程序的实施过程计划
 
-2026-12-23 更新。正式游戏仍走 Node.js 与 WS/WSS。B 的 [Rust 原型](https://github.com/kirisaaame/codex-cryp-project/pull/1)尚未合入，Node.js 替代方案待验证。
+2026-12-24 更新。[第三阶段复审](progress/A-03-复审与选型.md)选定 Rust 继续开发 QUIC 服务端。现有浏览器游戏仍使用 Node.js 与 WS/WSS。
 
 ## 1. 这份文档解决什么问题
 
-迁移到 WebTransport、HTTP/3 和 QUIC 后，玩家应能从右侧节点辨认一次连接验证了什么、一次出牌经过哪些校验。以[Web 初版](11-Web初版适配与验证.md)的四条轨迹为对照，保留[战斗规则](02-领域模型与战斗详细设计.md)和[应用协议](03-接口与通信协议设计.md)。
+迁移到 WebTransport、HTTP/3 和 QUIC 后，玩家应能从右侧节点辨认一次连接验证了什么、一次出牌经过哪些校验。以[Web 初版](11-Web初版适配与验证.md)的四个场景为对照，保留[战斗规则](02-领域模型与战斗详细设计.md)和[应用协议](03-接口与通信协议设计.md)。
 
 ## 2. 起点、终点与完成证据
 
@@ -12,7 +12,7 @@
 
 入口见[代码导航](../web/README.md#代码入口)和[组员分工](13-项目交接与四人分工.md)。默认 HTTP/WS 未加密，HTTPS/WSS 可选。
 
-Rust 原型仅验证传输和协议帧。游戏接入、真实对局的证书实验和五轮性能评估仍待完成。
+B 的 [Rust 原型](https://github.com/kirisaaame/codex-cryp-project/pull/1)已独立复跑 S1–S3。真实对局、游戏端点的证书实验和五轮性能评估仍待完成。
 
 ### 2.2 目标运行结构
 
@@ -28,9 +28,7 @@ flowchart LR
     U <-.受控实验连接.-> X
 ```
 
-Node.js 方案由同一游戏进程加载原生 HTTP/3 组件并调用现有房间服务。Rust 方案由 Rust 直接裁决。两条路线均禁止将游戏指令转发到旧 WS 服务。
-
-拟定开发地址为页面 `https://localhost:3000`、游戏 `https://localhost:4433/game`（HTTP/3，底层 UDP）。两者是不同 Origin，服务端明确校验允许的页面 Origin，页面 CSP 明确放行该游戏地址。端口、路径和启动方式在最小原型通过后固定；目前只是计划值。
+Rust 服务端负责 QUIC 收发和游戏裁决。Node.js 版保留作对照。原型使用页面 `https://localhost:3000` 和游戏端点 `https://localhost:4433/game`。跨 Origin 访问同时受服务端来源校验与页面 CSP 限制。
 
 ### 2.3 最终必须提供的证据
 
@@ -43,8 +41,8 @@ Node.js 方案由同一游戏进程加载原生 HTTP/3 组件并调用现有房�
 
 ## 3. 已确定的实施原则
 
-- **服务端选型**　B 可另开分支试用 [Node.js WebTransport](https://github.com/fails-components/webtransport#setting-up-a-server) 的 `Http3Server` 和原生 `@fails-components/webtransport-transport-http3-quiche`。锁定 Windows x64 二进制、Node 和包版本。[Node 内置 QUIC](https://nodejs.org/en/blog/events/nodejs-interactive-2026)依赖特定构建，不能假定开发机已支持。
-- **切换条件**　B 提交可复现的 S1–S3 记录，A 在干净环境逐项复核。必须能关联 HTTP/3 会话、实际协商的 TLS 1.3、X25519、`TLS_AES_256_GCM_SHA384` 与 UDP 统计，验证证书失败、禁用业务 0-RTT、单流及帧合同。任一项缺证就保留 Rust 路线。两种实现分别记录结果。
+- **服务端选型**　采用 Rust wtransport、Quinn 与 rustls。Node.js 候选已通过基本收发和证书对照，尚缺完整握手证据及应用流边界验证。
+- **切换条件**　备选端点须通过 S1–S3，能关联 HTTP/3 会话、实际协商的 TLS 1.3、X25519、`TLS_AES_256_GCM_SHA384` 与 UDP 统计，并验证错误证书、业务 0-RTT 禁用和单流合同。
 - **明确 HTTP/3**：WebTransport API 本身可能覆盖不同底层传输；本项目只接受 HTTP/3/QUIC 的验收路径，不自动改用 HTTP/2/TCP 或 WebSocket。相关配置须结合浏览器行为和服务端证据核验。[WebTransport 标准](https://www.w3.org/TR/webtransport/)。
 - **先可靠流**：首版游戏全部使用一条应用双向可靠流，Datagram 作为后续扩展。HTTP/3/WebTransport 自身所需的协议流不计入这条应用流限制。
 - **保留合同，替换实现**：优先保留 v1 JSON 消息、错误码和规则集，不同时重做玩法、美术、协议格式和传输层。
@@ -163,7 +161,7 @@ S4 的纯领域测试可在 S1/S2 遇到环境问题时独立推进；S5 的网�
 
 依次执行：
 
-1. C 维护与网络无关的 [战斗规则](../server/game/domain.mjs)。Node.js 路线直接复用，选定 Rust 后再移植到 `sgl-domain`。
+1. C 以现有[战斗规则](../server/game/domain.mjs)和固定输入输出为对照，逐项验证 Rust 的 `sgl-domain`。
 2. 显式注入测试随机源、牌序、实例标识和时钟，固定初始局面。
 3. 验证出牌校验、格挡/伤害/治疗、结束回合、抽弃牌、阵亡与胜负，保持候选状态成功后才提交。
 4. 在候选实现重放同一命令序列，逐项核对预期裁决、牌效、牌堆、双方投影及状态不变量。只忽略明确标注的运行时 ID 和时间。
@@ -181,7 +179,7 @@ S4 的纯领域测试可在 S1/S2 遇到环境问题时独立推进；S5 的网�
 
 依次执行：
 
-1. 每个房间串行处理命令。B 传递服务端连接上下文，C 绑定玩家身份。Node.js 复用 `GameService`，同一帧只限流、解码和提交一次。
+1. 每个房间串行处理命令。B 传递连接上下文，C 绑定玩家身份。每帧只限流、解码和提交一次。
 2. 实现 Hello、Join、Ready、Start、Play、End、Restart、Sync、Leave，以及 server_instance_id、lobby_generation、battle_id、round 和 revision 生命周期。
 3. 迁移规范化内容比较、同 ID 冲突、原裁决缓存、跨回合重复和跨世代拒绝。保留成功与失败业务裁决，容量耗尽后不淘汰有效记录继续执行旧 ID。
 4. 将候选领域状态、revision 和命令记录在同一次串行处理中提交；提交前后不 await 网络或磁盘。先前已提交但回执丢失时，同 ID 查询仍能取得原裁决。
@@ -323,7 +321,7 @@ Q-S7 要求逐一核对证书验证、重复请求检查和消息解析节点。
 
 ## 17. 下一步与可选扩展
 
-- B 先复现 Node.js 的 S1–S3，优先确认协商参数和 UDP 统计是否可观测。C 可并行提交 S4 固定数据，无须提前重写规则。
+- 先按[复审表](progress/A-03-复审与选型.md)统一会话与拒绝节点。C 保留固定数据作为 Rust 规则验收依据，D 交付动画样例。
 - S0 先核对四条轨迹，S6 联调连接视图，S7 完成三类核心实验。之后再按[扩展实验](04-安全实验与教学事件设计.md#4-可选实验边界)比较独立认证样本与伪造数值，补充回执延迟和资格判断。
 - S8 后可单独评估战术标记。S1 至 S7 仍按一条游戏流验收。启用协作流需另跑 TC-X05，不改变默认合同。
 

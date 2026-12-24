@@ -59,7 +59,7 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 | 检查项 | 12 月 23 日记录（`c003bbc`） | 本次复测 | 验证重点 |
 |---|---|---|---|
-| `npm test` | 29/29 | 41/41 | 请求配对、迟到回执、事件一致性和证书对照 |
+| `npm test` | 29/29 | 49/49 | 第二阶段 41 项及第三阶段新增的 [8 项跨分支检查](../tests/session-compat.test.mjs) |
 | `npm run test:e2e` | 8/8 | 13/13 | 逐节点查看说明，对比回执、动画与导出，核对重播和重发 |
 | `npm run test:traces` | 4/4 | 4/4 一致 | [四个场景、五条轨迹](../tests/baseline/web-traces.json)，涵盖正常、证书、首次与重复出牌、伪造伤害 |
 
@@ -69,4 +69,4 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 ## 6. 后续实施顺序
 
-按[第 12 章](12-QUIC原型验证到最终落地过程计划.md)分别核验 Rust 原型和 Node.js 候选端点。现有 WS/WSS 回归只覆盖 Web 初版。握手回放、战术协作和正式性能数据仍待完成。
+按[第三阶段复审](progress/A-03-复审与选型.md)对齐会话和裁决事件，之后接入 Rust 房间与连接动画。当前 Web 游戏回归只覆盖 WS/WSS。
