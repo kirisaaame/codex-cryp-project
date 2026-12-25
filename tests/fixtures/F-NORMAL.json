@@ -7,6 +7,9 @@
     "room_id": "c9a30b03-8364-4486-a98f-822dbcfb7da8",
     "revision": 5,
     "lobby_generation": 1,
+    "host_player_id": "4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c",
+    "scenario": "normal",
+    "experiment_run_id": null,
     "phase": "PlayerPhase",
     "round": 1,
     "battle_id": "7253b853-663b-4196-9dfa-abfdee657d38",
@@ -18,6 +21,18 @@
       "block": 0,
       "intent_damage": 6
     },
+    "log": [
+      {
+        "event_id": "ac9949a3-4479-42a6-8fa0-59cdb06030c8",
+        "trace_id": "19702743-0c50-43c6-bc1e-286d00b76ee8",
+        "revision": 5,
+        "kind": "round_started",
+        "actor_id": null,
+        "target_id": null,
+        "card_definition_id": null,
+        "amount": null
+      }
+    ],
     "players": [
       {
         "player_id": "4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c",
@@ -54,6 +69,24 @@
           }
         ],
         "hand_count": 5,
+        "draw": [
+          {
+            "card_instance_id": "b54dd96b-b176-4fce-9e3f-24d5871db030",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "797fcd63-626c-4366-bd26-538dc5705f88",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "5e8ee5bf-68e1-4812-b8fe-784984692514",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "5d7bfd47-1e94-49fa-95b7-e111d51b273c",
+            "definition_id": "spark_strike"
+          }
+        ],
         "draw_count": 4,
         "discard": []
       },
@@ -92,6 +125,24 @@
           }
         ],
         "hand_count": 5,
+        "draw": [
+          {
+            "card_instance_id": "d5faaf77-1eb2-466a-b3e4-c2c1897ebd2c",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "9fe12493-a1cb-40d6-b13e-223d962ffe78",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "a25f0567-de78-439a-8d83-be31fcb021dc",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "8d5a538b-8fe1-436e-915f-43f5764604d0",
+            "definition_id": "spark_strike"
+          }
+        ],
         "draw_count": 4,
         "discard": []
       }

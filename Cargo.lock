@@ -1181,6 +1181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sgl-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sgl-protocol"
 version = "0.1.0"
 dependencies = [
