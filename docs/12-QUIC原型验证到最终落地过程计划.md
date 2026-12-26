@@ -1,6 +1,6 @@
 # 从最小 QUIC 原型到最终程序的实施过程计划
 
-[第三阶段复审](progress/A-03-复审与选型.md)已选定 Rust 开发 QUIC 服务端。现有 Node.js 游戏保留本机 WS 和局域网 WSS，作为迁移对照。接口和验收步骤见 [S3 交接](15-B模块S3阶段交接文档.md)与 [B 模块计划](18-B模块后续开发任务与协作安排.md)。
+[第三阶段复审](progress/A-03-复审与选型.md)已选定 Rust 开发 QUIC 服务端。现有 Node.js 游戏保留本机 WS 和局域网 WSS，作为迁移对照。接口和验收步骤见 [房间与右栏联调](15-B模块S3阶段交接文档.md)。
 
 ## 1. 这份文档解决什么问题
 
@@ -12,7 +12,7 @@
 
 当前入口见[Web 指南](../web/README.md)，责任人见[四人分工](13-项目交接与四人分工.md)。[同子网双机验收](06-程序测试与验收设计.md#62-局域网验收)可与 Rust 规则开发并行。
 
-B 的 [Rust 原型](https://github.com/kirisaaame/codex-cryp-project/pull/1)已独立复跑 S1–S3。真实对局、游戏端点的证书实验和五轮性能评估仍待完成。
+A 分支已整合 [Rust 传输原型](../prototypes/quic-echo/README.md)及[服务端回复编码](../crates/sgl-protocol/src/replies.rs)。S1–S3 验证的是传输和会话。真实对局、游戏端点的证书实验和五轮性能评估仍待完成。
 
 ### 2.2 目标运行结构
 
@@ -74,7 +74,7 @@ S4 的纯领域测试可在 S1/S2 遇到环境问题时独立推进；S5 的网�
 | 阶段 | 已验证项目 | 变更后复验 |
 |---|---|---|
 | S0 合同 | [Web 回归](11-Web初版适配与验证.md#5-实际验证记录)、[协议](03-接口与通信协议设计.md)、[固定数据](../tests/fixtures) | 确认四个场景、命令 ID、尝试编号、快照投影和事件顺序。 |
-| S1 往返 | 独立 Rust 原型完成浏览器编号往返、断开、重启和端口重用 | 更新浏览器与运行库后，在 B 的原型目录执行 `npm run quic:test`。 |
+| S1 往返 | 独立 Rust 原型完成浏览器编号往返、断开、重启和端口重用 | 更新浏览器与运行库后，在仓库根目录执行 `npm run quic:test`。 |
 | S2 身份 | h3、TLS 1.3、X25519、AES-256-GCM 的协商记录及错误证书拒绝 | `npm run quic:s2`。核对实际会话、UDP 计数、早期数据和错误端点零处理。 |
 | S3 帧 | 拆帧、粘帧、限长、超时与额外流处理 | `npm run quic:s3`。检查服务停止后无 WS 回退，另跑 A 的接口兼容性用例。 |
 
@@ -246,8 +246,8 @@ Q-S7 要求逐一核对证书验证、重复请求检查和消息解析节点。
 
 ## 17. 下一步与可选扩展
 
-- A 核验局域网双机对局。B 对齐会话接口，C 核对 Rust 规则，D 用四场景样例验证动画。
-- S0 先核对四条轨迹，S6 联调连接视图，S7 完成三类核心实验。之后再按[扩展实验](04-安全实验与教学事件设计.md#4-可选实验边界)比较独立认证样本与伪造数值，补充回执延迟和资格判断。
+- 当前分支、复测项与依赖关系见[交接入口](README.md)。
+- S6 联调连接视图，S7 完成三类核心实验。之后再按[扩展实验](04-安全实验与教学事件设计.md#4-可选实验边界)比较独立认证样本与伪造数值，补充回执延迟和资格判断。
 - S8 后可单独评估战术标记。S1 至 S7 仍按一条游戏流验收。启用协作流需另跑 TC-X05，不改变默认合同。
 
 ## 18. 外部依据与版本复核
@@ -255,8 +255,8 @@ Q-S7 要求逐一核对证书验证、重复请求检查和消息解析节点。
 下列资料提供协议和工具参考。项目结果以相应测试记录为准。
 
 - [W3C WebTransport](https://www.w3.org/TR/webtransport/)：会话/流语义、HTTP/3 与 HTTP/2 路径、证书与回退选项。实现时记录具体规范/浏览器版本。
-- [wtransport](https://docs.rs/wtransport/latest/wtransport/)：Rust WebTransport 会话、可靠流、Quinn 集成和服务端接口。选择版本后改为固定版本文档链接。
-- [Quinn QuicServerConfig](https://docs.rs/quinn/latest/quinn/crypto/rustls/struct.QuicServerConfig.html)：TLS 1.3、早期数据与 Initial 套件配置约束。
+- [wtransport](https://docs.rs/wtransport/0.7.2/wtransport/)：Rust WebTransport 会话、可靠流、Quinn 集成和服务端接口。
+- [Quinn QuicServerConfig](https://docs.rs/quinn/0.11.12/quinn/crypto/rustls/struct.QuicServerConfig.html)：TLS 1.3、早期数据与 Initial 套件配置约束。
 - [RFC 9001](https://www.rfc-editor.org/rfc/rfc9001.html)：QUIC 与 TLS 的安全集成及早期数据风险。
 
 API、浏览器支持与密码 provider 可能变化，S1/S2 必须以实际编译与真实浏览器验证为准。无法验证的细节继续标未完成，不用“库支持该功能”替代项目证据。

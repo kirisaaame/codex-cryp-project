@@ -55,15 +55,16 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 ## 5. 实际验证记录
 
-在 Windows、Node.js 24.15.0、Playwright 1.56.1、Git OpenSSL 1.1.1s 下复测。本机使用 Chrome，局域网使用项目配套 Firefox。
+A 分支 [7ca3170](https://github.com/kirisaaame/codex-cryp-project/commit/7ca3170824af166d89fa1106777c539bf43da66d)，Windows，Node.js 24.15.0，OpenSSL 3.0.16，Playwright 1.56.1，Rust 1.100.1。Chrome 用于本机回归，Firefox 用于局域网和 QUIC 原型。
 
-| 检查 | 结果 | 观察 |
+| 检查 | 结果 | 范围 |
 |---|---|---|
-| `npm test` | 73/73 | 规则、固定数据、协议、会话、网络和局域网访问控制 |
-| `npm run test:e2e` | 13/13 | 本机对局、教学实验、回放、移动布局与设置 |
+| `npm test` | 123/123 | 规则、协议、投影、回执时序、连接事件和局域网访问控制 |
+| `npm run test:e2e` | 14/14 | 本机对局、教学实验、回放、移动布局与设置 |
 | `npm run test:traces` | 4/4 | [四个场景、五条轨迹](../tests/baseline/web-traces.json)与基线一致 |
-| `npm run test:lan -- <IPv4>` | 通过 | 在同一台电脑的真实私网网卡上，两进程通过 WSS 入房，各出一张牌后进入第 2 回合，断线中止。错误邀请、无邀请和错误房间来源均被拒绝 |
+| `npm run test:lan -- <IPv4>` | 同机通过 | 两个 Firefox 进程通过 WSS 入房、出牌并同步至第 2 回合。错误邀请和缺失凭据均被拒绝，断线后对局中止 |
+| `cargo test --locked --workspace` 及追加 `-- --ignored` 的长时测试 | 22 + 2 通过 | Rust 编码、双视角快照、Web 控制与游戏回执穿插、连接回收。格式和 Clippy 检查通过 |
+| [原型脚本](../prototypes/quic-echo/README.md) | 通过 | `verify-s3.mjs --static`、`verify-traces.mjs` 的 4 份样例、`verify-dual.mjs` 的 42 次尝试。双客户端使用模拟处理器，正常和重复出牌样例来自 WS |
+| `node --test prototypes/quic-echo/static.test.mjs` | 0/3，待复测 | 本机 Node HTTPS 证书链验证报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。Firefox 直连的通过结果不能覆盖这 3 项 |
 
-同机双房间补测通过。两个 Firefox 进程建立四条 WSS 连接，四份手牌实例互不重叠。第一间出牌和断线后，第二间版本保持不变，随后仍可正常出牌。
-
-两台物理电脑的同子网联机尚待组员[按步骤复验](../web/README.md#局域网联机)。QUIC 牌局按[实施计划](12-QUIC原型验证到最终落地过程计划.md)单独验收。
+同机双房间补测通过。两进程共四条 WSS 连接，20 张手牌实例各不相同。第一间出牌和断线后，第二间版本与手牌不变，仍可出牌。两台物理电脑的同子网联机尚待组员[按步骤复验](../web/README.md#局域网联机)。QUIC 牌局按[实施计划](12-QUIC原型验证到最终落地过程计划.md)单独验收。
