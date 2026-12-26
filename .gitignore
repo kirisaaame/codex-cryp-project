@@ -16,3 +16,4 @@ playwright-report/
 *.p12
 *.pfx
 *.log
+/target/

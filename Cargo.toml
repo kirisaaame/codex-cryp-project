@@ -1,5 +1,5 @@
 [workspace]
-members = ["prototypes/quic-echo", "crates/sgl-transport", "crates/sgl-protocol"]
+members = ["prototypes/quic-echo", "crates/sgl-transport", "crates/sgl-protocol", "crates/sgl-domain"]
 resolver = "3"
 
 [workspace.dependencies]
