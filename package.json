@@ -19,6 +19,7 @@
     "test:traces": "node tests/capture-traces.mjs",
     "test:s5": "node tests/s5-room.mjs",
     "check:static-tls": "node tests/static-https.mjs",
+    "test:static:firefox": "node --test tests/static-firefox.mjs",
     "test:b14": "npm run quic:certs && node tests/b14/run.mjs .",
     "certs": "node server/security/certs.mjs",
     "quic:certs": "node server/security/quic-certs.mjs",
