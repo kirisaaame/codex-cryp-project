@@ -25,7 +25,11 @@ function probe(host) {
     let status = 'CLOSED_BEFORE_VERIFICATION';
     // On some Node versions the peer is only observable before a failed handshake
     // is torn down. This optional observation never authorizes the connection.
-    socket.prependOnceListener('secure', () => { peer = socket.getPeerX509Certificate(); });
+    socket.prependOnceListener('secure', () => {
+      // On Node 24.15, calling getPeerX509Certificate here affects hostname verification.
+      const raw = socket.getPeerCertificate()?.raw;
+      if (raw) peer = new X509Certificate(raw);
+    });
     socket.once('secureConnect', () => {
       peer = socket.getPeerX509Certificate();
       status = socket.authorized && peer?.raw.equals(leaf.raw) ? 'OK' : 'UNEXPECTED_CERTIFICATE';
