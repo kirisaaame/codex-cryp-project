@@ -70,6 +70,25 @@ test('Rust and Web use the same control request and reply pairs', () => {
   }
 });
 
+test('two views allow same names but reject conflicting seats, identities and card instances', () => {
+  const sample = example('play_applied');
+  const { players } = sample.payload.snapshot;
+  players[1].display_name = players[0].display_name;
+  assert.ok(validateServer(sample) && validEvidence(sample));
+  for (const change of [
+    s => { s.host_player_id = sample.command_id; },
+    s => { s.players[1].player_id = s.players[0].player_id; },
+    s => { s.players[1].seat = s.players[0].seat; },
+    s => s.players.reverse(),
+    s => { s.self_hand[1].card_instance_id = s.self_hand[0].card_instance_id; },
+  ]) {
+    const m = structuredClone(sample);
+    change(m.payload.snapshot);
+    assert.ok(validateServer(m));
+    assert.equal(validEvidence(m), false);
+  }
+});
+
 test('projection and original verdict must agree with the current snapshot', () => {
   const join = example('join_applied'), play = example('play_applied'), dup = example('duplicate');
   join.payload.player_id = randomUUID();

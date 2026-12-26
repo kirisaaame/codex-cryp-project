@@ -106,6 +106,33 @@ fn shared_error_codes_and_duplicate_verdicts() {
 }
 
 #[test]
+fn two_views_allow_same_name_but_not_conflicting_seats_or_cards() {
+    let mut sample = example("play_applied");
+    let s = &mut sample["payload"]["snapshot"];
+    s["players"][1]["display_name"] = s["players"][0]["display_name"].clone();
+    assert!(encode(&game(&sample)).is_some());
+    let view = &sample["payload"]["snapshot"];
+    for (field, value) in [
+        ("/host_player_id", sample["command_id"].clone()),
+        (
+            "/players/1/player_id",
+            view["players"][0]["player_id"].clone(),
+        ),
+        ("/players/1/seat", json!(1)),
+        ("/players", json!([view["players"][1], view["players"][0]])),
+        (
+            "/self_hand/1/card_instance_id",
+            view["self_hand"][0]["card_instance_id"].clone(),
+        ),
+    ] {
+        let mut m = sample.clone();
+        *m["payload"]["snapshot"].pointer_mut(field).unwrap() = value;
+        assert!(encode(&game(&m)).is_none(), "{field}");
+        assert!(!valid_reply(&m.to_string()), "{field}");
+    }
+}
+
+#[test]
 fn reject_contradictory_receipts_before_writing() {
     for (name, path, replacement) in [
         (

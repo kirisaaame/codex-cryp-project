@@ -46,8 +46,12 @@ const stages = ['command_received', 'decode', 'authorize', 'dedup', 'rule_check'
 export function validEvidence({ type, command_id, payload }) {
   const snapshot = payload.snapshot;
   if (snapshot) {
-    const viewers = snapshot.players.filter(p => p.player_id === snapshot.viewer_player_id);
-    if (viewers.length !== 1 || viewers[0].hand_count !== snapshot.self_hand.length) return false;
+    const { players, self_hand } = snapshot;
+    const viewer = players.find(p => p.player_id === snapshot.viewer_player_id);
+    if (!viewer || viewer.hand_count !== self_hand.length) return false;
+    if (!players.some(p => p.player_id === snapshot.host_player_id)) return false;
+    if (players.length === 2 && (players[0].seat >= players[1].seat || players[0].player_id === players[1].player_id)) return false;
+    if (new Set(self_hand.map(c => c.card_instance_id)).size !== self_hand.length) return false;
     if (type === 'JoinRoomResult' && snapshot.viewer_player_id !== payload.player_id) return false;
     if (payload.original?.committed_revision > snapshot.revision) return false;
   }

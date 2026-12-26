@@ -264,6 +264,24 @@ fn valid_game(m: &Value) -> bool {
         let Some(players) = s["players"].as_array() else {
             return false;
         };
+        // A sorted two-seat roster has at most one owner per seat. Names may repeat.
+        let Some(hand) = s["self_hand"].as_array() else {
+            return false;
+        };
+        let mut cards = HashSet::new();
+        if !players
+            .iter()
+            .any(|p| p["player_id"] == s["host_player_id"])
+            || players.windows(2).any(|pair| {
+                pair[0]["seat"].as_u64() >= pair[1]["seat"].as_u64()
+                    || pair[0]["player_id"] == pair[1]["player_id"]
+            })
+            || hand
+                .iter()
+                .any(|card| !cards.insert(&card["card_instance_id"]))
+        {
+            return false;
+        }
         let Some(viewer) = players
             .iter()
             .find(|v| v["player_id"] == s["viewer_player_id"])
@@ -271,12 +289,7 @@ fn valid_game(m: &Value) -> bool {
             return false;
         };
         if (m["type"] == "JoinRoomResult" && p["player_id"] != s["viewer_player_id"])
-            || players
-                .iter()
-                .filter(|v| v["player_id"] == s["viewer_player_id"])
-                .count()
-                != 1
-            || viewer["hand_count"].as_u64() != s["self_hand"].as_array().map(|v| v.len() as u64)
+            || viewer["hand_count"].as_u64() != Some(hand.len() as u64)
             || p["original"]["committed_revision"].as_u64() > s["revision"].as_u64()
         {
             return false;

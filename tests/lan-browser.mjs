@@ -49,8 +49,18 @@ try {
       await expect(peer.locator('#room-id-input')).toHaveJSProperty('validationMessage', '请使用当前房主生成的邀请链接。');
       await peer.fill('#room-id-input', link);
       await peer.click('#room-form button[type=submit]');
-      await host.click('#ready-player');
-      await peer.click('#ready-player');
+      // Joining and each ready update redraw both sets of controls. Check the
+      // actual acknowledgements before clicking the next freshly rendered button.
+      await expect(host.locator('#peer-name')).toContainText('队友');
+      await expect(peer.locator('#peer-name')).toContainText('房主');
+      for (const [player, rev] of [[host, 3], [peer, 4]]) {
+        const ready = player.locator('#ready-player');
+        await expect(ready).toHaveText('准备');
+        await ready.click();
+        await expect(ready).toHaveText('取消准备');
+        for (const p of [host, peer]) await expect(p.locator('#revision-label')).toContainText('REV ' + rev + ' ·');
+      }
+      await expect(host.locator('#start-battle')).toBeEnabled();
       await host.click('#start-battle');
       for (const p of [host, peer]) await expect(p.locator('#phase-pill')).toHaveText('玩家行动');
       for (const page of [host, peer]) {
