@@ -542,10 +542,12 @@ pub fn apply_command(
     }
 
     next.revision = commit_revision;
+    // 同一 command_id 可能被不同玩家复用，必须同时限定本次提交的 revision，
+    // 否则会把上一提交留下的同编号日志一并返回。
     let events = next
         .log
         .iter()
-        .filter(|entry| entry.trace_id == context.command_id)
+        .filter(|entry| entry.trace_id == context.command_id && entry.revision == commit_revision)
         .cloned()
         .collect();
     Ok(CommandResult {
