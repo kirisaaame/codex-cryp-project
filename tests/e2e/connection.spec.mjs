@@ -191,3 +191,40 @@ test('confirmed negotiated values are shown while unobserved fields stay omitted
   await connNode(page, 'key_derive').click();
   await expect(page.locator('#connection-explanation')).toContainText('本次连接报告：TLS_AES_256_GCM_SHA384');
 });
+
+test('a stale connection failure cannot overwrite the newer connection summary', async ({ page }) => {
+  await page.goto('/');
+  const snap = await page.evaluate(async () => {
+    const connection = await import('/visualization/connection.mjs');
+    const first = connection.beginConnection('ws_unencrypted');
+    const second = connection.beginConnection('ws_unencrypted');
+    connection.connectionFailed('无法连接本机服务端，请确认 npm start 正在运行。', first);
+    connection.connectionReady({}, second);
+    const s = connection.connectionSnapshot();
+    return { status: s.status, code: s.code, nodes: s.events.map(e => e.node), outcomes: s.events.map(e => e.outcome) };
+  });
+  expect(snap.status).toBe('ready');
+  expect(snap.code).toBeNull();
+  expect(snap.nodes).toEqual(['connection_start', 'connection_ready']);
+  expect(snap.outcomes).toEqual(['entered', 'passed']);
+});
+
+test('LAN mode shows the LAN WSS label and local mode keeps the local label', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const connection = await import('/visualization/connection.mjs');
+    connection.setConnectionMode('lan');
+    connection.beginConnection('wss');
+    connection.connectionReady({});
+  });
+  await expect(page.locator('#connection-mode')).toHaveText('局域网 WSS · TLS 1.3');
+  await expect(page.locator('#connection-summary')).toContainText('局域网 WSS（TLS）连接');
+  await page.evaluate(async () => {
+    const connection = await import('/visualization/connection.mjs');
+    connection.setConnectionMode(null);
+    connection.beginConnection('wss');
+    connection.connectionReady({});
+  });
+  await expect(page.locator('#connection-mode')).toHaveText('本机 WSS · TLS');
+  await expect(page.locator('#connection-summary')).toContainText('本机 WSS（TLS）连接');
+});

@@ -52,12 +52,12 @@ async function connect() {
   });
   resetPlayer();
   renderGame();
-  beginConnection(transportName);
+  const connectionId = beginConnection(transportName);
   try {
     await session.connect();
-    connectionReady();
+    connectionReady({}, connectionId);
   } catch (error) {
-    connectionFailed(error);
+    connectionFailed(error, connectionId);
     throw error;
   }
 }

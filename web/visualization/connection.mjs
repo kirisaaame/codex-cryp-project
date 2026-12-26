@@ -5,7 +5,11 @@
 import { $, esc, icon, uid } from '/ui.mjs';
 import { settings } from '/settings.mjs';
 
-const TRANSPORT_LABELS = { ws_unencrypted: '本机 WS · 明文', wss: '本机 WSS · TLS', webtransport_quic: '本机 QUIC' };
+function transportLabel(transport = state.transport, mode = state.mode) {
+  if (transport === 'wss') return mode === 'lan' ? '局域网 WSS · TLS 1.3' : '本机 WSS · TLS';
+  if (transport === 'webtransport_quic') return '本机 QUIC';
+  return '本机 WS · 明文';
+}
 const FAILURE_TEXT = { timeout: '连接超时', transport_error: '传输错误', unknown: '原因未确认' };
 const FAILURE_CODES = ['timeout', 'transport_error', 'unknown'];
 const NEGOTIATED_KEYS = ['alpn', 'tls_version', 'group', 'cipher'];
@@ -20,7 +24,8 @@ const nodes = [
   ['connection_ready', '连接就绪', 'check', '连接与 Hello 确认完成，可以发送游戏指令。'],
 ];
 
-const state = { trace: null, transport: null, selected: null, step: -1, played: null, timer: null };
+let connectionSeq = 0;
+const state = { trace: null, transport: null, mode: null, id: 0, selected: null, step: -1, played: null, timer: null };
 
 const sourceLabel = source => ({ client_runtime: '客户端事件', server_runtime: '服务端事件' }[source] ?? '连接观测');
 const failureLabel = code => FAILURE_TEXT[code] ?? FAILURE_TEXT.unknown;
@@ -40,20 +45,30 @@ function pushEvent(node, outcome, code = null, extra = {}) {
   return event;
 }
 
-// Start a fresh connection trace. Reconnecting assigns a new trace_id.
+// Start a fresh connection trace. Reconnecting assigns a new trace_id and id.
 export function beginConnection(transport = 'ws_unencrypted') {
   clearPlayback();
   state.transport = transport;
+  state.id = ++connectionSeq;
   state.selected = null;
   state.step = 0;
   state.played = null;
   state.trace = { trace_id: uid(), status: 'connecting', code: null, events: [] };
   pushEvent('connection_start', 'entered');
   renderConnection();
+  return state.id;
+}
+
+// Local vs LAN WSS label comes from /api/health mode.
+export function setConnectionMode(mode = null) {
+  if (state.mode === mode) return;
+  state.mode = mode;
+  renderConnection();
 }
 
 // Mark the current connection ready. Only the first terminal event is kept.
-export function connectionReady(negotiated = {}) {
+export function connectionReady(negotiated = {}, connectionId) {
+  if (connectionId !== undefined && connectionId !== state.id) return;
   const trace = state.trace;
   if (!trace || trace.status !== 'connecting') return;
   const observed = {};
@@ -75,7 +90,8 @@ export function failureCode(errorOrMessage = '') {
 }
 
 // Record a failed connection attempt. Transport failures never become certificate errors.
-export function connectionFailed(errorOrMessage = 'unknown') {
+export function connectionFailed(errorOrMessage = 'unknown', connectionId) {
+  if (connectionId !== undefined && connectionId !== state.id) return;
   const trace = state.trace;
   if (!trace || trace.status !== 'connecting') return;
   const code = failureCode(errorOrMessage);
@@ -120,18 +136,18 @@ function readySummary(trace) {
   const ready = trace?.events.findLast(e => e.node === 'connection_ready');
   const negotiated = ready?.negotiated ?? {};
   const observed = NEGOTIATED_KEYS.filter(key => negotiated[key]);
-  if (!observed.length) return '协商参数未报告：ALPN、TLS 版本、密钥交换组、加密套件留空。';
+  if (!observed.length) return '协商参数未报告。';
   return `协商摘要：${observed.map(key => `${NEGOTIATED_LABELS[key]} ${negotiated[key]}`).join(' · ')}。`;
 }
 
 function connectionSummary(trace) {
   if (!trace) return '尚无连接摘要。开始战斗或实验后，这里显示本次连接。';
-  if (trace.status === 'connecting') return `正在建立连接（${TRANSPORT_LABELS[state.transport] ?? '本机连接'}）……`;
+  if (trace.status === 'connecting') return `正在建立连接（${transportLabel()}）……`;
   if (trace.status === 'failed') return `连接失败：${failureLabel(trace.code)}。失败类别来自客户端传输事件，尚未判定证书。`;
-  const mode = state.transport === 'wss' ? '本机 WSS（TLS）连接；浏览器未向页面报告握手参数。'
+  const mode = state.transport === 'wss' ? (state.mode === 'lan' ? '局域网 WSS（TLS）连接。' : '本机 WSS（TLS）连接。')
     : state.transport === 'ws_unencrypted' ? '本机 WS 明文连接，未启用加密握手。'
       : '当前连接未报告传输参数。';
-  const cert = trace.events.some(e => e.node === 'certificate_verify') ? '服务器身份验证见连接轨迹。' : '服务器身份验证未报告。';
+  const cert = trace.events.some(e => e.node === 'certificate_verify') ? '服务器身份验证见连接轨迹。' : '';
   const suffix = trace.status === 'closed' ? '连接已断开，以上为断开前的摘要。' : '';
   return `${mode}${readySummary(trace)}${cert}${suffix}`;
 }
@@ -149,7 +165,7 @@ function renderConnection() {
   if (!holder) return;
   const trace = state.trace;
   const teachingReachable = !!trace && (trace.status === 'ready' || trace.status === 'closed');
-  $('#connection-mode').textContent = trace ? (TRANSPORT_LABELS[state.transport] ?? '本机连接') : '尚未连接';
+  $('#connection-mode').textContent = trace ? transportLabel() : '尚未连接';
   const status = statusOf(trace);
   const statusEl = $('#connection-status');
   statusEl.textContent = status.text;
@@ -201,9 +217,9 @@ function renderConnectionExplanation() {
   } else if (teaching) {
     const ready = trace.events.findLast(e => e.node === 'connection_ready');
     const value = id === 'key_exchange' ? ready?.negotiated?.group : ready?.negotiated?.cipher;
-    observed = value ? `本次连接报告：${value}。` : '当前连接未报告协商参数，对应字段留空。';
+    observed = value ? `本次连接报告：${value}。` : '本次连接未报告协商参数。';
   } else if (id === 'certificate_verify') {
-    observed = trace && (trace.status === 'ready' || trace.status === 'closed') ? '当前传输未报告服务器证书验证结果。' : '连接未完成，此步骤留空。';
+    observed = trace && (trace.status === 'ready' || trace.status === 'closed') ? '当前传输未报告证书验证结果。' : '连接未完成，此步骤留空。';
   } else if (trace?.status === 'failed') {
     observed = '连接失败，后续步骤留空。';
   }
