@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import { get } from 'node:http';
+import { json } from 'node:stream/consumers';
 import { createApp } from '../server/index.mjs';
 import { addresses, allowRequest, cookieName, privateIP, selectAddress } from '../server/lan/access.mjs';
 import { parseInvite } from '../server/lan/browser.mjs';
@@ -46,7 +49,10 @@ test('default mode still listens only on loopback and LAN requires explicit TLS'
   const app = await createApp({ port: 0, lab: false });
   try {
     assert.equal(app.server.address().address, '127.0.0.1');
-    assert.equal((await (await fetch(app.url + '/api/health')).json()).mode, 'local');
+    // The OS may allocate a port reserved by Fetch. Exercise our own loopback server directly.
+    const [response] = await once(get(app.url + '/api/health'), 'response');
+    assert.equal(response.statusCode, 200);
+    assert.equal((await json(response)).mode, 'local');
     assert.equal(allowRequest({ headers, socket }, { secure: false }), false);
   } finally { await app.close(); }
   await assert.rejects(createApp({ lan: { address, token }, lab: false }), /TLS/);
