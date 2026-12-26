@@ -12,7 +12,7 @@
 
 截至 2026-12-26，S1–S3 已在独立的 [Rust 传输原型](../prototypes/quic-echo/README.md)上通过验证。S4 已随 C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 合入 [主线 6045991](https://github.com/kirisaaame/codex-cryp-project/commit/6045991d46c12fed4bffb85a9e1447dbdf618a07)。主线和 A 的 [Rust 领域对照](../crates/sgl-domain/tests/parity.rs)及[规则测试](../crates/sgl-domain/tests/rules.rs)共 9 项，两个版本均通过。全工作区各目标的严格 Clippy 也已通过，详见[集成记录](11-Web初版适配与验证.md#5-实际验证记录)。
 
-**S5 待接入正式房间。** 原型仍用 `NoRooms`。A 已完成[回复编码](../crates/sgl-protocol/src/replies.rs)与 B-14 复测。[A-12](progress/A-12-S5接口联调.md#5-a-的实测与复验) 的 4 项 Node 对照通过，QUIC 原型在建房时返回 `SERVER_BUSY`。B 已在 [B-15](https://github.com/kirisaaame/codex-cryp-project/blob/634bb0fb5d1c0ca0c915150049b6e3835dd2b573/docs/progress/B-15-S5真实房间联调计划.md) 第一批提交中提供客户端和故障工具。C 提供正式处理器、队列满时的约定和回收信号后，B 再接入并给出正式运行命令。A 组织的[双机验收](06-程序测试与验收设计.md#62-局域网验收)可与 S5 并行，负责人及交付内容见[四人分工](13-项目交接与四人分工.md)。
+**S5 待接入正式房间。** 原型仍用 `NoRooms`。A 已完成[回复编码](../crates/sgl-protocol/src/replies.rs)与 B-14 复测。[A-12](progress/A-12-S5接口联调.md#5-a-的实测与复验) 的 4 项 Node 对照通过，QUIC 原型在建房时返回 `SERVER_BUSY`。A 已对 [B-15](https://github.com/kirisaaame/codex-cryp-project/blob/61dc95b30e4ecaa62918fe9674ae2eda453e519c/docs/progress/B-15-S5真实房间联调计划.md) 的客户端工具做了[独立复测](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097855238)。C 提供正式处理器、队列满时的约定和回收信号后，B 再接入并给出正式运行命令。A 组织的[双机验收](06-程序测试与验收设计.md#62-局域网验收)可与 S5 并行，负责人及交付内容见[四人分工](13-项目交接与四人分工.md)。
 
 ### 2.2 目标运行结构
 

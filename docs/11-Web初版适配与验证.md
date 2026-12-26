@@ -6,7 +6,7 @@ Web 0.1.0 · 本机与局域网集成记录
 
 联机对局用于触发密码学教学。右侧节点按回执显示裁决，独立 TLS 探针演示服务器证书校验，链路加密主题讲解算法过程。
 
-实际技术：原生 HTML/CSS/ES Modules、Node.js 22+、ws 8.22.0、Ajv 8.20.0、Playwright 1.56.1。版本由 package-lock.json 固定。无前端构建步骤、无数据库、无第三方运行时资源请求。
+实际技术：原生 HTML/CSS/ES Modules、Node.js 22+、ws 8.23.4、Ajv 8.20.0、Playwright 1.56.1。版本由 package-lock.json 固定。无前端构建步骤、无数据库、无第三方运行时资源请求。
 
 ## 2. 已完成范围
 
@@ -54,6 +54,40 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 **WEB-ADR-006**　对局驻留内存，停服即失效。设置保存在浏览器配置中。脱敏日志默认写入 `artifacts/logs`。
 
 ## 5. 实际验证记录
+
+### 2026-12-27 依赖更新与双回环复测
+
+在草稿 [#5](https://github.com/kirisaaame/codex-cryp-project/pull/5) 的 `029195a` 上，A 更新 Web 依赖并增加独立的证书诊断。最终代码与测试为 `c2cf775`。原有静态服务、证书生成器、测试和其他组员的模块均未改动。日志保存在本机 `artifacts/a-https-029195a/`。
+
+| 范围 | 结果 |
+|---|---|
+| [依赖核对](10-外部依据与依赖核验.md#4-web-依赖复核) | 独立目录安装成功。全量与生产依赖审计都为 0 项告警 |
+| Web | Node 124/124，Chrome 23/23，四条浏览器轨迹与基准一致 |
+| A-08 预验 | 主机专用网卡、两个 Firefox 进程，连续 3 轮通过。覆盖邀请、准备、出牌、第 2 回合、断线中止和升级失败分类。仍需 A 与 D 在两台电脑上实测 |
+| Rust 与传输 | Rust 1.100.1 GNU 常规 32/32、长时 2/2，格式、库及二进制和全目标严格 Clippy 通过。B-14 4/4，原型单测 11/11，Firefox S3 静态页面通过，双客户端完成 42 次尝试，QUIC 轨迹 4/4 |
+| S5 | `npm run test:s5 -- --ws-reference` 通过 01、02、09、11 四项。QUIC 原型用 `NoRooms`，建房返回 `SERVER_BUSY`，符合负对照预期。尚未验收正式房间 |
+
+#### 静态 HTTPS 排查
+
+Windows 原版用例仍为 **0/3**。项目磁盘证书通过 OpenSSL 的用途、证书链及 `localhost` 主机名检查。但在本次 Windows 复测机上，IPv4 与 IPv6 实际收到的叶证书均由 Norton Web/Mail Shield 的 Untrusted Root 签发，和服务器加载的证书不同。Node 按项目 CA 拒绝连接，返回 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。错误发生在读取页面前。未改系统信任、安全软件设置或 TLS 校验条件。
+
+| 同一工作区、同一项目证书、Node.js 24.15.0 | 诊断结果 | 原版静态用例 |
+|---|---|---|
+| Windows x64，OpenSSL 命令行 3.0.16 | 两个地址均为 `sameLeaf=false`、`sameIssuer=false`，退出码 1 | 0/3 |
+| WSL Ubuntu 24.04，OpenSSL 命令行 3.0.13 | 两个地址均为 `OK`，证书和签发者匹配，退出码 0 | 3/3 |
+
+在仓库根目录逐条执行。先确认 TCP 3000 空闲，不必另启 `start:static`。Windows 与 WSL 串行运行，若出现 `EADDRINUSE`，等待端口释放后再测。诊断失败也要单独执行原版测试，分别记录退出码。
+
+```sh
+npm run quic:certs
+openssl verify -CAfile local-data/certs/quic/ca.pem -verify_hostname localhost -purpose sslserver local-data/certs/quic/server.pem
+npm run check:static-tls
+node --test prototypes/quic-echo/static.test.mjs
+```
+
+[诊断脚本](../tests/static-https.mjs)只连接 `127.0.0.1`、`::1`，校验名为 `localhost`。只有 TLS 验证通过且对端证书与磁盘原件一致，才会报告 `OK`。失败时匹配字段为 `null` 表示未取得证书，不能推断发生了替换。诊断不打印证书或指纹。只装有 Node 的环境可直接运行 `node tests/static-https.mjs`，前提是已有有效项目证书。
+
+**Windows 复验条件**　在能收到项目原证书的 Windows 环境按原命令取得两个 `OK` 和原版 3/3。若仍由本机安全软件重签，先由设备管理员核对回环 HTTPS 检查策略。WSL 与 Firefox 的结果单独记录，Windows 原生项继续保留。
 
 ### 2026-12-27 A-10 候选版
 
@@ -104,4 +138,4 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 - **A-08**　同机进程不能证明两台实体电脑能互访。按[同子网步骤](../web/README.md#局域网联机)补测，重点观察入房后两端的准备状态和开战按钮。若再现超时，记录双方准备请求次数、版本和按钮状态。
 - **S5**　B-14 由测试程序管理座位和中止。[16 项正式房间用例](progress/A-11-S5权威房间联调验收.md)仍待接入正式处理器，S6–S10 按[实施计划](12-QUIC原型验证到最终落地过程计划.md)推进。
 
-[Issue #2 的复测回复](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097068501)记录了双机选版和 S5 交接要求。本机保留 `artifacts/a-review-4-1b8a454/` 的复审报告和 `artifacts/a-sync-6045991/` 的同步后日志。两个目录均由 Git 忽略，公开反馈只附版本与脱敏结果。
+[双机安排](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8098040300)与 [S5 交接要求](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097855238)分别记录在 Issue #2。本机保留 `artifacts/a-review-4-1b8a454/` 的复审报告和 `artifacts/a-sync-6045991/` 的同步后日志。两个目录均由 Git 忽略，公开反馈只附版本与脱敏结果。
