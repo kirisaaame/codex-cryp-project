@@ -2,7 +2,7 @@
 use super::*;
 use rustls::RootCertStore;
 use serde_json::{Value, json};
-use sgl_protocol::{Action, Body, Request, Uuid};
+use sgl_protocol::{Action, Body, ControlResult, LeaveRoomResult, Request, Status, Uuid, WebBody};
 use std::pin::Pin;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -47,7 +47,14 @@ impl Handler for Mock {
                 // The mock actor completes admission asynchronously via Lab::admit.
             }
             Request::Game(c) if matches!(c.action, Action::LeaveRoom {}) => {
-                peer.send_and_finish(Some(id), busy()).unwrap();
+                peer.send_and_finish(
+                    Some(id),
+                    Body::LeaveRoomResult(LeaveRoomResult {
+                        status: Status::Applied,
+                        code: None,
+                    }),
+                )
+                .unwrap();
             }
             _ => peer.send(Some(id), busy()).unwrap(),
         }
@@ -372,12 +379,30 @@ async fn leave_drains_one_last_reply_and_fin() -> Result<()> {
         let mut streams = lab.connect().await?;
         let peer = lab.admit(&mut streams).await?;
         let id = Uuid::new_v4();
+        // A Web reply and the final v1 reply share the FIFO. HelloAck was v1 #1.
+        let control_id = Uuid::new_v4();
+        peer.send_web(
+            control_id,
+            WebBody::ControlResult(ControlResult {
+                status: Status::Rejected,
+                code: Some("SERVER_BUSY".into()),
+                bot_player_id: None,
+            }),
+        )
+        .unwrap();
         let mut leave = example(14, id);
         leave["server_instance_id"] = json!(streams.ctx.server_instance_id);
         frame::write(&mut streams.tx, &leave.to_string()).await?;
-        // Stand-in for A's pending LeaveRoomResult encoder.
-        let reply = receive(&mut streams.rx, 2, id, "SERVER_BUSY").await;
-        assert_eq!(reply["payload"]["fatal"], false);
+        let web = frame::read(&mut streams.rx)
+            .await?
+            .expect("control before FIN");
+        assert!(sgl_protocol::valid_reply(&web));
+        let control: Value = serde_json::from_str(&web)?;
+        assert_eq!(control["command_id"], json!(control_id));
+        assert_eq!(control["type"], "ControlResult");
+        assert!(control.get("message_seq").is_none());
+        let reply = receive(&mut streams.rx, 2, id, "LeaveRoomResult").await;
+        assert_eq!(reply["payload"]["status"], "applied");
         assert!(frame::read(&mut streams.rx).await?.is_none());
         assert!(matches!(
             lab.seen.recv().await,

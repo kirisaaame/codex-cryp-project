@@ -1,13 +1,13 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import { allowRequest } from '../lan/access.mjs';
 
 // This adapter owns socket limits, timeouts and disconnection. GameService owns each room.
-export function attachWebSocket(server, game, secure) {
+export function attachWebSocket(server, game, access) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
-    const expectedOrigin = `${secure ? 'https' : 'http'}://${req.headers.host}`;
-    if (req.url !== '/socket' || !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.host ?? '')
-      || (req.headers.origin && req.headers.origin !== expectedOrigin)
-      || wss.clients.size >= 32) { socket.destroy(); return; }
+    if (req.url !== '/socket' || !allowRequest(req, access, true) || wss.clients.size >= 32) {
+      socket.destroy(); return;
+    }
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
   });
   wss.on('connection', ws => {

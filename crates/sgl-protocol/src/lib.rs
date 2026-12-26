@@ -1,7 +1,10 @@
+mod replies;
 mod strict;
 
+pub use replies::*;
+
 use jsonschema::{Validator, error::ValidationErrorKind};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 pub use uuid::Uuid;
@@ -120,6 +123,12 @@ pub struct Fault {
 }
 
 pub fn decode(text: &str) -> Result<Request, Fault> {
+    if text.len() > MAX_MESSAGE_BYTES {
+        return Err(Fault {
+            code: "FRAME_TOO_LARGE",
+            id: None,
+        });
+    }
     let malformed = Fault {
         code: "MALFORMED_MESSAGE",
         id: None,
@@ -172,45 +181,6 @@ pub fn decode(text: &str) -> Result<Request, Fault> {
     serde_json::from_value(value)
         .map(Request::Game)
         .map_err(invalid)
-}
-
-#[derive(Debug, Serialize)]
-pub struct Reply {
-    pub protocol_version: u8,
-    pub server_instance_id: Uuid,
-    pub message_seq: u64,
-    pub command_id: Option<Uuid>,
-    #[serde(flatten)]
-    pub body: Body,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "type", content = "payload")]
-pub enum Body {
-    HelloAck {
-        connection_id: Uuid,
-        ruleset_version: &'static str,
-        scenario: &'static str,
-        experiment_run_id: Option<Uuid>,
-    },
-    ProtocolError {
-        code: &'static str,
-        stage: &'static str,
-        fatal: bool,
-        events: Vec<Value>,
-    },
-}
-
-pub fn encode(reply: &Reply) -> Option<String> {
-    let value = serde_json::to_value(reply).ok()?;
-    SERVER.is_valid(&value).then(|| value.to_string())
-}
-
-pub fn valid_reply(text: &str) -> bool {
-    strict::parse(text).is_ok_and(|v| {
-        (strict::integers(&v) && SERVER.is_valid(&v))
-            || (v["protocol_version"] == "web-demo/1" && CONTROL_REPLY.is_valid(&v))
-    })
 }
 
 #[cfg(test)]

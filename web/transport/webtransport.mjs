@@ -11,8 +11,8 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
   const decoder = createDecoder(onText, stop);
   const { promise: ready, resolve, reject } = Promise.withResolvers();
 
-  function status(state, reason) {
-    onStatus({ source: 'client_runtime', mode: transportName, state, reason });
+  function status(state, reason, code) {
+    onStatus({ source: 'client_runtime', mode: transportName, state, reason, ...(code && { code }) });
   }
 
   async function finish() {
@@ -31,7 +31,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
     }
   }
 
-  function stop(error) {
+  function stop(error, code) {
     if (closed) return;
     closed = true;
     decoder.close();
@@ -46,7 +46,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
       writer?.abort().catch(() => {});
       transport?.close();
     }
-    status(error ? 'failed' : 'closed', error?.message);
+    status(error ? 'failed' : 'closed', error?.message, code);
     onClose();
   }
 
@@ -54,7 +54,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
   async function flush() {
     try {
       while (queue.length) {
-        writing = setTimeout(() => stop(new Error('WRITE_TIMEOUT')), LIMIT_MS);
+        writing = setTimeout(() => stop(new Error('WRITE_TIMEOUT'), 'timeout'), LIMIT_MS);
         await writer.write(queue[0].bytes);
         clearTimeout(writing);
         if (closed) return;
@@ -77,7 +77,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
     if (closed) return;
     try {
       status('connecting');
-      connecting = setTimeout(() => stop(new Error('QUIC 连接超时。')), LIMIT_MS);
+      connecting = setTimeout(() => stop(new Error('QUIC 连接超时。'), 'timeout'), LIMIT_MS);
       if (!globalThis.WebTransport) throw new Error('浏览器不支持 WebTransport。');
       transport = new WebTransport(endpoint, { allowPooling: false, requireUnreliable: true });
       transport.closed.then(() => stop(), stop);

@@ -1,6 +1,6 @@
 import { matches, parseStrict } from '../../protocol/schema.mjs';
 import { REPLY_TYPE, isReplyTo, quickStartReplies, validEvidence } from '../../protocol/replies.mjs';
-import { connectionTrace } from './trace.mjs';
+import { connectionTrace, connectionEvents, observe } from './trace.mjs';
 
 const MAX_REQUESTS = 64;
 
@@ -20,9 +20,11 @@ async function loadSchema(name) {
 }
 
 // This module owns the v1 session, including the pending requests for this connection only.
-export function createSession(openTransport, { onMessage, onActivity, onClose, onError, onStatus, onTrace }) {
+export function createSession(openTransport, {
+  onMessage, onActivity, onClose, onError, onStatus, onTrace, onWaiting, onConnectionEvent,
+}) {
   let channel = null, instance = null, sequence = 0, uncertain = null, schemas, trace;
-  let latestProbe = null, bootstrap = null;
+  let latestProbe = null, bootstrap = null, handshake = null;
   const pending = new Map();
   // Remember only IDs after delivery or eviction, never another payload.
   const retired = new Map();
@@ -66,6 +68,9 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       pending.set(id, entry);
 
       function timeout() {
+        if (pending.get(id) !== entry) return;
+        clearTimeout(entry.waitTimer);
+        if (context.message.type === 'Hello') handshake?.failed('timeout');
         pending.delete(id);
         const evicted = remember(timedOut, id, context);
         if (evicted) remember(retired, evicted, 'expired');
@@ -92,6 +97,11 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
         const { type, scenario } = context.message;
         if (type === 'CertificateProbe') latestProbe = id;
         if (type === 'QuickStart') bootstrap = { id, accept: quickStartReplies(scenario) };
+        if (track && onWaiting && REPLY_TYPE[type] === 'CommandResult') {
+          entry.waitTimer = setTimeout(() => {
+            if (pending.get(id) === entry) observe(onWaiting, { type, command_id: id });
+          }, 3000);
+        }
         entry.timer = setTimeout(timeout, type === 'Hello' ? 5000 : 7000);
         attempt?.sent();
         if (onSent) {
@@ -119,6 +129,7 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     timedOut.delete(id);
     remember(retired, id, 'delivered');
     if (entry) {
+      clearTimeout(entry.waitTimer);
       clearTimeout(entry.timer);
       pending.delete(id);
       entry.resolve(m);
@@ -160,11 +171,14 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
     deliver(m, context, entry);
   }
 
-  function end(state) {
+  function end(state, failure) {
+    if (failure) handshake?.failed(failure);
+    handshake = null;
     const previous = channel;
     channel = null;
     previous?.close();
     for (const p of pending.values()) {
+      clearTimeout(p.waitTimer);
       clearTimeout(p.timer);
       if (!p.sent) p.context.attempt?.sent('send');
       p.context.attempt?.state(state);
@@ -187,14 +201,19 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
 
   async function connect() {
     if (channel) disconnect();
-    trace = onTrace ? connectionTrace(onTrace) : null;
+    const traceId = crypto.randomUUID();
+    handshake = onConnectionEvent ? connectionEvents(onConnectionEvent, traceId) : null;
+    trace = onTrace ? connectionTrace(onTrace, traceId) : null;
     trace?.state('connecting');
     // Ignore callbacks from an old room after a scene change.
-    let current = null, terminal = 'closed';
+    let current = null, terminal = 'closed', failure = 'unknown';
     const callbacks = {
       onStatus(event) {
         if (current !== channel) return;
-        if (event.state === 'failed') terminal = 'failed';
+        if (event.state === 'failed') {
+          terminal = 'failed';
+          failure = event.code === 'timeout' ? 'timeout' : 'transport_error';
+        }
         // end() records outstanding write failures before the terminal status.
         if (['connecting', 'ready'].includes(event.state)) trace?.state(event.state);
         onStatus?.(event);
@@ -203,14 +222,14 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
         if (current !== channel) return;
         try { receive(text); }
         catch (error) {
-          end('failed');
+          end('failed', failure);
           onClose();
           onError(error.message);
         }
       },
       onClose() {
         if (current !== channel) return;
-        end(terminal);
+        end(terminal, failure);
         onClose();
       },
     };
@@ -224,9 +243,11 @@ export function createSession(openTransport, { onMessage, onActivity, onClose, o
       trace?.state('ready');
       schemas = contract;
       const reply = await request(command('Hello', null, { client_version: 'web-0.1.0' }));
+      if (current !== channel) throw new Error('连接已结束。');
       if (reply.type !== 'HelloAck') throw new Error('服务端未确认连接。');
+      handshake?.ready();
     } catch (error) {
-      if (current === channel) end('failed');
+      if (current === channel) end('failed', failure);
       throw error;
     }
   }

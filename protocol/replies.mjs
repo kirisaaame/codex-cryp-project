@@ -44,7 +44,17 @@ export function quickStartReplies(scenario) {
 // Empty and partial traces are legal. The declared steps must be consistent with the verdict.
 const stages = ['command_received', 'decode', 'authorize', 'dedup', 'rule_check', 'state_commit'];
 export function validEvidence({ type, command_id, payload }) {
-  if (type === 'JoinRoomResult' && payload.snapshot && payload.snapshot.viewer_player_id !== payload.player_id) return false;
+  const snapshot = payload.snapshot;
+  if (snapshot) {
+    const { players, self_hand } = snapshot;
+    const viewer = players.find(p => p.player_id === snapshot.viewer_player_id);
+    if (!viewer || viewer.hand_count !== self_hand.length) return false;
+    if (!players.some(p => p.player_id === snapshot.host_player_id)) return false;
+    if (players.length === 2 && (players[0].seat >= players[1].seat || players[0].player_id === players[1].player_id)) return false;
+    if (new Set(self_hand.map(c => c.card_instance_id)).size !== self_hand.length) return false;
+    if (type === 'JoinRoomResult' && snapshot.viewer_player_id !== payload.player_id) return false;
+    if (payload.original?.committed_revision > snapshot.revision) return false;
+  }
   const failureStage = type === 'ProtocolError' ? (payload.stage === 'session' ? 'authorize' : 'decode') : null;
   const lastStage = failureStage ?? (payload.status === 'duplicate' ? 'dedup' : 'state_commit');
   let sequence = -1, stage = -1, entered = false, terminal = false;

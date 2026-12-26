@@ -8,8 +8,30 @@ const LIMIT = 64;
 const uuid = value => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value) ? value : null;
 
-export function connectionTrace(onTrace) {
-  const connection_trace_id = crypto.randomUUID();
+export function observe(callback, value) {
+  if (!callback) return;
+  try { Promise.resolve(callback(value)).catch(() => {}); } catch { /* observer only */ }
+}
+
+// One application handshake, separate from both command events and TLS probes.
+export function connectionEvents(callback, trace_id) {
+  let done = false;
+  function emit(node, outcome, code) {
+    if (done) return;
+    done = node !== 'connection_start';
+    observe(callback, Object.freeze({
+      event_id: crypto.randomUUID(), trace_id, sequence: done ? 1 : 0,
+      source: 'client_runtime', node, outcome, code,
+    }));
+  }
+  emit('connection_start', 'entered', null);
+  return {
+    ready: () => emit('connection_ready', 'passed', null),
+    failed: code => emit('connection_failed', 'rejected', code),
+  };
+}
+
+export function connectionTrace(onTrace, connection_trace_id = crypto.randomUUID()) {
   let connection_id = null, server_instance_id = null, helloStarted = false;
 
   function create(kind, trace_id) {
@@ -24,7 +46,7 @@ export function connectionTrace(onTrace) {
         result, revision, summarized, steps: Object.freeze([...steps]),
       });
       // Rendering failures must never interrupt receipt delivery or cleanup.
-      try { Promise.resolve(onTrace(snapshot)).catch(() => {}); } catch { /* observer only */ }
+      observe(onTrace, snapshot);
     }
 
     function state(value) {

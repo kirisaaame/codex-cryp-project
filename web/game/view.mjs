@@ -2,7 +2,7 @@ import { CARDS } from '/shared/cards.mjs';
 import { $, esc, icon, hydrateIcons } from '/ui.mjs';
 
 export const state = {
-  connected: false, busy: false, uncertain: null, snapshot: null, selected: null, target: null,
+  lan: false, connected: false, busy: false, uncertain: null, snapshot: null, selected: null, target: null,
   scenario: 'normal', sceneChoice: 'normal', lastPlay: null,
   sceneResult: null, certificateCase: 'untrusted', botPlayerId: null,
 };
@@ -69,7 +69,7 @@ function renderHand() {
 export function renderControls() {
   const s = state.snapshot, self = me(), waiting = s?.phase === 'Waiting', host = s?.host_player_id === s?.viewer_player_id;
   if (waiting && state.connected) {
-    $('#turn-actions').innerHTML = `<button class="button quiet" id="invite-peer">邀请队友${icon('link')}</button><button class="button quiet" id="ready-player" ${state.busy ? 'disabled' : ''}>${self.ready ? '取消准备' : '准备'}</button>${host ? `<button class="button primary" id="start-battle" ${state.busy || s.players.length !== 2 || !s.players.every(p => p.ready) ? 'disabled' : ''}>开始战斗${icon('arrow')}</button>` : ''}`;
+    $('#turn-actions').innerHTML = `<button class="button quiet" id="invite-peer">${state.lan ? '分享邀请' : '邀请队友'}${icon('link')}</button><button class="button quiet" id="ready-player" ${state.busy ? 'disabled' : ''}>${self.ready ? '取消准备' : '准备'}</button>${host ? `<button class="button primary" id="start-battle" ${state.busy || s.players.length !== 2 || !s.players.every(p => p.ready) ? 'disabled' : ''}>开始战斗${icon('arrow')}</button>` : ''}`;
   } else {
     $('#turn-actions').innerHTML = `${!s || !state.connected ? '<button class="button quiet" id="quick-start">' + icon('play') + '快速体验</button>' : ''}<button class="button primary" id="end-turn" ${!state.connected || s?.phase !== 'PlayerPhase' || self?.ended_turn || !self?.hp || state.busy ? 'disabled' : ''}>${self?.ended_turn ? '等待队友' : '结束回合'}${icon('arrow')}</button>`;
   }
