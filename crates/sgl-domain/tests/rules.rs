@@ -376,6 +376,52 @@ fn restart_returns_lobby_to_waiting() {
 }
 
 #[test]
+fn events_cover_only_the_current_commit() {
+    let (state, a, b, _enemy, mut rng, mut ids) = fresh();
+    // 两人复用同一 command_id 依次结束回合；第二次返回的 events 必须只属于本次提交。
+    let first = end_turn(&state, &a, &mut rng, &mut ids).expect("甲结束回合应成功");
+    assert_eq!(first.state.revision, state.revision + 1);
+    assert_eq!(first.events.len(), 1);
+    assert_eq!(first.events[0].kind, "end_turn");
+    assert_eq!(first.events[0].actor_id.as_deref(), Some(a.as_str()));
+
+    let second = end_turn(&first.state, &b, &mut rng, &mut ids).expect("乙结束回合应成功");
+    assert_eq!(second.state.revision, first.state.revision + 1);
+    let leaked: Vec<(u64, &str)> = second
+        .events
+        .iter()
+        .map(|entry| (entry.revision, entry.kind.as_str()))
+        .collect();
+    assert!(
+        second
+            .events
+            .iter()
+            .all(|entry| entry.revision == second.state.revision),
+        "第二次提交返回了上一提交的事件: {leaked:?}"
+    );
+    assert_eq!(second.events.len(), 4);
+    assert_eq!(second.events.last().unwrap().kind, "round_started");
+    assert!(
+        second
+            .events
+            .iter()
+            .any(|entry| entry.kind == "enemy_action")
+    );
+
+    // 公开历史仍然保留双方的动作。
+    assert!(second.state.log.iter().any(|entry| {
+        entry.revision == first.state.revision
+            && entry.kind == "end_turn"
+            && entry.actor_id.as_deref() == Some(a.as_str())
+    }));
+    assert!(second.state.log.iter().any(|entry| {
+        entry.revision == second.state.revision
+            && entry.kind == "end_turn"
+            && entry.actor_id.as_deref() == Some(b.as_str())
+    }));
+}
+
+#[test]
 fn round_limit_stops_at_one_million() {
     let (mut state, a, b, _enemy, mut rng, mut ids) = fresh();
     state.round = Some(MAX_ROUND);
