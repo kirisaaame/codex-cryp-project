@@ -14,7 +14,7 @@
 ## 接下来做什么
 
 1. **A-08 双机验收。** A 已在 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097068501) 征集队友。请在同一子网的两台实体电脑上统一使用含本次投影修复的候选提交，按[启动步骤](../web/README.md#局域网联机)和[验收清单](06-程序测试与验收设计.md#62-局域网验收)记录结果。
-2. **S5 正式房间。** [A-12 联调脚本](progress/A-12-S5接口联调.md#5-a-的实测与复验)已通过 4 项 Node 对照。QUIC 原型用 `NoRooms`，[B-14](progress/B-14-连接身份回执与断线交接.md) 由测试程序代管座位和中止。B、C 提供正式入口后，再执行 [16 项验收](progress/A-11-S5权威房间联调验收.md)。
+2. **S5 正式房间。** [A-12 联调脚本](progress/A-12-S5接口联调.md#5-a-的实测与复验)已通过 4 项 Node 对照。QUIC 原型用 `NoRooms`，[B-14](progress/B-14-连接身份回执与断线交接.md) 由测试程序代管座位和中止。A 已独立复测 [B-15](https://github.com/kirisaaame/codex-cryp-project/blob/634bb0fb5d1c0ca0c915150049b6e3835dd2b573/docs/progress/B-15-S5真实房间联调计划.md) 的客户端工具。待 C 提供正式处理器、B 接入客户端后，再执行 [16 项验收](progress/A-11-S5权威房间联调验收.md)。
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 

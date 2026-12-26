@@ -66,6 +66,7 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 | 双端投影 | 修复房主缺席、玩家或座位冲突、座位逆序、手牌实例重复。允许同名。重放 28 局共 5,659 次操作，成功 1,521 次、按规则拒绝 4,138 次。11,318 份投影逐份通过 Web 校验和 Rust 编码回读 |
 | 同机 WSS | 入房后逐端核对准备按钮、REV 3 和 REV 4。完整脚本连续通过 3 轮，准备专项通过 5 轮，两端每轮各发一次准备。双轨迹、重播不发包、断线中止、原端口重启换证与凭据轮换通过。双房共 20 张手牌实例互异，一房断线后另一房仍可出牌。历史超时原因未定 |
 | 传输原型 | B-14 4/4，原型单测 11/11，静态页面 S3 通过，双客户端原型完成 42 次尝试，轨迹 4/4 |
+| [B-15](https://github.com/kirisaaame/codex-cryp-project/blob/634bb0fb5d1c0ca0c915150049b6e3835dd2b573/docs/progress/B-15-S5真实房间联调计划.md) 独立复测 | 用 B 的 `634bb0f` 对接 A 的 `46ad9a1`。三轮各通过 13/13（含 B-14 的 4 项），严格 Clippy 与格式检查通过。入队、出队、裁决和清理待正式处理器提供证据。B 的分支未合入 A。 |
 | [A-12](progress/A-12-S5接口联调.md#5-a-的实测与复验) | Node 参照通过 01、02、09、11。另用真实 WebTransport 接入原型，两端均收到 HelloAck，建房收到 `SERVER_BUSY`，脚本按预期失败。正式 S5 仍待验收 |
 | 静态 HTTPS | Windows 上 `node --test prototypes/quic-echo/static.test.mjs` 为 0/3，报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。WSL 首次尝试遇到 3000 端口占用，等 Windows 的 TIME_WAIT 结束后，在 Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13 下用相同源码与证书通过 3/3，保留证书链与主机名校验 |
 
