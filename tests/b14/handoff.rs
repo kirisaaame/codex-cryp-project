@@ -108,9 +108,9 @@ impl Lab {
         Ok(())
     }
 
-    async fn finish(self) -> Result<()> {
+    async fn finish(self, case: &str) -> Result<()> {
         assert!(self.bindings.is_empty());
-        self.script.finish().await?;
+        self.script.finish(case).await?;
         Ok(())
     }
 }
@@ -275,7 +275,7 @@ async fn same_id_separate_players_commit_and_receive_private_snapshots() -> Resu
         advance_round(&mut lab, &mut state, &mut players, &peers).await?;
         leave(&mut lab, &mut players[0]).await?;
         leave(&mut lab, &mut players[1]).await?;
-        lab.finish().await
+        lab.finish("B14-01").await
     })
     .await?
 }
@@ -301,7 +301,7 @@ async fn wrong_instance_stops_before_room_and_does_not_consume_the_request_id() 
             sync(&mut lab, &mut client, &state, id).await?;
         }
         leave(&mut lab, &mut client).await?;
-        lab.finish().await
+        lab.finish("B14-02").await
     })
     .await?
 }
@@ -331,7 +331,7 @@ async fn disconnect_before_admission_rolls_back_and_reconnect_gets_new_identity(
         assert_eq!(lab.bindings.len(), 1);
         assert!(lab.bindings.contains_key(&new.context()));
         leave(&mut lab, &mut new).await?;
-        lab.finish().await
+        lab.finish("B14-03").await
     })
     .await?
 }
@@ -387,7 +387,7 @@ async fn four_connections_disconnect_aborts_only_one_fixture_room() -> Result<()
         for client in &mut players {
             leave(&mut lab, client).await?;
         }
-        lab.finish().await
+        lab.finish("B14-04").await
     })
     .await?
 }

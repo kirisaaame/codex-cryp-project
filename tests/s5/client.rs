@@ -262,7 +262,11 @@ impl Client {
             p.owner == self.context(),
             "packet belongs to another connection"
         );
-        frame::write(&mut self.tx, &p.text).await?;
+        self.trace.writing(self.context(), p.id, p.room, p.variant);
+        if let Err(error) = frame::write(&mut self.tx, &p.text).await {
+            self.record(Some(p.id), "write_failed", &Value::Null);
+            return Err(error.into());
+        }
         self.session.sent(p);
         self.record(Some(p.id), "sent", &Value::Null);
         Ok(())
@@ -277,6 +281,9 @@ impl Client {
     }
     async fn receive(&mut self, kind: &str, id: Option<Uuid>, discard: bool) -> Result<Value> {
         let frame = frame::read(&mut self.rx).await?;
+        if frame.is_none() {
+            self.record(id, "early_fin", &Value::Null);
+        }
         let payload = self.session.accept(frame.as_deref(), kind, id, discard)?;
         self.record(id, if discard { "discarded" } else { kind }, &payload);
         Ok(payload)

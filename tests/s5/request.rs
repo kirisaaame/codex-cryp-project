@@ -28,6 +28,7 @@ pub struct Packet {
     pub(super) id: Uuid,
     pub(super) reply: &'static str,
     pub(super) room: Option<Uuid>,
+    pub(super) variant: &'static str,
 }
 
 impl Packet {
@@ -87,12 +88,41 @@ impl Packet {
     pub fn change(&self, edit: impl FnOnce(&mut Value)) -> Result<Self> {
         let mut message: Value = serde_json::from_str(&self.text)?;
         edit(&mut message);
-        let other = Self::checked(self.owner, message)?;
+        let mut other = Self::checked(self.owner, message)?;
         ensure!(
-            other.id == self.id && other.text != self.text,
+            other.id == self.id
+                && serde_json::from_str::<Value>(&other.text)?
+                    != serde_json::from_str::<Value>(&self.text)?,
             "expected a changed same-ID request"
         );
+        other.variant = "modified";
         Ok(other)
+    }
+
+    /// Reorder top-level keys on the wire without canonicalizing them back via Value.
+    pub fn reordered(&self) -> Result<Self> {
+        let message: Value = serde_json::from_str(&self.text)?;
+        let mut fields = message
+            .as_object()
+            .context("expected object")?
+            .iter()
+            .map(|(k, v)| Ok(format!("{}:{}", serde_json::to_string(k)?, v)))
+            .collect::<Result<Vec<_>>>()?;
+        fields.reverse();
+        let text = format!("{{{}}}", fields.join(","));
+        ensure!(
+            text != self.text && serde_json::from_str::<Value>(&text)? == message,
+            "reordering must change bytes only"
+        );
+        ensure!(wire::decode(&text).is_ok(), "invalid reordered request");
+        Ok(Self {
+            owner: self.owner,
+            text,
+            id: self.id,
+            reply: self.reply,
+            room: self.room,
+            variant: "reordered",
+        })
     }
 
     fn checked(owner: ConnectionContext, message: Value) -> Result<Self> {
@@ -113,6 +143,7 @@ impl Packet {
             id: cmd.command_id,
             reply,
             room,
+            variant: "original",
         })
     }
 }
