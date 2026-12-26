@@ -5,7 +5,15 @@ import { readFile } from 'node:fs/promises';
 // check and both schemas still load normally, including over HTTPS.
 export async function checkRejectedUpgrade(page, server) {
   const handlers = server.listeners('upgrade');
+  const responses = [];
   const reject = (_req, socket) => {
+    // A browser may reset the TCP connection after reading the 503.
+    // Only accept that reset after the server finished sending the response.
+    let failure;
+    socket.on('error', error => {
+      if (error.code !== 'ECONNRESET' || !socket.writableFinished) failure = error;
+    });
+    socket.once('close', () => responses.push({ sent: socket.writableFinished, failure }));
     socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   };
   for (const handler of handlers) server.off('upgrade', handler);
@@ -23,6 +31,8 @@ export async function checkRejectedUpgrade(page, server) {
       ['connection_failed', 'rejected', 'transport_error'],
     ]);
     expect(traces).toEqual([]);
+    await expect.poll(() => responses.length).toBe(1);
+    expect(responses[0]).toEqual({ sent: true, failure: undefined });
   } finally {
     server.off('upgrade', reject);
     for (const handler of handlers) server.on('upgrade', handler);
