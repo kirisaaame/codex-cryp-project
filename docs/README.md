@@ -4,19 +4,19 @@
 
 ## 当前做到哪一步
 
-`codex/a-protocol` 的回归基线为 [f06c4f7](https://github.com/kirisaaame/codex-cryp-project/commit/f06c4f7103c0b287a4fe8ad8a59dd711cac59d2e)。B 的 [#1](https://github.com/kirisaaame/codex-cryp-project/pull/1) 已合入 `main`，A 已同步 [c4f1da8](https://github.com/kirisaaame/codex-cryp-project/commit/c4f1da83e851b6ee8b139ab8ede060d3f6fe59c3)。C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 和 D 的 [#3](https://github.com/kirisaaame/codex-cryp-project/pull/3) 仍开放。先用 `git status -sb`、`git log -3 --oneline` 核对本地版本，再看[回归记录](11-Web初版适配与验证.md#5-实际验证记录)和 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2)。
+截至 2026-12-27，B 的 [#1](https://github.com/kirisaaame/codex-cryp-project/pull/1)、D 的 [#3](https://github.com/kirisaaame/codex-cryp-project/pull/3) 和 C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 均已合入 `main`。A 已在本地同步主线。各版本的测试范围及限制见[回归记录](11-Web初版适配与验证.md#5-实际验证记录)。
 
-| 入口 | 已验证 | 尚待完成 |
-|---|---|---|
-| [本机游戏](../README.md) | Node.js + HTTP/WS，AI 和双窗口对局、连接摘要和出牌轨迹、重播与原样重发 | 保留四场景作为 QUIC 页面回归对照 |
-| [局域网游戏](../web/README.md#局域网联机) | HTTPS/WSS，同机双进程通过私网网卡验证出牌、同步、断线中止和双房间隔离 | 同一子网两台实体电脑验收。本期不做互联网联机 |
-| [QUIC 原型](../prototypes/quic-echo/README.md) | Firefox 直连 Rust，完成 S1–S3 传输验证。A-04 补齐 Rust 回复编码，A-05 统一跨端字段、错误码与样例，A-06 明确[联调接口](15-B模块S3阶段交接文档.md) | 原型仍用 `NoRooms`。S4 领域测试已通过，S5 需验证真实房间，再接 S6 页面和 S7 实验 |
+| 版本 | 可复验的内容 |
+|---|---|
+| `main` · [6045991](https://github.com/kirisaaame/codex-cryp-project/commit/6045991d46c12fed4bffb85a9e1447dbdf618a07) | 本机 Web 对局、连接与出牌双轨迹、S1–S3 [QUIC 传输原型](../prototypes/quic-echo/README.md)和 S4 [Rust 战斗规则](17-C部分交接说明.md) |
+| 本地 `codex/a-protocol` · 代码基线 `170a4f9` | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)及 B-14、S5 测试入口。[A-10](progress/A-10-分支审查.md) 已整理待合并范围，A 分支尚未合入主线 |
 
 ## 接下来做什么
 
-1. A 在本分支根目录运行 `npm run test:b14`，可直接复验连接身份、回执、断线和双房隔离。当前 4/4 通过。测试驱动代管座位和中止，正式房间尚待接入。
-2. C 已在 `08f6332` 修复 Clippy。A 的临时对照通过，但当前分支仍含 `b16e40c` 的旧测试。待 C [基于新主线整理 #4](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8095040536) 后，A 再复核差异和全目标检查。详见[四人分工](13-项目交接与四人分工.md)。
-3. A 组织[两台实体电脑的局域网验收](06-程序测试与验收设计.md#62-局域网验收)。B、C 同时准备正式房间入口和测试客户端，按[S5 联调验收用例](progress/A-11-S5权威房间联调验收.md)执行。S5 通过后再联调 D 的 QUIC 页面，后续按[实施计划](12-QUIC原型验证到最终落地过程计划.md)推进。
+1. **A-08 双机验收。** A 已在 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097068501) 征集队友。请在同一子网的两台实体电脑上统一使用含本次投影修复的候选提交，按[启动步骤](../web/README.md#局域网联机)和[验收清单](06-程序测试与验收设计.md#62-局域网验收)记录结果。
+2. **S5 正式房间。** [A-12 联调脚本](progress/A-12-S5接口联调.md#5-a-的实测与复验)已通过 4 项 Node 对照。QUIC 原型用 `NoRooms`，[B-14](progress/B-14-连接身份回执与断线交接.md) 由测试程序代管座位和中止。B、C 提供正式入口后，再执行 [16 项验收](progress/A-11-S5权威房间联调验收.md)。
+
+各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
 ## 容易漏掉的细节
 
@@ -27,9 +27,11 @@
 
 ## 按需查阅
 
+当前分工与实施计划以 13、12 和 A 的进度记录为准。07、08、14–16、18 和 2026-12-23 的 PDF 保留作历史资料。
+
 | 问题 | 入口 |
 |---|---|
 | 为什么做、怎样部署 | [需求](../SecureGameLink_需求分析.md) · [架构](01-总体架构设计.md) · [交接分工](13-项目交接与四人分工.md) |
 | 如何改规则、协议和动画 | [领域设计](02-领域模型与战斗详细设计.md) · [C 的固定数据](17-C部分交接说明.md) · [接口协议](03-接口与通信协议设计.md) · [安全实验](04-安全实验与教学事件设计.md) · [交互](05-客户端交互与设置设计.md) |
-| 如何验收、查证据 | [测试设计](06-程序测试与验收设计.md) · [需求追踪](09-需求追踪与变更管理.md) · [本轮验证](11-Web初版适配与验证.md#5-实际验证记录) · [QUIC 记录索引](15-B模块S3阶段交接文档.md#4-复验入口) |
+| 如何验收、查证据 | [测试设计](06-程序测试与验收设计.md) · [需求追踪](09-需求追踪与变更管理.md) · [分支回归记录](11-Web初版适配与验证.md#5-实际验证记录) · [QUIC 记录索引](progress/A-12-S5接口联调.md#4-复验入口) |
 | 技术依据和记录格式 | [外部依据](10-外部依据与依赖核验.md) · [Rust 选型](progress/A-03-复审与选型.md) · [实验模板](templates/实验与测试记录模板.md) · [性能模板](templates/性能记录模板.md) |

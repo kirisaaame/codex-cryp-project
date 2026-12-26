@@ -17,8 +17,8 @@
 
 1. [首页脚本](../../web/public/main.mjs)会请求 `/api/health` 并读取 `tls_lab`。静态模式实测返回 404，旧页面会提示启动 `npm start`。请在显式 WS 对照模式保留该请求及旧探针提示，QUIC 模式用会话的 `onStatus` 展示连接进度。
 2. 首页直接读取 [WebSocket 适配器](../../web/transport/websocket.mjs)的传输名称，HTTPS 下即显示「本机 WSS · TLS」。[控制器](../../web/game/controller.mjs)也直接传入 `openWebSocket`，发起游戏时会请求同源 `/socket`，静态服务不接受升级。页面标签不能证明已经建连。
-3. 按 [右栏接入约定](../15-B模块S3阶段交接文档.md#2-d-如何接入右栏)共用 `selectTransport()` 返回的 `openTransport` 和 `transportName`。仅开发对照显式选 `'ws'`。QUIC 使用 `https://localhost:4433/game`，等待 `session.connect()` 确认 Hello 后才允许入房。超时显示连接失败，不切协议。
-4. C 接入真实房间并通过 S5 后，D 切换首页。首次联调只开静态服务与 Rust 游戏服务，双窗口建房、加入，核对各自的快照和服务端 UDP 记录，再验收双人及 AI 通关。
+3. 按 [S3 接口示例](../15-B模块S3阶段交接文档.md#42-前端接入示例)共用 `selectTransport()` 返回的 `openTransport` 和 `transportName`。仅开发对照显式选 `'ws'`。QUIC 使用 `https://localhost:4433/game`，等待 `session.connect()` 确认 Hello 后才允许入房。超时显示连接失败，不切协议。
+4. A 补齐回复合同、C 接入真实房间并通过 S5 后，D 切换首页。首次联调只开静态服务与 Rust 游戏服务，双窗口建房、加入，核对各自的快照和服务端 UDP 记录，再验收双人及 AI 通关。
 
 ## 复验与证据
 

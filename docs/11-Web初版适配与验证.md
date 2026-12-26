@@ -55,46 +55,52 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 ## 5. 实际验证记录
 
-### 同步主线和 B-14 后的回归
+### 2026-12-27 A-10 候选版
 
-2026-12-26，A 分支从 `480e2ff` 同步 `main` 的 [c4f1da8](https://github.com/kirisaaame/codex-cryp-project/commit/c4f1da83e851b6ee8b139ab8ede060d3f6fe59c3)，合并提交 [247d6f7](https://github.com/kirisaaame/codex-cryp-project/commit/247d6f7d5a445141a32803c67e3a7477983991b8)。本轮测试基线为 [f06c4f7](https://github.com/kirisaaame/codex-cryp-project/commit/f06c4f7103c0b287a4fe8ad8a59dd711cac59d2e)。B-14 文件与主线一致，A 新增测试命令并修正两处测试稳定性问题。应用、协议及 Rust 模块与 `480e2ff` 一致。
+代码与测试基线为 `170a4f9`，含 `6d005bd` 的投影校验和局域网断言。对照主线 `6045991`，参见[逐文件审查](progress/A-10-分支审查.md)。测试在 C 盘副本运行，使用 Node.js 24.15.0、Rust 1.100.1 GNU、Chrome 与 Firefox。日志保存在本机 `artifacts/a10-review-dd66f91/`，目录名标记审查起点。
 
-Windows x64，Node.js 24.15.0、OpenSSL 3.0.16、Playwright 1.56.1、Rust 1.100.1（GNU，使用项目已有的 Zig 工具和 `rust-lld`）。依赖按锁文件从本地缓存安装。浏览器测试使用 Chrome 和 Firefox。下列命令从仓库根目录运行。
+| 覆盖范围 | 结果 |
+|---|---|
+| Web | `npm test` 124/124，`npm run test:e2e` 23/23，`npm run test:traces` 4/4 |
+| Rust 工作区 | 常规 32/32，含协议 8、领域 9、传输 15。长时 2/2。格式检查、库与二进制及全目标严格 Clippy 均通过 |
+| 双端投影 | 修复房主缺席、玩家或座位冲突、座位逆序、手牌实例重复。允许同名。重放 28 局共 5,659 次操作，成功 1,521 次、按规则拒绝 4,138 次。11,318 份投影逐份通过 Web 校验和 Rust 编码回读 |
+| 同机 WSS | 入房后逐端核对准备按钮、REV 3 和 REV 4。完整脚本连续通过 3 轮，准备专项通过 5 轮，两端每轮各发一次准备。双轨迹、重播不发包、断线中止、原端口重启换证与凭据轮换通过。双房共 20 张手牌实例互异，一房断线后另一房仍可出牌。历史超时原因未定 |
+| 传输原型 | B-14 4/4，原型单测 11/11，静态页面 S3 通过，双客户端原型完成 42 次尝试，轨迹 4/4 |
+| [A-12](progress/A-12-S5接口联调.md#5-a-的实测与复验) | Node 参照通过 01、02、09、11。另用真实 WebTransport 接入原型，两端均收到 HelloAck，建房收到 `SERVER_BUSY`，脚本按预期失败。正式 S5 仍待验收 |
+| 静态 HTTPS | Windows 上 `node --test prototypes/quic-echo/static.test.mjs` 为 0/3，报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。WSL 首次尝试遇到 3000 端口占用，等 Windows 的 TIME_WAIT 结束后，在 Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13 下用相同源码与证书通过 3/3，保留证书链与主机名校验 |
 
-| 检查 | 结果 | 核对内容 |
+### 2026-12-26 主线与 A 分支
+
+- **主线**　B 的 [#1](https://github.com/kirisaaame/codex-cryp-project/pull/1)、D 的 [#3](https://github.com/kirisaaame/codex-cryp-project/pull/3) 和 C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 已合入 `main`。下表主线列来自 #4 复审时的独立构建。实测文件树 `cf212c471d4a2a868e785a4f8fc5b364b951d3fd` 与正式合并的 [6045991](https://github.com/kirisaaame/codex-cryp-project/commit/6045991d46c12fed4bffb85a9e1447dbdf618a07) 一致。
+- **A 分支**　本地 `codex/a-protocol` 从 `e5fb0c7` 同步 `6045991`，生成 `dd66f91`。A 早先接入过旧版领域模块。两处冲突保留了主线的 [parity.rs](../crates/sgl-domain/tests/parity.rs) 和 [C 的交接说明](17-C部分交接说明.md)，`.gitignore` 中保留 A 原有的一条 `/target/`。同步前后只变更上述两个冲突文件，A 的协议、局域网与 D 的双轨迹代码未变。
+
+在 Windows x64 使用 Node.js 24.15.0、OpenSSL 3.0.16、Playwright 1.56.1、Chrome、Firefox 和 Rust 1.100.1 GNU（Zig、`rust-lld`）。复验从仓库根目录运行，离线命令需要本地依赖缓存。不同工作区使用独立的 `CARGO_TARGET_DIR`，占用 3000 端口的测试串行执行。
+
+| 检查 | 主线 · `6045991` 对应文件树 | 本地 A · `dd66f91` |
 |---|---|---|
-| `npm test` | 123/123 | 本机健康检查、协议、领域规则、固定数据、连接和局域网访问控制 |
-| `npm run test:e2e` | 23/23 | 含连续开局、握手收到 503 后导出 `transport_error` 并重试开局、协议文件加载失败不误报传输错误 |
-| `npm run test:traces` | 4/4 | 四个场景均与[导出基线](../tests/baseline/web-traces.json)一致 |
-| `npm run test:lan -- <本机私网 IPv4>` | 同机通过 | 无网关的主机专用网卡，双 Firefox 进程经 WSS 入房、出牌、同步至第 2 回合，核对邀请、断线及握手拒绝时的导出。两台实体电脑仍待验收 |
-| `npm run test:b14` | 4/4 | [独立测试包](../tests/b14/run.mjs)的严格 Clippy 通过。真实回环 WebTransport 验证同号回执和手牌隔离、错误实例、入房前断线回滚、两个房间互不影响 |
-| `cargo test --locked --offline --workspace` | 31/31 | 领域 9、协议 7、传输 15。B-14 单独计数 |
-| `cargo test --locked --offline --workspace -- --ignored` | 2/2 | 长连接与静默超时 |
-| `cargo fmt --all -- --check`、`rustfmt --edition 2024 --check tests/b14/handoff.rs` | 通过 | 同时检查工作区和独立的 B-14 测试源文件 |
-| `cargo clippy --locked --offline --workspace --lib --bins -- -D warnings` | 通过 | 工作区库与可执行程序 |
-| `cargo clippy --locked --offline --workspace --all-targets -- -D warnings` | 1 处未通过 | A 仍保留 C 的 `b16e40c`，[`parity.rs:79`](../crates/sgl-domain/tests/parity.rs#L79) 的测试辅助函数有 8 个参数，上限为 7 |
+| `npm test` | 114/114 | 123/123 |
+| `npm run test:e2e` | 20/20，含 [D 的连接测试](../tests/e2e/connection.spec.mjs) | 23/23，另含[连续开局、握手拒绝与协议文件加载失败](../tests/e2e/session-integration.spec.mjs) |
+| `npm run test:traces` | 4/4 | 4/4，均与[四场景基线](../tests/baseline/web-traces.json)一致 |
+| `cargo test --locked --offline --workspace` | 27/27 | 31/31，含领域 9、协议 7、传输 15 |
+| `cargo test --locked --offline --workspace -- --ignored` | 2/2 | 2/2，长连接与静默超时 |
+| `cargo fmt --all -- --check` | 通过 | 通过 |
+| `cargo clippy --locked --offline --workspace --all-targets -- -D warnings` | 通过 | 通过，原 `too_many_arguments` 报错已消除 |
 
-**复测说明**
+### A 分支专项
 
-- 首轮模拟拒绝握手时，测试服务收到 `ECONNRESET`，导致导出检查中断。[测试辅助程序](../tests/e2e/socket-failure.mjs)现在只接受 503 响应写完后的连接重置，并检查响应已写完。握手专项连续 10 次通过，完整浏览器和 WSS 回归通过。
-- 本机健康检查曾因系统分配到 Fetch 禁用的临时端口报 `bad port`。[局域网测试](../tests/lan.test.mjs)改用 Node HTTP 客户端读取本测试启动的回环服务，同时核对 200 和 `mode=local`。专项连续 10 轮、Node 全套连续 3 轮通过。
-- 在 `247d6f7` 的独立副本仅换入 [C 的 `08f6332`](https://github.com/kirisaaame/codex-cryp-project/commit/08f633293d19a8fba6d43fe85d352719cb9baf96) 中的 `parity.rs`，工作区全目标严格检查和领域测试 9/9 通过。这份对照没有写入 A 分支。待 C 整理 #4 后再复验。
-- [B-14](progress/B-14-连接身份回执与断线交接.md) 仍由测试驱动代管房间。S5 的业务去重、队列压力、真实中止与回收按[S5 联调验收用例](progress/A-11-S5权威房间联调验收.md)另验。下方的静态 HTTPS 和 QUIC 原型结果保留原测试版本。
+| 项目 | 实测结果与限制 |
+|---|---|
+| A-07 连接错误 | WS/WSS 握手被拒绝时导出 `transport_error`。503 错误后可重试，协议文件加载失败不误报为传输错误。 |
+| A-08 同机预验 | `npm run test:lan -- <本机私网 IPv4>` 使用主机专用网卡和两个 Firefox 进程。首轮房主点击「开始战斗」时按钮仍不可用，8 秒超时。保留原脚本和超时设置，随后连续 3 轮通过。另做 5 轮准备状态专项，两端每轮各发一次 `SetReady`，双方都看到两人就绪并成功开战。首次超时未再复现，原因未定。 |
+| WSS 双轨迹与双房间 | 两人各出一张牌，同步到第 2 回合。导出只含本端操作，重播不发包、不改版本。断线中止，原端口重启后旧凭据失效、新邀请可用。另验 4 条连接和 2 个并行房间，20 张手牌实例互不重复，第一房出牌或断线不影响第二房。 |
+| A-09 领域复审 | 复审 #4 时用 28 局固定输入核对 Node 与 Rust，5,659 次操作的状态、裁决和事件一致。11,318 份投影通过 Schema 与 A 的类型转换，抽测 312 份同步回执完成编码与回读。以上为复审补测，未计入常规用例。 |
+| B-14 交接 | `npm run test:b14` 通过 4/4，独立测试包的严格 Clippy 和 `rustfmt --edition 2024 --check tests/b14/handoff.rs` 通过。覆盖同号回执与手牌隔离、错误实例、入房前断线和双房隔离。 |
+| QUIC 原型 | 原型单测 11/11。`verify-s3.mjs --static` 通过，`verify-dual.mjs` 在 `NoRooms` 下完成 42 次尝试，`verify-traces.mjs` 的 4 份样例通过。出牌和重发使用 WS 对照。 |
+| 静态 HTTPS | `node --test prototypes/quic-echo/static.test.mjs` 在 Windows 复审机为 0/3，报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。WSL 首轮端口 3000 被占用，释放后在 Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13 下串行复测 3/3 通过。使用同一份源码与项目证书，保留证书链和主机名校验。见[此前环境对照](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089399529)。 |
 
-### 早期集成记录
+### 尚未验收
 
-2026-12-26，A 分支 [6c52a79](https://github.com/kirisaaame/codex-cryp-project/commit/6c52a791ab2d5c62c404b57529ce4043f62193e3)。本轮整合 B `bd6501f`、C `b16e40c` 和 D `0642de3`。Windows 使用 Node.js 24.15.0、OpenSSL 3.0.16、Playwright 1.56.1、Rust 1.100.1。Chrome 用于本机回归，Firefox 用于局域网和 QUIC 原型。
+- **A-08**　同机进程不能证明两台实体电脑能互访。按[同子网步骤](../web/README.md#局域网联机)补测，重点观察入房后两端的准备状态和开战按钮。若再现超时，记录双方准备请求次数、版本和按钮状态。
+- **S5**　B-14 由测试程序管理座位和中止。[16 项正式房间用例](progress/A-11-S5权威房间联调验收.md)仍待接入正式处理器，S6–S10 按[实施计划](12-QUIC原型验证到最终落地过程计划.md)推进。
 
-| 检查 | 结果 | 范围 |
-|---|---|---|
-| `npm test` | 123/123 | 规则、固定数据、协议、回执、连接事件与局域网访问控制 |
-| `npm run test:e2e` | 21/21 | 原有 14 项、D 的 6 项连接测试及 A 的[连续开局联调](../tests/e2e/session-integration.spec.mjs)。首次 Hello 未收到回复时再次开局，导出只含新连接的一组开始、就绪事件 |
-| `npm run test:traces` | 4/4 | [四个场景、五条轨迹](../tests/baseline/web-traces.json)与基线一致 |
-| `npm run test:lan -- <IPv4>` | 同机通过 | 无网关的主机专用网卡，两个 Firefox 进程经 WSS 入房，双方连接标签正确，各出一张牌后同步至第 2 回合。错误邀请和缺失凭据被拒绝，断线后对局中止 |
-| `cargo test --locked --offline --workspace` 及追加 `-- --ignored` 的长时测试 | 31 + 2 通过 | 领域 9 项、协议 7 项、传输 15 项，另测长连接和静默超时 |
-| `cargo fmt --all -- --check`、`cargo clippy --locked --offline --workspace --lib --bins -- -D warnings` | 通过 | 严格检查覆盖库和可执行程序 |
-| `cargo clippy --locked --offline --workspace --all-targets -- -D warnings` | 1 处未通过 | [C 的测试辅助函数](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089499031)有 8 个参数，超过默认上限 7。A 原版 `ced62af` 通过，C 原版可独立复现 |
-| `npm run quic:certs` 后运行 `node --test prototypes/quic-echo/static.test.mjs` | Ubuntu 3/3 | WSL Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13，开启证书校验。Windows 复审机曾因安全软件重新签发证书报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，见[补测记录](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089399529) |
-| [原型脚本](../prototypes/quic-echo/README.md) | 通过 | `verify-s3.mjs --static`、`verify-traces.mjs` 的 4 份样例、`verify-dual.mjs` 的 42 次尝试。双客户端使用 `NoRooms`，正常和重复出牌来自 WS 对照 |
-
-同机另测两个并行房间。四条 WSS 连接的 20 张手牌实例各不相同。第一间出牌和断线后，第二间版本与手牌不变，仍能出牌。原端口重启后证书与凭据均轮换，使用新证书和旧凭据被拒绝，新邀请可用。两台实体电脑的[同子网验收](../web/README.md#局域网联机)仍待完成。
+[Issue #2 的复测回复](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097068501)记录了双机选版和 S5 交接要求。本机保留 `artifacts/a-review-4-1b8a454/` 的复审报告和 `artifacts/a-sync-6045991/` 的同步后日志。两个目录均由 Git 忽略，公开反馈只附版本与脱敏结果。
