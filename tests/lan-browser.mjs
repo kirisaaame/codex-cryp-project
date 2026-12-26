@@ -6,6 +6,7 @@ import { withPlayer } from '../server/lan/browser.mjs';
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
 const { expect } = await import('@playwright/test');
 const { playOne } = await import('./e2e/actions.mjs');
+const { checkRejectedUpgrade } = await import('./e2e/socket-failure.mjs');
 
 const { app, invitation } = await serveLan(process.argv[2], 0);
 const errors = [];
@@ -89,6 +90,13 @@ try {
     assert.deepEqual(access, { status: 403, assetStatus: 403, upgraded: false });
     assert.deepEqual(errors, []);
     console.log('Peer disconnect aborted the battle. Missing invitation blocked on health, static modules and WSS.');
+  });
+  await withPlayer(invitation, async page => {
+    await checkPlayer(page);
+    await checkRejectedUpgrade(page, app.server);
+    await expect(page.locator('#connection-mode')).toHaveText('局域网 WSS · TLS 1.3');
+    assert.deepEqual(errors, []);
+    console.log('Rejected WSS upgrade displayed and exported as transport_error.');
   });
 } finally {
   await app.close();

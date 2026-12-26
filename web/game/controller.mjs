@@ -7,8 +7,18 @@ import { beginTrace, finishTrace, markUnconfirmed, resetPlayer, exportEvents } f
 import { beginConnection, connectionReady, connectionFailed, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
+// The connection summary reads Error.message as a code. Keep the original
+// WS/WSS notice as the cause, and only classify failures before socket open.
+function openGameSocket(callbacks) {
+  const socket = openWebSocket(callbacks);
+  const ready = socket.ready.catch(cause => {
+    throw new Error('transport_error', { cause });
+  });
+  return { ...socket, ready };
+}
+
 const waitingText = '正在等待服务端确认操作…';
-const session = createSession(openWebSocket, {
+const session = createSession(openGameSocket, {
   onMessage,
   onWaiting() { notice(waitingText); },
   onActivity(busy, uncertain) {
@@ -125,7 +135,14 @@ async function probeCertificate() {
   await request(command, { trace: '服务器证书验证', certificate: true });
 }
 
-const run = async action => { try { await action(); } catch (e) { notice(e.message || '操作失败。', 'error'); } };
+async function run(action) {
+  try {
+    await action();
+  } catch (error) {
+    const message = error.message === 'transport_error' ? error.cause?.message : error.message;
+    notice(message || '操作失败。', 'error');
+  }
+}
 
 export function initGame() {
   $('#room-id-input').addEventListener('input', e => e.target.setCustomValidity(''));
