@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { matches } from '../protocol/schema.mjs';
 import { createSession } from '../web/transport/session.mjs';
 import { connectionTrace } from '../web/transport/trace.mjs';
 
@@ -12,7 +13,7 @@ const result = (request, payload) => ({
   protocol_version: 'web-demo/1', command_id: request.command_id, type: 'ControlResult', payload,
 });
 
-async function fixture(t, onTrace, write) {
+async function fixture(t, onTrace, write, observers = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(globalThis, 'fetch', async url => ({ ok: true, json: () => load(url.split('/').pop()) }));
   const received = [], errors = [], sent = [], activity = [];
@@ -25,7 +26,7 @@ async function fixture(t, onTrace, write) {
       if (message.type !== 'Hello') return write?.(message);
     }, close() { closed++; } };
   }, {
-    onTrace, onMessage: (m, req) => received.push({ m, req }),
+    ...observers, onTrace, onMessage: (m, req) => received.push({ m, req }),
     onError: error => errors.push(error), onClose() {},
     onActivity: (busy, uncertain) => activity.push({ busy, uncertain }),
   });
@@ -422,4 +423,74 @@ test('failed or obsolete writes do not notify the animation or start receipt tim
   t.mock.timers.tick(8000);
   assert.equal(starts, 0);
   assert.deepEqual(f.activity.at(-1), { busy: false, uncertain: null });
+});
+
+test('only a successful tracked write starts the 3s hint and 7s unconfirmed timer', async t => {
+  const write = Promise.withResolvers(), hints = [];
+  const f = await fixture(t, null, () => write.promise, {
+    onWaiting(e) { hints.push(e); throw new Error('observer failed'); },
+  });
+  const play = f.session.command('PlayCard');
+  const done = assert.rejects(f.session.request(play), /未确认/);
+  t.mock.timers.tick(8000);
+  assert.deepEqual(hints, []);
+  write.resolve();
+  await new Promise(setImmediate);
+  t.mock.timers.tick(2999);
+  assert.deepEqual(hints, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(hints, [{ type: 'PlayCard', command_id: play.command_id }]);
+  assert.equal(f.activity.at(-1).uncertain, null);
+  t.mock.timers.tick(4000);
+  await done;
+  assert.deepEqual(f.activity.at(-1).uncertain, play);
+  assert.equal(f.sent.length, 2); // Hello + PlayCard, no automatic retry.
+  f.reply('play_applied', play.command_id);
+  assert.equal(f.activity.at(-1).uncertain, null);
+});
+
+test('delivery, cancellation and untracked requests leave no stale waiting hints', async t => {
+  const hints = [];
+  const f = await fixture(t, null, null, { onWaiting: e => hints.push(e) });
+  const a = f.session.command('EndTurn');
+  const result = f.session.request(a);
+  f.reply('business_rejected', a.command_id);
+  await result;
+  const silent = assert.rejects(f.session.request(f.session.command('SetReady'), false));
+  t.mock.timers.tick(3100);
+  const cancelled = assert.rejects(f.session.request(f.session.command('PlayCard')));
+  f.session.disconnect();
+  t.mock.timers.tick(8000);
+  await Promise.all([silent, cancelled]);
+  assert.deepEqual(hints, []);
+});
+
+test('connection events share a trace ID, end at HelloAck and ignore old failures', async t => {
+  const events = [], traces = [];
+  const f = await fixture(t, e => traces.push(e), null, {
+    onConnectionEvent(e) { events.push(e); throw new Error('observer failed'); },
+  });
+  const old = f.events();
+  assert.deepEqual(events.map(e => e.node), ['connection_start', 'connection_ready']);
+  assert.equal(events[0].trace_id, traces[0].connection_trace_id);
+  assert.equal(events[1].trace_id, events[0].trace_id);
+  assert.notEqual(events[1].event_id, events[0].event_id);
+  const failed = assert.rejects(f.session.connect(), /超时/);
+  await new Promise(setImmediate);
+  old.onStatus({ state: 'failed', reason: 'hostname' });
+  old.onClose();
+  assert.equal(events.length, 3);
+  assert.notEqual(events[0].trace_id, events[2].trace_id);
+  t.mock.timers.tick(5000);
+  await failed;
+  assert.equal(events[3].node, 'connection_failed');
+  assert.equal(events[3].code, 'timeout');
+  const aborted = assert.rejects(f.session.connect());
+  await new Promise(setImmediate);
+  f.events().onStatus({ state: 'failed', reason: 'certificate' });
+  f.events().onClose();
+  await aborted;
+  assert.equal(events.at(-1).code, 'transport_error');
+  assert.deepEqual(events.map(e => e.sequence), [0, 1, 0, 1, 0, 1]);
+  assert.ok(events.every(e => matches(load('connection-event.schema.json'), e)));
 });

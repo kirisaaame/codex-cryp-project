@@ -1,6 +1,6 @@
 use crate::frame::{self, LIMIT};
 use anyhow::{Result, bail, ensure};
-use sgl_protocol::{self as protocol, Action, Body, Reply, Request, Uuid};
+use sgl_protocol::{self as protocol, Action, Body, Reply, Request, TeachingEvent, Uuid, WebBody};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -53,7 +53,10 @@ enum Phase {
     Failed,
 }
 
-type Outgoing = (Option<Uuid>, Body);
+enum Outgoing {
+    Game(Option<Uuid>, Body),
+    Web(Uuid, WebBody),
+}
 struct Outbox {
     output: mpsc::Sender<Outgoing>,
     phase: watch::Sender<Phase>,
@@ -89,24 +92,26 @@ impl Peer {
     /// Atomic with respect to fatal replies and close. Success means queued only.
     pub fn send(&self, command_id: Option<Uuid>, body: Body) -> Result<(), SendError> {
         let fatal = matches!(body, Body::ProtocolError { fatal: true, .. });
-        self.enqueue(command_id, body, fatal)
+        self.enqueue(Outgoing::Game(command_id, body), fatal)
+    }
+
+    /// Web controls share the bounded FIFO but do not consume v1 message_seq.
+    pub fn send_web(&self, command_id: Uuid, body: WebBody) -> Result<(), SendError> {
+        self.enqueue(Outgoing::Web(command_id, body), false)
     }
 
     /// Queue the final receipt (e.g. after LeaveRoom) and seal all peer handles.
     pub fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> Result<(), SendError> {
-        self.enqueue(command_id, body, true)
+        self.enqueue(Outgoing::Game(command_id, body), true)
     }
 
-    fn enqueue(&self, command_id: Option<Uuid>, body: Body, finish: bool) -> Result<(), SendError> {
+    fn enqueue(&self, item: Outgoing, finish: bool) -> Result<(), SendError> {
         let mut slot = self.outbox.lock().unwrap();
         let outbox = slot.as_ref().ok_or(SendError::Closed)?;
-        let result = outbox
-            .output
-            .try_send((command_id, body))
-            .map_err(|e| match e {
-                mpsc::error::TrySendError::Full(_) => SendError::Full,
-                mpsc::error::TrySendError::Closed(_) => SendError::Closed,
-            });
+        let result = outbox.output.try_send(item).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => SendError::Full,
+            mpsc::error::TrySendError::Closed(_) => SendError::Closed,
+        });
         if finish || result.is_err() {
             let outbox = slot.take().unwrap();
             outbox.phase.send_replace(if result.is_ok() {
@@ -149,14 +154,20 @@ fn decode_error(fault: &protocol::Fault, consecutive: u8) -> Body {
     }
     // No trusted room context exists at this point. Only correlate a command
     // if the strict decoder recovered its unambiguous UUID.
-    let events = fault.id.map(|id| {
-        serde_json::json!({
-            "event_id": Uuid::new_v4(), "trace_id": id, "command_id": id,
-            "source": "server_runtime", "producer": "server", "sequence": 0,
-            "node": "decode", "outcome": "rejected", "code": fault.code,
-            "explanation_key": "decode.rejected", "evidence_ref": null,
-            "room_id": null, "battle_id": null
-        })
+    let events = fault.id.map(|id| TeachingEvent {
+        event_id: Uuid::new_v4(),
+        trace_id: id,
+        command_id: Some(id),
+        source: "server_runtime".into(),
+        producer: "server".into(),
+        sequence: 0,
+        node: "decode".into(),
+        outcome: "rejected".into(),
+        code: Some(fault.code.into()),
+        explanation_key: "decode.rejected".into(),
+        evidence_ref: None,
+        room_id: None,
+        battle_id: None,
     });
     Body::ProtocolError {
         code: fault.code,
@@ -322,6 +333,7 @@ async fn write_loop(
     session: u64,
 ) -> Result<()> {
     let mut seq = 0;
+    let mut game_seq = 0;
     loop {
         // STOP_SENDING must end even a joined session with no pending writes.
         let next = tokio::select! {
@@ -329,22 +341,41 @@ async fn write_loop(
             err = tx.stopped() => return Err(err.into()),
             item = output.recv() => item,
         };
-        let Some((command_id, body)) = next else {
+        let Some(item) = next else {
             break;
         };
+        // seq indexes local write observations, including web controls.
         seq += 1;
-        let (code, fatal) = match body {
-            Body::HelloAck { .. } => ("HelloAck", false),
-            Body::ProtocolError { code, fatal, .. } => (code, fatal),
+        let (command_id, code, fatal, text) = match item {
+            Outgoing::Game(id, body) => {
+                game_seq += 1;
+                let (code, fatal) = match &body {
+                    Body::HelloAck { .. } => ("HelloAck", false),
+                    Body::ProtocolError { code, fatal, .. } => (*code, *fatal),
+                    Body::JoinRoomResult(_) => ("JoinRoomResult", false),
+                    Body::CommandResult(_) => ("CommandResult", false),
+                    Body::StateUpdate(_) => ("StateUpdate", false),
+                    Body::RoomClosed(_) => ("RoomClosed", false),
+                    Body::LeaveRoomResult(_) => ("LeaveRoomResult", false),
+                };
+                let reply = Reply {
+                    protocol_version: 1,
+                    server_instance_id: instance,
+                    message_seq: game_seq,
+                    command_id: id,
+                    body,
+                };
+                (id, code, fatal, protocol::encode(&reply))
+            }
+            Outgoing::Web(id, body) => {
+                let name = match &body {
+                    WebBody::ControlResult(_) => "ControlResult",
+                    WebBody::CertificateResult(_) => "CertificateResult",
+                };
+                (Some(id), name, false, protocol::encode_web(id, &body))
+            }
         };
-        let reply = Reply {
-            protocol_version: 1,
-            server_instance_id: instance,
-            message_seq: seq,
-            command_id,
-            body,
-        };
-        let text = protocol::encode(&reply).ok_or_else(|| anyhow::anyhow!("invalid reply"))?;
+        let text = text.ok_or_else(|| anyhow::anyhow!("invalid reply"))?;
         println!(
             "session={session} event=queued seq={seq} code={code} fatal={fatal} id={}",
             command_id.map_or_else(|| "null".into(), |id| id.to_string())

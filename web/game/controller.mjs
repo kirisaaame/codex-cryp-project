@@ -6,8 +6,10 @@ import { openWebSocket, transportName } from '../transport/websocket.mjs';
 import { beginTrace, finishTrace, markUnconfirmed, resetPlayer, exportEvents } from '../visualization/player.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
+const waitingText = '正在等待服务端确认操作…';
 const session = createSession(openWebSocket, {
   onMessage,
+  onWaiting() { notice(waitingText); },
   onActivity(busy, uncertain) {
     state.busy = busy;
     state.uncertain = uncertain;
@@ -83,6 +85,7 @@ function onMessage(m, command) {
     }
     else if (command?.type === 'PlayCard') notice('出牌已确认。战斗状态来自权威服务端。', 'success');
     else if (command?.type === 'EndTurn') notice('已结束本回合，等待队友或敌方结算。');
+    else if ($('#notice-text').textContent === waitingText) notice('操作已确认。', 'success');
     if (m.type === 'ProtocolError' && !m.payload.fatal && state.snapshot && command?.type === 'PlayCard') {
       request(buildCommand('SyncState'), { track: false }).catch(() => {});
     }
