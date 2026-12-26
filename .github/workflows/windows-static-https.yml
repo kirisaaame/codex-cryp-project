@@ -1,0 +1,52 @@
+name: Windows static HTTPS
+
+on:
+  push:
+    branches: [codex/a-protocol]
+    paths:
+      - .github/workflows/windows-static-https.yml
+      - tests/static-https.mjs
+      - server/assets.mjs
+      - server/loopback-https.mjs
+      - server/security/quic-certs.mjs
+      - server/static.mjs
+      - prototypes/quic-echo/static.test.mjs
+      - prototypes/quic-echo/serve.mjs
+      - prototypes/quic-echo/public/**
+      - web/**
+      - protocol/**
+      - shared/**
+      - package*.json
+
+permissions:
+  contents: read
+
+jobs:
+  static-https:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - name: Generate and verify the project certificate
+        id: cert
+        run: |
+          node --version
+          openssl version
+          node server/security/quic-certs.mjs | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          openssl verify -CAfile local-data/certs/quic/ca.pem -verify_hostname localhost -purpose sslserver local-data/certs/quic/server.pem
+      - name: Match the leaf certificate on both loopbacks
+        run: node tests/static-https.mjs
+      - name: Run the original static HTTPS tests
+        if: ${{ !cancelled() && steps.cert.outcome == 'success' }}
+        run: node --test prototypes/quic-echo/static.test.mjs
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Node regression tests
+        run: npm test
