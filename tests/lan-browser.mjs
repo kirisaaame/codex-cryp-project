@@ -52,6 +52,10 @@ try {
       await peer.click('#ready-player');
       await host.click('#start-battle');
       for (const p of [host, peer]) await expect(p.locator('#phase-pill')).toHaveText('玩家行动');
+      for (const page of [host, peer]) {
+        await expect(page.locator('#connection-mode')).toHaveText('局域网 WSS · TLS 1.3');
+        await expect(page.locator('#connection-status')).toHaveText('连接就绪');
+      }
       assert.equal(app.game.rooms.size, 1);
       const room = () => [...app.game.rooms.values()][0];
       const cards = page => page.locator('[data-card]').evaluateAll(els => els.map(e => e.dataset.card));
