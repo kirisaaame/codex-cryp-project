@@ -34,7 +34,7 @@ cargo test -p sgl-transport --locked --lib -- --include-ignored --nocapture
 
 - 输入队列 64，输出队列 128。每秒 20 帧，突发 40。超过令牌额度的帧直接返回 `RATE_LIMITED`，不解码或投递。持续超限 5 秒关闭。
 - `SendError::Full` 表示输出队列已满，触发该连接终止。`SendError::Closed` 表示已关闭或正在收尾。不要转投其他连接。编码失败或写超时也终止连接。致命回执入队后拒绝后续投递，正常情况下排空后发送 FIN。
-- [类型化回复](../sgl-protocol/src/replies.rs)覆盖 7 类游戏回复和 2 类 Web 控制回复。主动推送使用 `None`，同步状态回复仍需原请求编号。当前 `NoRooms` 仅模拟处理器，见[真实房间接入步骤](../../docs/15-B模块S3阶段交接文档.md)。
+- [类型化回复](../sgl-protocol/src/replies.rs)覆盖 7 类游戏回复和 2 类 Web 控制回复。主动推送使用 `None`，同步状态回复仍需原请求编号。当前 `NoRooms` 仅模拟处理器，见[真实房间接入步骤](../../docs/progress/A-12-S5接口联调.md)。
 
 ## 生命周期
 
