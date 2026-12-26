@@ -1,31 +1,4 @@
-// JSON.parse alone silently accepts duplicate object keys. Check tokens separately.
-export function parseStrict(text) {
-  if (text.length > 65536 || new TextEncoder().encode(text).byteLength > 65536) throw new Error('FRAME_TOO_LARGE');
-  const value = JSON.parse(text);
-  const stack = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '"') {
-      const start = i;
-      for (i++; i < text.length; i++) {
-        if (text[i] === '\\') i++;
-        else if (text[i] === '"') break;
-      }
-      let after = i + 1;
-      while (/\s/.test(text[after] ?? '') && after < text.length) after++;
-      if (text[after] === ':') {
-        const keys = stack.at(-1);
-        const key = JSON.parse(text.slice(start, i + 1));
-        if (!(keys instanceof Set) || keys.has(key)) throw new Error('MALFORMED_MESSAGE');
-        keys.add(key);
-      }
-    } else if (ch === '{' || ch === '[') {
-      stack.push(ch === '{' ? new Set() : null);
-      if (stack.length > 16) throw new Error('MALFORMED_MESSAGE');
-    } else if (ch === '}' || ch === ']') stack.pop();
-  }
-  return value;
-}
+export { parseStrict } from './strict.mjs';
 
 // Small read-only interpreter for the bundled JSON Schema subset. No eval/network refs.
 export function matches(schema, value, root = schema) {

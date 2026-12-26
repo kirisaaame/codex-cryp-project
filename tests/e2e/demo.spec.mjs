@@ -15,6 +15,32 @@ test('AI cooperative battle reaches victory and restarts without browser errors'
   await page.screenshot({ path: 'artifacts/screenshots/victory.png', fullPage: true });
   await page.locator('#restart-battle').click(); await expect(page.locator('#phase-pill')).toHaveText('玩家行动'); await expect(page.locator('#enemy-hp-label')).toHaveText('60 / 60'); expect(errors).toEqual([]);
 });
+test('late QuickStart receipt keeps the real game connected and playable', async ({ page }) => {
+  let release, connections = 0;
+  const pushes = [];
+  const held = new Promise(resolve => { release = resolve; });
+  await page.routeWebSocket('**/socket', socket => {
+    connections++;
+    const server = socket.connectToServer();
+    server.onMessage(async data => {
+      const message = JSON.parse(data);
+      if (message.type === 'ControlResult') await held;
+      else if (message.type !== 'HelloAck') pushes.push([message.type, message.command_id]);
+      socket.send(data);
+    });
+  });
+  await page.goto('/');
+  await page.locator('#quick-start').click();
+  await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
+  await expect(page.locator('#notice-text')).toHaveText('请求确认超时。', { timeout: 10000 });
+  expect(pushes.length).toBeGreaterThan(0);
+  for (const push of pushes) expect(push).toEqual(['StateUpdate', null]);
+  release();
+  await expect(page.locator('#peer-name')).toContainText('SERVER BOT');
+  await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
+  expect(await playOne(page)).toBe(true);
+  expect(connections).toBe(1);
+});
 test('two browser windows join, ready and synchronize; closing peer aborts battle', async ({ page, context }) => {
   await page.goto('/'); await page.locator('#room-button').click(); await page.locator('#player-name').fill('玩家甲');
   await page.locator('#room-form button[type=submit]').click(); await expect(page.locator('#phase-pill')).toHaveText('等待准备');

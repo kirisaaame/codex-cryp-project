@@ -1,0 +1,29 @@
+:root { color-scheme: dark; background: #11181c; color: #e1e7e5; font: 15px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif }
+main { max-width: 660px; margin: 5vh auto; padding: 0 16px }
+header, h2, form { display: flex; align-items: center; gap: 12px }
+header { padding-bottom: 20px; border-bottom: 1px solid #344342; font-size: 18px; font-weight: 600 }
+small { margin-left: auto; font-size: 13px; font-weight: 400 }
+p, footer, small, th { color: #a0b3b4 }
+h1 { font-size: 28px; margin: 30px 0 4px }
+h2 { font-size: 17px; margin: 30px 0 10px }
+p { margin: 0 }
+section { background: #18252a; border: 1px solid #344342; border-radius: 8px; padding: 22px; margin-top: 22px }
+code, [data-state=ok] { color: #9bcebf }
+[data-state=error] { color: #f2ab94 }
+form { align-items: end; margin: 20px 0 14px }
+label { flex: 1; min-width: 0 }
+input, button { box-sizing: border-box; height: 44px; padding: 0 16px; border-radius: 5px; font: inherit }
+input { display: block; margin-top: 6px; width: 100%; border: 1px solid #455c59; background: #11181c }
+button { background: #ceb37b; color: #11181c; border: none; font-weight: 600; cursor: pointer }
+button:hover { background: #e2c78d }
+button:disabled { opacity: .6; cursor: wait }
+table { width: 100%; text-align: left; border-collapse: collapse; font-variant-numeric: tabular-nums }
+th, td { padding: 10px 2px; border-bottom: 1px solid #344342; font-weight: normal }
+th:last-child, td:last-child { text-align: right }
+footer, #status { font-size: 13px; margin-top: 14px; overflow-wrap: anywhere }
+@media(max-width: 500px) {
+  main { padding: 0 6px; margin: 22px auto }
+  section { padding: 14px }
+  table, code, small { font-size: 12px }
+  input, button { padding: 0 8px }
+}
