@@ -54,6 +54,14 @@
     <aside class="flow-panel" id="flow-panel">
       <div class="flow-heading"><span class="eyebrow">UNDER THE HOOD</span><h2>通信与校验 <span data-icon="activity"></span></h2><p>点击节点，查看原理和本次结果。</p></div>
       <div class="flow-legend"><span><i class="runtime-dot"></i>运行时事件</span><span><i class="teaching-dot"></i>教学示意</span></div>
+      <section class="connection-panel" id="connection-panel" aria-label="本次连接轨迹">
+        <div class="connection-head"><span class="eyebrow">THIS CONNECTION</span><span class="connection-mode" id="connection-mode">尚未连接</span></div>
+        <div class="trace-summary"><span id="connection-status" data-tone="idle">尚未连接</span><span class="trace-id" id="connection-trace-id">CONN —</span></div>
+        <div class="connection-nodes" id="connection-nodes"></div>
+        <p class="connection-summary" id="connection-summary"></p>
+        <section class="connection-explanation" id="connection-explanation" aria-label="连接节点说明" aria-live="polite"></section>
+      </section>
+      <div class="trace-head"><span class="eyebrow">THIS PLAY</span><span>这次出牌</span></div>
       <div class="trace-summary"><span id="trace-status">等待玩家操作</span><span class="trace-id" id="trace-id">TRACE —</span></div>
       <div class="flow-nodes" id="flow-nodes"></div>
       <div class="animation-controls"><button class="icon-button" id="pause-animation" aria-label="暂停动画" data-icon="pause"></button><button class="icon-button" id="replay-animation" aria-label="重播当前轨迹" data-icon="repeat"></button><span class="animation-track"><i id="animation-progress"></i></span><select id="animation-speed" aria-label="动画速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>

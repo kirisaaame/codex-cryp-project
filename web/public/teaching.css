@@ -12,3 +12,44 @@
 }
 #lesson-topics button[aria-pressed="true"] { background: #d9c297; border-color: #d9c297; color: #142323; }
 #lesson-topics button:focus-visible, .flow-node:focus-visible { outline: 2px solid #d9c297; outline-offset: 2px; }
+
+/* “本次连接”轨迹：与出牌轨迹分开，复用同一套节点语法 */
+.connection-panel { border: 1px solid #344740; border-radius: 6px; padding: 12px 12px 10px; margin: 0 0 16px; background: #172428; }
+.connection-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.connection-head .eyebrow { color: #789791; font-size: 8px; letter-spacing: 1.9px; }
+.connection-mode { font-size: 8px; color: #b8c9bd; border: 1px solid #3f5550; border-radius: 99px; padding: 2px 7px; white-space: nowrap; }
+.connection-panel .trace-summary { padding: 10px 0 8px; margin: 0 0 8px; }
+#connection-status[data-tone="passed"] { color: #aac59f; }
+#connection-status[data-tone="rejected"] { color: #e0aa91; }
+#connection-status[data-tone="pending"] { color: #d9c297; }
+#connection-status[data-tone="closed"] { color: #8ea6a0; }
+.conn-node { position: relative; display: flex; width: 100%; gap: 10px; background: transparent; border: 0; text-align: left; color: #748b88; align-items: center; padding: 0 0 12px; min-height: 42px; cursor: pointer; font: inherit; }
+.conn-node:after { content: ''; width: 1px; position: absolute; background: #344440; top: 25px; bottom: 2px; left: 13px; }
+.conn-node:last-child:after { display: none; }
+.conn-node:last-child { padding-bottom: 2px; min-height: 36px; }
+.conn-node.teaching:after { background: repeating-linear-gradient(to bottom, #6f6550 0 3px, transparent 3px 6px); }
+.conn-node>span:nth-child(2) { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.conn-node.teaching .node-icon { border-style: dashed; border-color: #73633f; color: #bda16b; background: #2b2c2355; }
+.conn-node.teaching .node-source { color: #9e895b; }
+.conn-node.passed { color: #c7d7c7; }
+.conn-node.passed .node-icon { border-color: #60806b; color: #c0d7bb; background: #2a3e32; }
+.conn-node.passed .node-state { color: #aac59f; }
+.conn-node.rejected { color: #e0aa91; }
+.conn-node.rejected .node-icon { border-color: #9e6b58; color: #e5ae90; background: #482f28; }
+.conn-node.rejected .node-state { color: #e0aa91; }
+.conn-node.entered .node-icon { border-color: #5b7169; color: #c0d7bb; }
+.conn-node.active .node-icon { outline: 2px solid #9fbea733; outline-offset: 3px; }
+.conn-node:hover .node-title { color: #d3ddce; }
+.conn-node[aria-pressed="true"] .node-title { color: #edf5e5; text-decoration: underline; text-underline-offset: 4px; }
+.conn-node .node-source { overflow-wrap: anywhere; font-size: 9px; line-height: 1.35; }
+.conn-node .node-title { font-size: 11px; }
+.conn-node .node-state { flex-shrink: 0; }
+.conn-node:focus-visible { outline: 2px solid #d9c297; outline-offset: 2px; }
+.connection-summary { margin: 4px 0 0; color: #8fa79c; font-size: 9px; line-height: 1.7; }
+.connection-explanation { border: 1px solid #344740; border-radius: 5px; padding: 10px 11px; margin-top: 9px; background: #1b2b27; }
+.connection-explanation .eyebrow { letter-spacing: .3px; font-size: 10px; color: #b6c8b3; }
+.connection-explanation p { color: #bdd0c4; font-size: 10px; line-height: 1.75; margin-top: 6px; }
+.connection-explanation .connection-observation { color: #e2cca1; border-top: 1px solid #38504a; padding-top: 6px; }
+.trace-head { display: flex; align-items: baseline; justify-content: space-between; margin: 2px 0 0; }
+.trace-head .eyebrow { color: #789791; font-size: 8px; letter-spacing: 1.9px; }
+.trace-head span:last-child { font-size: 10px; color: #adbfac; }

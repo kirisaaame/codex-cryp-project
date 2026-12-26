@@ -4,6 +4,7 @@ import { renderGame, state } from '/game/view.mjs';
 import { initGame } from '/game/controller.mjs';
 import { resetPlayer } from '/visualization/player.mjs';
 import { transportName } from '/transport/websocket.mjs';
+import { setConnectionMode } from '/visualization/connection.mjs';
 
 initGame();
 applySettings();
@@ -17,6 +18,7 @@ if (transportName === 'wss') {
 fetch('/api/health').then(r => r.json()).then(h => {
   if (h.mode === 'lan') {
     state.lan = true;
+    setConnectionMode('lan');
     $('#transport-tag').innerHTML = '<i></i> 局域网 WSS · TLS 1.3';
     $('.game-footer span:last-child').textContent = '局域网联机 / 每房间 2 人';
     $('.local-note span').innerHTML = '局域网实验<small>点击右侧节点查看通信过程</small>';
