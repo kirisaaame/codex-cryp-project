@@ -7,6 +7,9 @@
     "room_id": "23cc5fca-d6b4-4ca1-b5d7-fd8c0a189b7b",
     "revision": 5,
     "lobby_generation": 1,
+    "host_player_id": "bca4da9e-d957-4165-9345-4380675860df",
+    "scenario": "normal",
+    "experiment_run_id": null,
     "phase": "PlayerPhase",
     "round": 1,
     "battle_id": "0bfcf1da-3eee-4771-95e6-2a1caaa23ecb",
@@ -18,6 +21,18 @@
       "block": 0,
       "intent_damage": 6
     },
+    "log": [
+      {
+        "event_id": "e2f757ea-e5df-4641-8161-4aac9cec461b",
+        "trace_id": "eb61530a-1370-46e1-b497-92cc228aafbb",
+        "revision": 5,
+        "kind": "round_started",
+        "actor_id": null,
+        "target_id": null,
+        "card_definition_id": null,
+        "amount": null
+      }
+    ],
     "players": [
       {
         "player_id": "bca4da9e-d957-4165-9345-4380675860df",
@@ -54,6 +69,24 @@
           }
         ],
         "hand_count": 5,
+        "draw": [
+          {
+            "card_instance_id": "17fc1b16-8c2d-477d-9d49-f2b863dd96b7",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "561edd7e-898e-46c5-bed9-a9607158cd3f",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "509b84aa-3fca-4c01-acd7-d56cd9f9d1db",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "6adf7992-937a-4bc9-9a77-e29439406ce3",
+            "definition_id": "iron_guard"
+          }
+        ],
         "draw_count": 4,
         "discard": []
       },
@@ -92,6 +125,24 @@
           }
         ],
         "hand_count": 5,
+        "draw": [
+          {
+            "card_instance_id": "6f55864a-1482-4121-8938-680cd6ed03fb",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "43e29cee-4cb5-4f75-be5f-4a50a0b1996f",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "3c9dac86-fc44-4a2d-bcb7-35a80e859ce7",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "884af51a-f56f-41b1-a491-4f5cbd6aa30b",
+            "definition_id": "iron_guard"
+          }
+        ],
         "draw_count": 4,
         "discard": []
       }

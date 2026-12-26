@@ -37,14 +37,16 @@ export const STATES = {
 
 export const capture = room => ({
   room_id: room.room_id, revision: room.revision, lobby_generation: room.lobby_generation,
+  host_player_id: room.host_player_id, scenario: room.scenario, experiment_run_id: room.experiment_run_id,
   phase: room.phase, round: room.round, battle_id: room.battle_id,
   enemy: room.enemy ? { ...room.enemy } : null,
+  log: room.log.map(l => ({ ...l })),
   players: room.players.map(p => ({
     player_id: p.player_id, seat: p.seat, display_name: p.display_name, ready: p.ready,
     connected: p.connected, bot: Boolean(p.bot), hp: p.hp, max_hp: p.max_hp, energy: p.energy,
     block: p.block, ended_turn: p.ended_turn,
     hand: p.hand.map(cardRef), hand_count: p.hand.length,
-    draw_count: p.draw.length, discard: p.discard.map(cardRef),
+    draw: p.draw.map(cardRef), draw_count: p.draw.length, discard: p.discard.map(cardRef),
   })),
 });
 

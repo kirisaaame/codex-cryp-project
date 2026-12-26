@@ -7,6 +7,9 @@
     "room_id": "60fdb7e7-3626-441a-b86d-94b18887065c",
     "revision": 5,
     "lobby_generation": 1,
+    "host_player_id": "96ceee0b-96dc-4bee-82df-427513acf150",
+    "scenario": "normal",
+    "experiment_run_id": null,
     "phase": "PlayerPhase",
     "round": 1,
     "battle_id": "0baed237-0370-4a2a-be4c-b381fd7276ec",
@@ -18,6 +21,18 @@
       "block": 0,
       "intent_damage": 6
     },
+    "log": [
+      {
+        "event_id": "d3211087-bee1-443a-889c-9651fe2fdb7c",
+        "trace_id": "d1ab7827-efd2-475a-9a38-7ef1796a6b9c",
+        "revision": 5,
+        "kind": "round_started",
+        "actor_id": null,
+        "target_id": null,
+        "card_definition_id": null,
+        "amount": null
+      }
+    ],
     "players": [
       {
         "player_id": "96ceee0b-96dc-4bee-82df-427513acf150",
@@ -33,6 +48,12 @@
         "ended_turn": false,
         "hand": [],
         "hand_count": 0,
+        "draw": [
+          {
+            "card_instance_id": "e01c6973-3c1f-4036-961f-1a1d0d3fd4d8",
+            "definition_id": "iron_guard"
+          }
+        ],
         "draw_count": 1,
         "discard": [
           {
@@ -104,6 +125,24 @@
           }
         ],
         "hand_count": 5,
+        "draw": [
+          {
+            "card_instance_id": "18794683-af7a-4a06-b65e-c9ad757f1f28",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "4596768b-4be1-4a6e-b5a6-5ef505a463d0",
+            "definition_id": "spark_strike"
+          },
+          {
+            "card_instance_id": "1e5af99b-66a4-423e-89fa-a4852cb34c20",
+            "definition_id": "iron_guard"
+          },
+          {
+            "card_instance_id": "60fe90ff-c008-4a52-ac41-8589e1585154",
+            "definition_id": "field_mend"
+          }
+        ],
         "draw_count": 4,
         "discard": []
       }
