@@ -4,6 +4,7 @@ import { beep, openSettings, restoreSettings } from '/settings.mjs';
 import { createSession } from '../transport/session.mjs';
 import { openWebSocket, transportName } from '../transport/websocket.mjs';
 import { beginTrace, finishTrace, markUnconfirmed, resetPlayer, exportEvents } from '../visualization/player.mjs';
+import { beginConnection, connectionReady, connectionFailed, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
 const session = createSession(openWebSocket, {
@@ -15,6 +16,7 @@ const session = createSession(openWebSocket, {
   },
   onClose() {
     state.connected = false;
+    connectionClosed();
     renderGame();
     notice('连接已断开，请重新开始。', 'error');
   },
@@ -39,6 +41,7 @@ async function request(command, { trace, certificate = false, track = true } = {
 
 function disconnect() {
   state.connected = false;
+  connectionClosed();
   session.disconnect();
 }
 
@@ -49,7 +52,14 @@ async function connect() {
   });
   resetPlayer();
   renderGame();
-  await session.connect();
+  const connectionId = beginConnection(transportName);
+  try {
+    await session.connect();
+    connectionReady({}, connectionId);
+  } catch (error) {
+    connectionFailed(error, connectionId);
+    throw error;
+  }
 }
 
 function acceptSnapshot(s) {
