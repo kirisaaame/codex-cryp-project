@@ -55,16 +55,18 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 ## 5. 实际验证记录
 
-A 分支 [7ca3170](https://github.com/kirisaaame/codex-cryp-project/commit/7ca3170824af166d89fa1106777c539bf43da66d)，Windows，Node.js 24.15.0，OpenSSL 3.0.16，Playwright 1.56.1，Rust 1.100.1。Chrome 用于本机回归，Firefox 用于局域网和 QUIC 原型。
+2026-12-26，A 分支 [6c52a79](https://github.com/kirisaaame/codex-cryp-project/commit/6c52a791ab2d5c62c404b57529ce4043f62193e3)。本轮整合 B `bd6501f`、C `b16e40c` 和 D `0642de3`。Windows 使用 Node.js 24.15.0、OpenSSL 3.0.16、Playwright 1.56.1、Rust 1.100.1。Chrome 用于本机回归，Firefox 用于局域网和 QUIC 原型。
 
 | 检查 | 结果 | 范围 |
 |---|---|---|
-| `npm test` | 123/123 | 规则、协议、投影、回执时序、连接事件和局域网访问控制 |
-| `npm run test:e2e` | 14/14 | 本机对局、教学实验、回放、移动布局与设置 |
+| `npm test` | 123/123 | 规则、固定数据、协议、回执、连接事件与局域网访问控制 |
+| `npm run test:e2e` | 21/21 | 原有 14 项、D 的 6 项连接测试及 A 的[连续开局联调](../tests/e2e/session-integration.spec.mjs)。首次 Hello 未收到回复时再次开局，导出只含新连接的一组开始、就绪事件 |
 | `npm run test:traces` | 4/4 | [四个场景、五条轨迹](../tests/baseline/web-traces.json)与基线一致 |
-| `npm run test:lan -- <IPv4>` | 同机通过 | 两个 Firefox 进程通过 WSS 入房、出牌并同步至第 2 回合。错误邀请和缺失凭据均被拒绝，断线后对局中止 |
-| `cargo test --locked --workspace` 及追加 `-- --ignored` 的长时测试 | 22 + 2 通过 | Rust 编码、双视角快照、Web 控制与游戏回执穿插、连接回收。格式和 Clippy 检查通过 |
-| [原型脚本](../prototypes/quic-echo/README.md) | 通过 | `verify-s3.mjs --static`、`verify-traces.mjs` 的 4 份样例、`verify-dual.mjs` 的 42 次尝试。双客户端使用模拟处理器，正常和重复出牌样例来自 WS |
-| `node --test prototypes/quic-echo/static.test.mjs` | 0/3，待复测 | 本机 Node HTTPS 证书链验证报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。Firefox 直连的通过结果不能覆盖这 3 项 |
+| `npm run test:lan -- <IPv4>` | 同机通过 | 无网关的主机专用网卡，两个 Firefox 进程经 WSS 入房，双方连接标签正确，各出一张牌后同步至第 2 回合。错误邀请和缺失凭据被拒绝，断线后对局中止 |
+| `cargo test --locked --offline --workspace` 及追加 `-- --ignored` 的长时测试 | 31 + 2 通过 | 领域 9 项、协议 7 项、传输 15 项，另测长连接和静默超时 |
+| `cargo fmt --all -- --check`、`cargo clippy --locked --offline --workspace --lib --bins -- -D warnings` | 通过 | 严格检查覆盖库和可执行程序 |
+| `cargo clippy --locked --offline --workspace --all-targets -- -D warnings` | 1 处未通过 | [C 的测试辅助函数](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089499031)有 8 个参数，超过默认上限 7。A 原版 `ced62af` 通过，C 原版可独立复现 |
+| `npm run quic:certs` 后运行 `node --test prototypes/quic-echo/static.test.mjs` | Ubuntu 3/3 | WSL Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13，开启证书校验。Windows 复审机曾因安全软件重新签发证书报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，见[补测记录](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089399529) |
+| [原型脚本](../prototypes/quic-echo/README.md) | 通过 | `verify-s3.mjs --static`、`verify-traces.mjs` 的 4 份样例、`verify-dual.mjs` 的 42 次尝试。双客户端使用 `NoRooms`，正常和重复出牌来自 WS 对照 |
 
-同机双房间补测通过。两进程共四条 WSS 连接，20 张手牌实例各不相同。第一间出牌和断线后，第二间版本与手牌不变，仍可出牌。两台物理电脑的同子网联机尚待组员[按步骤复验](../web/README.md#局域网联机)。QUIC 牌局按[实施计划](12-QUIC原型验证到最终落地过程计划.md)单独验收。
+同机另测两个并行房间。四条 WSS 连接的 20 张手牌实例各不相同。第一间出牌和断线后，第二间版本与手牌不变，仍能出牌。原端口重启后证书与凭据均轮换，使用新证书和旧凭据被拒绝，新邀请可用。两台实体电脑的[同子网验收](../web/README.md#局域网联机)仍待完成。

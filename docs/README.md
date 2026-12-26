@@ -4,19 +4,19 @@
 
 ## 当前做到哪一步
 
-以下对应组员 A 的 `codex/a-protocol` 分支，代码基线 [7ca3170](https://github.com/kirisaaame/codex-cryp-project/commit/7ca3170824af166d89fa1106777c539bf43da66d)。接手时先用 `git status -sb`、`git log -3 --oneline` 核对本地分支，再看 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2) 和关联 PR 的最新提交。A 已整合 B 的 `bd6501f`，本轮改动尚未合入 `main`。
+当前分支为 `codex/a-protocol`，代码基线 [6c52a79](https://github.com/kirisaaame/codex-cryp-project/commit/6c52a791ab2d5c62c404b57529ce4043f62193e3)。A 已整合 B 的传输原型、C 的 Rust 领域层和 D 的双轨迹，本轮尚未合入 `main`。接手时先用 `git status -sb`、`git log -3 --oneline` 核对本地版本，再看 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2) 和[回归记录](11-Web初版适配与验证.md#5-实际验证记录)。
 
 | 入口 | 已验证 | 尚待完成 |
 |---|---|---|
-| [本机游戏](../README.md) | Node.js + HTTP/WS，AI 和双窗口对局、右栏动画、重播与原样重发 | 正式接入 D 的连接摘要和出牌轨迹 |
+| [本机游戏](../README.md) | Node.js + HTTP/WS，AI 和双窗口对局、连接摘要和出牌轨迹、重播与原样重发 | 保留四场景作为 QUIC 页面回归对照 |
 | [局域网游戏](../web/README.md#局域网联机) | HTTPS/WSS，同机双进程通过私网网卡验证出牌、同步、断线中止和双房间隔离 | 同一子网两台实体电脑验收。本期不做互联网联机 |
-| [QUIC 原型](../prototypes/quic-echo/README.md) | Firefox 直连 Rust，完成 S1–S3 传输验证。A-04 补齐 Rust 回复编码，A-05 统一跨端字段、错误码与样例，A-06 明确[联调接口](15-B模块S3阶段交接文档.md) | `NoRooms` 只模拟房间。先验 S4 规则，再接 S5 房间、S6 页面和 S7 实验 |
+| [QUIC 原型](../prototypes/quic-echo/README.md) | Firefox 直连 Rust，完成 S1–S3 传输验证。A-04 补齐 Rust 回复编码，A-05 统一跨端字段、错误码与样例，A-06 明确[联调接口](15-B模块S3阶段交接文档.md) | `NoRooms` 只模拟房间。S4 领域测试已通过，仍需接 S5 房间、S6 页面和 S7 实验 |
 
 ## 接下来做什么
 
-1. **A** 组织局域网双机验收，跟进 [B、C、D 的待办](13-项目交接与四人分工.md)。只在自己的分支集成，合入主线前须经负责人确认。
-2. **可以并行**　B 补测静态 HTTPS 证书链。C 的同号事件隔离和 D 的连续开局修复已通过专项复测，仍需处理 B/C 的分支冲突和 A/D 的入口冲突。
-3. **等 C 的 S4 对照通过**　B、C 接入真实房间，先跑两客户端，再接 D 的页面。验收顺序见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
+1. A 组织两台实体电脑的局域网验收。详见[四人分工](13-项目交接与四人分工.md)。
+2. C 修复[领域测试辅助函数的 Clippy 报错](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089499031)，A 按新提交复核。静态 HTTPS 补测已通过。
+3. B、C 在 S5 接入真实房间，先验两个客户端，再接 D 的页面。按[实施计划](12-QUIC原型验证到最终落地过程计划.md)推进，合入主线前须经负责人确认。
 
 ## 容易漏掉的细节
 
