@@ -69,14 +69,17 @@ case 只允许 untrusted/hostname，不能传 host/port；同连接同一时刻�
 
 #### 静态 HTTPS 排查
 
-Windows 原版用例仍为 **0/3**。项目磁盘证书通过 OpenSSL 的用途、证书链及 `localhost` 主机名检查。但在本次 Windows 复测机上，IPv4 与 IPv6 实际收到的叶证书均由 Norton Web/Mail Shield 的 Untrusted Root 签发，和服务器加载的证书不同。Node 按项目 CA 拒绝连接，返回 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。错误发生在读取页面前。未改系统信任、安全软件设置或 TLS 校验条件。
+**2026-12-27，Windows 原版用例已在[托管环境](https://github.com/kirisaaame/codex-cryp-project/actions/runs/51983569306)通过 3/3。** A 在 `8a39876` 加入[回归工作流](../.github/workflows/windows-static-https.yml)。该提交只新增工作流，服务、证书生成器和[原版测试](../prototypes/quic-echo/static.test.mjs)与双机候选版 `c66f022` 相同。
 
-| 同一工作区、同一项目证书、Node.js 24.15.0 | 诊断结果 | 原版静态用例 |
+| 环境（Node.js 24.15.0） | 证书验证 | 原版静态测试 |
 |---|---|---|
-| Windows x64，OpenSSL 命令行 3.0.16 | 两个地址均为 `sameLeaf=false`、`sameIssuer=false`，退出码 1 | 0/3 |
-| WSL Ubuntu 24.04，OpenSSL 命令行 3.0.13 | 两个地址均为 `OK`，证书和签发者匹配，退出码 0 | 3/3 |
+| GitHub 托管 Windows Server 2025，OpenSSL 3.6.5 | 现场生成项目证书。IPv4、IPv6 都为 `OK`，两端叶证书与本次磁盘原件逐字节相同 | 3/3，另有 Node 124/124 |
+| 本机 Windows 11，OpenSSL 3.0.16 | 磁盘证书有效。两条 Node 回环连接都为 `sameLeaf=false`、`sameIssuer=false`，返回 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` | 0/3 |
+| 此前的 WSL Ubuntu 24.04，OpenSSL 3.0.13 | 读取与 Windows 11 相同的项目证书，两个地址都为 `OK` | 3/3 |
 
-在仓库根目录逐条执行。先确认 TCP 3000 空闲，不必另启 `start:static`。Windows 与 WSL 串行运行，若出现 `EADDRINUSE`，等待端口释放后再测。诊断失败也要单独执行原版测试，分别记录退出码。
+本机 Node 在读取页面前就拒绝连接。此前实测收到的证书由 Norton Web/Mail Shield 的 Untrusted Root 签发，与服务加载的证书不同。工作流在独立 Windows 系统中验证代码，无法更改这台电脑上的重签行为。若需要本机 Node 通过，需由设备管理员核对回环 HTTPS 检查策略，再按下列命令重测。没有关闭安全软件、修改系统信任或放宽 TLS 校验。
+
+**复测 Node**　先确认 TCP 3000 空闲。在仓库根目录逐条运行，无需另启服务。诊断失败时仍需单独执行原版测试，并分别记录退出码。若遇到 `EADDRINUSE`，等待端口释放后串行复测。
 
 ```sh
 npm run quic:certs
@@ -85,9 +88,17 @@ npm run check:static-tls
 node --test prototypes/quic-echo/static.test.mjs
 ```
 
-[诊断脚本](../tests/static-https.mjs)只连接 `127.0.0.1`、`::1`，校验名为 `localhost`。只有 TLS 验证通过且对端证书与磁盘原件一致，才会报告 `OK`。失败时匹配字段为 `null` 表示未取得证书，不能推断发生了替换。诊断不打印证书或指纹。只装有 Node 的环境可直接运行 `node tests/static-https.mjs`，前提是已有有效项目证书。
+[诊断脚本](../tests/static-https.mjs)连接 `127.0.0.1` 和 `::1`，校验名均为 `localhost`。只有 TLS 验证通过且对端证书与磁盘原件一致，才会报告 `OK`。失败时匹配字段为 `null` 表示未取得证书，不能据此推断发生了替换。
 
-**Windows 复验条件**　在能收到项目原证书的 Windows 环境按原命令取得两个 `OK` 和原版 3/3。若仍由本机安全软件重签，先由设备管理员核对回环 HTTPS 检查策略。WSL 与 Firefox 的结果单独记录，Windows 原生项继续保留。
+**复测浏览器**　A 在 `f551337` 增加[独立测试](../tests/static-firefox.mjs)。在具备 OpenSSL 的新副本中先执行 `npm ci` 和 `npm run lan:setup`，随后执行 `npm run test:static:firefox`。它自行启动和关闭真实静态服务，通过临时 Firefox 配置验证三项。本机 Windows 11、Firefox 142.0.1 实测 3/3。
+
+1. 未导入项目 CA 时访问 `localhost`，必须得到 `SEC_ERROR_UNKNOWN_ISSUER`。
+2. 只向临时浏览器配置导入项目 CA，核对 TLS 1.3、主机名、签发者和有效期。首页与验证页的响应正文必须与源码一致。
+3. 在信任项目 CA 的前提下，把 URL 主机名改成 IPv4 或 IPv6 回环地址，两者都必须得到 `SSL_ERROR_BAD_CERT_DOMAIN`。超时不计为通过。
+
+浏览器核对的是[连接信息](https://playwright.dev/docs/api/class-response#response-security-details)和页面内容，叶证书逐字节比对由 Node 诊断完成。浏览器结果单独报告，不能抵消本机 Node 的失败。
+
+在干净副本中首次生成证书和复用证书各通过 3/3。本轮本机还通过 Node 124/124、Chrome 23/23、QUIC 原型单测 11/11、S3 静态页面、QUIC 轨迹 4/4、S5 的 4 项 Node 对照和一轮双进程 WSS。同机结果不能代替 A-08，日志位于本机 `artifacts/a-win-https-c66f022/`。
 
 ### 2026-12-27 A-10 候选版
 

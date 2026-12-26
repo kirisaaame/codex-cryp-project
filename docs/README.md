@@ -9,11 +9,11 @@
 | 版本 | 可复验的内容 |
 |---|---|
 | `main` · [6045991](https://github.com/kirisaaame/codex-cryp-project/commit/6045991d46c12fed4bffb85a9e1447dbdf618a07) | 本机 Web 对局、连接与出牌双轨迹、S1–S3 [QUIC 传输原型](../prototypes/quic-echo/README.md)和 S4 [Rust 战斗规则](17-C部分交接说明.md) |
-| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/codex-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)及 B-14、S5 测试入口。草稿建立时为 `029195a`。A 在 `c2cf775` 补齐[依赖更新](10-外部依据与依赖核验.md#4-web-依赖复核)与[静态 HTTPS 诊断](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
+| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/codex-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)及 B-14、S5 测试入口。双机候选版为 `c66f022`。[Windows 回归](https://github.com/kirisaaame/codex-cryp-project/actions/runs/51983569306)已在 `8a39876` 通过。见[证书复测与本机限制](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
 
 ## 接下来做什么
 
-1. **A-08 双机验收。** D 已表示可以配合。A 已在 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8098040300) 提议两个时段，待 D 确认。两台实体电脑先核对同一候选提交和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)与[验收清单](06-程序测试与验收设计.md#62-局域网验收)实测。
+1. **A-08 双机验收。** [D 已回复](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8098718832)，15:00 无法参加。若到校验收，首选 12 月 27 日北京时间 20:00–20:40，待双方确认网络和时间。两台实体电脑先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 2. **S5 正式房间。** [A-12 联调脚本](progress/A-12-S5接口联调.md#5-a-的实测与复验)已通过 4 项 Node 对照。QUIC 原型用 `NoRooms`，[B-14](progress/B-14-连接身份回执与断线交接.md) 由测试程序代管座位和中止。A 已独立复测 [B-15](https://github.com/kirisaaame/codex-cryp-project/blob/61dc95b30e4ecaa62918fe9674ae2eda453e519c/docs/progress/B-15-S5真实房间联调计划.md) 的客户端工具，结果见[A 的复测记录](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8097855238)。待 C 提供正式处理器、B 接入客户端后，再执行 [16 项验收](progress/A-11-S5权威房间联调验收.md)。
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
