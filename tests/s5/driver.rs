@@ -8,23 +8,20 @@ use std::{path::Path, time::Duration};
 use tokio::sync::{mpsc, oneshot};
 
 pub enum Event {
-    Command(Peer, wire::Command),
+    Request(Peer, Request),
     Closed(ConnectionContext),
 }
 
 struct Bridge(mpsc::Sender<Event>, Trace);
 impl Handler for Bridge {
     fn handle(&self, peer: &Peer, request: Request) {
-        let Request::Game(command) = request else {
-            panic!("unexpected Web control")
-        };
         self.1.observe(
             peer.context(),
-            Some(command.command_id),
+            Some(request.id()),
             Observation::HandlerCalled,
         );
         self.0
-            .try_send(Event::Command(peer.clone(), command))
+            .try_send(Event::Request(peer.clone(), request))
             .expect("test queue");
     }
     fn disconnected(&self, ctx: ConnectionContext) {
@@ -63,15 +60,23 @@ impl Script {
             server,
         })
     }
-    pub async fn next(&mut self, c: &Client, id: Uuid) -> Result<(Peer, wire::Command)> {
-        let Some(Event::Command(peer, cmd)) = self.events.recv().await else {
+    pub async fn request(&mut self, c: &Client, id: Uuid) -> Result<(Peer, Request)> {
+        let Some(Event::Request(peer, req)) = self.events.recv().await else {
             anyhow::bail!("missing request")
         };
         ensure!(
-            peer.context() == c.context()
-                && cmd.command_id == id
-                && cmd.server_instance_id == Some(c.context().server_instance_id),
+            peer.context() == c.context() && req.id() == id,
             "wrong request source or ID"
+        );
+        Ok((peer, req))
+    }
+    pub async fn next(&mut self, c: &Client, id: Uuid) -> Result<(Peer, wire::Command)> {
+        let (peer, Request::Game(cmd)) = self.request(c, id).await? else {
+            anyhow::bail!("expected game request")
+        };
+        ensure!(
+            cmd.server_instance_id == Some(c.context().server_instance_id),
+            "wrong instance"
         );
         Ok((peer, cmd))
     }

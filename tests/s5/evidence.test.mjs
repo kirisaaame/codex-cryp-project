@@ -61,3 +61,32 @@ test('validate run, case, room, attempt, terminal events and observation gaps', 
     assert.equal(valid(corrupted), false);
   }
 });
+
+test('mixed FIFO preserves the last game sequence across Web replies and FIN', () => {
+  const rows = [
+    ['HelloAck', 1, 'Q1'], ['Disconnected'], ['HelloAck', 1, 'Q2'],
+    ['writing', 2, 'Q3'], ['StateUpdate', 3, 'Q3'],
+    ['writing', 3, 'Q4'], ['writing', 3, 'Q5'],
+    ['HandlerCalled', undefined, 'Q4'], ['HandlerCalled', undefined, 'Q5'], ['ControlResult', 3, 'Q4'],
+    ['StateUpdate', 4], ['LeaveRoomResult', 5, 'Q5'], ['Disconnected'], ['FIN', 5],
+  ].map(([event, seq, command], i) => ({
+    order: i + 1, connection: i < 2 ? 'C1' : 'C2', room: 'R1', event, seq, command,
+    attempt: command ? 1 : undefined,
+  }));
+  Object.assign(rows[9], { status: 'rejected', code: 'ALREADY_JOINED' });
+  rows[11].status = 'applied';
+  const valid = observations => checkCase({
+    run: 'r', case: 'isolation', mode: 'tools', formal: 'pending', observations,
+    unobserved: ['Enqueued', 'Dequeued', 'Decided', 'Cleaned'],
+  }, 'r', 'isolation');
+  assert.ok(valid(rows));
+  for (const change of [
+    r => { r[9].seq++; }, r => { r[10].seq++; }, r => { r[11].seq--; },
+    r => { r[7].command = 'Q5'; r[8].command = 'Q4'; },
+    r => { r[10].event = 'FIN'; }, r => r.pop(),
+  ]) {
+    const broken = structuredClone(rows);
+    change(broken);
+    assert.equal(valid(broken), false);
+  }
+});

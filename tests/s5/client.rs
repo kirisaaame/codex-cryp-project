@@ -123,12 +123,25 @@ impl Session {
         id: Option<Uuid>,
         discard: bool,
     ) -> Result<Value> {
-        let m = decode(text.context("early FIN")?)?;
-        ensure!(m["message_seq"] == self.seq + 1, "sequence gap");
-        ensure!(
-            m["server_instance_id"] == json!(self.ctx.server_instance_id),
-            "wrong instance"
-        );
+        let text = text.context("early FIN")?;
+        let web = kind == "ControlResult";
+        let m = if web {
+            ensure!(wire::valid_reply(text), "invalid control reply");
+            let m: Value = serde_json::from_str(text)?;
+            ensure!(
+                m["protocol_version"] == "web-demo/1" && m.get("message_seq").is_none(),
+                "expected unsequenced Web reply"
+            );
+            m
+        } else {
+            let m = decode(text)?;
+            ensure!(m["message_seq"] == self.seq + 1, "sequence gap");
+            ensure!(
+                m["server_instance_id"] == json!(self.ctx.server_instance_id),
+                "wrong instance"
+            );
+            m
+        };
         ensure!(
             m["type"] == kind && m["command_id"] == json!(id),
             "wrong reply type or ID"
@@ -197,7 +210,9 @@ impl Session {
                 self.pending.remove(&id);
             }
         }
-        self.seq += 1;
+        if !web {
+            self.seq += 1;
+        }
         Ok(payload.clone())
     }
 }

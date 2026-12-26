@@ -107,6 +107,33 @@ fn reject_invalid_envelopes_without_consuming_pending_request() -> Result<()> {
     let id = Uuid::new_v4();
     let packet = Packet::build(session.ctx, session.view.as_ref(), id, Intent::Sync)?;
     session.sent(&packet);
+    let control_id = Uuid::new_v4();
+    session.sent(&Packet::quick_start(session.ctx, control_id)?);
+    let control = json!({"protocol_version":"web-demo/1", "type":"ControlResult",
+        "command_id":control_id, "payload":{"status":"rejected","code":"ALREADY_JOINED"}});
+    let mut numbered = control.clone();
+    numbered["message_seq"] = json!(3);
+    let mut wrong = control.clone();
+    wrong["command_id"] = json!(id);
+    for (frame, expected) in [(&numbered, control_id), (&wrong, control_id), (&wrong, id)] {
+        assert!(
+            session
+                .accept(
+                    Some(&frame.to_string()),
+                    "ControlResult",
+                    Some(expected),
+                    false
+                )
+                .is_err()
+        );
+    }
+    session.accept(
+        Some(&control.to_string()),
+        "ControlResult",
+        Some(control_id),
+        false,
+    )?;
+    assert_eq!(session.seq, 2);
     let mut sync = reply("peer_state_update");
     sync["payload"]["snapshot"] = reply("play_applied")["payload"]["snapshot"].take();
     sync["payload"]["reason"] = json!("sync");

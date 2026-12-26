@@ -36,6 +36,25 @@ impl Packet {
         self.id
     }
 
+    /// Web control uses its own envelope and never carries a v1 room or battle ID.
+    pub fn quick_start(owner: ConnectionContext, id: Uuid) -> Result<Self> {
+        let text = json!({"web_demo_version":1, "type":"QuickStart", "command_id":id,
+            "scenario":"normal", "display_name":"test-name"})
+        .to_string();
+        ensure!(
+            matches!(wire::decode(&text), Ok(Request::Web(wire::Control::QuickStart { command_id, .. })) if command_id == id),
+            "invalid QuickStart"
+        );
+        Ok(Self {
+            owner,
+            text,
+            id,
+            reply: "ControlResult",
+            room: None,
+            variant: "control",
+        })
+    }
+
     pub(super) fn build(
         owner: ConnectionContext,
         view: Option<&Snapshot>,

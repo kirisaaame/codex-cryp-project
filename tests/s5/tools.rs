@@ -3,10 +3,10 @@ mod driver;
 
 use anyhow::{Result, ensure};
 use driver::Script;
-use s5_client::{Client, Intent};
+use s5_client::{Client, Intent, Packet};
 use serde_json::{Value, json};
 use sgl_protocol::{self as wire, Action, Body, Snapshot, Status, Uuid};
-use sgl_transport::Peer;
+use sgl_transport::{Peer, SendError};
 use std::{fs, path::Path, time::Duration};
 use tokio::time::timeout;
 
@@ -169,7 +169,7 @@ async fn discarded_receipt_replay_and_changed_target_use_original_id() -> Result
 }
 
 #[tokio::test]
-async fn two_writes_before_read_and_independent_pause_disconnect_fin() -> Result<()> {
+async fn two_writes_pause_disconnect_and_mixed_fifo_before_fin() -> Result<()> {
     timeout(Duration::from_secs(15), async {
         let mut script = Script::start()?;
         let (mut a, pa) = script.admit(sample("viewer_a")?, None).await?;
@@ -211,10 +211,39 @@ async fn two_writes_before_read_and_independent_pause_disconnect_fin() -> Result
         }
         a.disconnect();
         script.closed(&a).await?;
+        assert_eq!(pa.send(None, sync("viewer_a")?), Err(SendError::Closed));
+
+        // Submit a real Web control and a game request before reading either reply.
+        let control = Uuid::new_v4();
         let leave = Uuid::new_v4();
-        b.send(leave, Intent::Leave).await?;
+        b.write_pair(
+            &Packet::quick_start(b.context(), control)?,
+            &b.prepare(leave, Intent::Leave)?,
+        )
+        .await?;
+        let (web_peer, request) = script.request(&b, control).await?;
+        assert!(matches!(
+            request,
+            wire::Request::Web(wire::Control::QuickStart { .. })
+        ));
         let (_, cmd) = script.next(&b, leave).await?;
         assert!(matches!(cmd.action, Action::LeaveRoom {}));
+        let rejected = || {
+            wire::WebBody::ControlResult(wire::ControlResult {
+                status: Status::Rejected,
+                code: Some("ALREADY_JOINED".into()),
+                bot_player_id: None,
+            })
+        };
+        // No await between enqueues. Both handles must share one FIFO and seal together.
+        web_peer.send_web(control, rejected())?;
+        pb.send(
+            None,
+            Body::StateUpdate(wire::StateUpdate {
+                reason: "turn_ended".into(),
+                snapshot: Box::new(sample("viewer_b")?),
+            }),
+        )?;
         pb.send_and_finish(
             Some(leave),
             Body::LeaveRoomResult(wire::LeaveRoomResult {
@@ -222,8 +251,18 @@ async fn two_writes_before_read_and_independent_pause_disconnect_fin() -> Result
                 code: None,
             }),
         )?;
+        assert_eq!(
+            web_peer.send_web(control, rejected()),
+            Err(SendError::Closed)
+        );
+        assert_eq!(pb.send(None, sync("viewer_b")?), Err(SendError::Closed));
         assert!(b.expect_fin().await.is_err());
+        let result = b.read("ControlResult", Some(control)).await?;
+        assert_eq!(result["code"], "ALREADY_JOINED");
+        assert_eq!(b.sequence(), 3);
+        b.read("StateUpdate", None).await?;
         b.read("LeaveRoomResult", Some(leave)).await?;
+        assert_eq!(b.sequence(), 5);
         b.expect_fin().await?;
         script.closed(&b).await?;
         let rows = script.finish("isolation").await?;

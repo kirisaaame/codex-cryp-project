@@ -8,6 +8,24 @@ const cases = ['B14-01', 'B14-02', 'B14-03', 'B14-04',
   'loss', 'isolation', 'lobby', 'early-fin', 'retries', 'interleaved'];
 const missing = ['Enqueued', 'Dequeued', 'Decided', 'Cleaned'];
 
+// Only compare client observations. The server callback may race the client's FIN read.
+function mixedFifo(rows) {
+  const peer = rows.filter(row => row.connection === 'C2');
+  const handled = peer.filter(row => row.event === 'HandlerCalled');
+  const received = peer.filter(row =>
+    ['StateUpdate', 'ControlResult', 'LeaveRoomResult', 'FIN'].includes(row.event));
+  if (received.length !== 5 || handled.length < 2) return false;
+  const [sync, control, push, leave, fin] = received;
+  return sync.event === 'StateUpdate' && !!sync.command && sync.seq === 3 &&
+    handled.at(-2).command === control.command && handled.at(-1).command === leave.command &&
+    handled.at(-1).order < control.order && control.command !== leave.command &&
+    control.event === 'ControlResult' && !!control.command && control.seq === sync.seq &&
+    control.code === 'ALREADY_JOINED' && control.status === 'rejected' &&
+    push.event === 'StateUpdate' && push.command === undefined && push.seq === 4 &&
+    leave.event === 'LeaveRoomResult' && !!leave.command && leave.status === 'applied' && leave.seq === 5 &&
+    fin.event === 'FIN' && fin.command === undefined && fin.seq === leave.seq;
+}
+
 // Reject a misplaced file, a truncated trace, or a cross-connection attempt mixup.
 export function checkCase(data, run, name) {
   if (data?.run !== run || data.case !== name || data.mode !== 'tools' || data.formal !== 'pending' ||
@@ -44,7 +62,8 @@ export function checkCase(data, run, name) {
       replies.set(key, row.attempt);
     }
   }
-  return writes.size > 0 && closed.size === connected.size && rooms.size === (name === 'B14-04' ? 2 : 1);
+  return writes.size > 0 && closed.size === connected.size && rooms.size === (name === 'B14-04' ? 2 : 1) &&
+    (name !== 'isolation' || (connected.size === 2 && mixedFifo(data.observations)));
 }
 
 function revision(cwd) {
