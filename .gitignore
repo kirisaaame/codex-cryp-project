@@ -5,6 +5,7 @@ local-data/
 sgl-lan*.json
 artifacts/
 /output/
+/target/
 test-results/
 playwright-report/
 .env

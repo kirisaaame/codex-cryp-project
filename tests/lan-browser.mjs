@@ -74,16 +74,17 @@ try {
     await host.context().clearCookies();
     const access = await host.evaluate(async () => {
       const response = await fetch('/api/health');
+      const asset = await fetch('/protocol/schema.mjs', { cache: 'no-store' });
       const upgraded = await new Promise(resolve => {
         const socket = new WebSocket('wss://' + location.host + '/socket');
         socket.onerror = () => resolve(false);
         socket.onopen = () => { socket.close(); resolve(true); };
       });
-      return { status: response.status, upgraded };
+      return { status: response.status, assetStatus: asset.status, upgraded };
     });
-    assert.deepEqual(access, { status: 403, upgraded: false });
+    assert.deepEqual(access, { status: 403, assetStatus: 403, upgraded: false });
     assert.deepEqual(errors, []);
-    console.log('Peer disconnect aborted the battle. Missing invitation blocked on HTTPS and WSS.');
+    console.log('Peer disconnect aborted the battle. Missing invitation blocked on health, static modules and WSS.');
   });
 } finally {
   await app.close();
