@@ -670,18 +670,37 @@ impl Actor {
                 }),
             );
         }
+        let links: Vec<String> = room
+            .sinks
+            .iter()
+            .map(|(player, sink)| format!("{}:{}", sink.connection_id(), player))
+            .collect();
         self.bindings.retain(|_, binding| binding.room != room_id);
         self.remove_tasks(room_id);
         self.counters.cleaned.fetch_add(1, Ordering::Relaxed);
-        println!("event=room_cleaned room_id={room_id}");
+        println!(
+            "event=room_cleaned room_id={room_id} cause=expired bindings={} connections={}",
+            links.len(),
+            links.join(",")
+        );
     }
 
     fn remove_room(&mut self, room_id: Uuid) {
+        let links: Vec<String> = self
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.room == room_id)
+            .map(|(connection, binding)| format!("{connection}:{}", binding.player))
+            .collect();
         self.rooms.remove(&room_id);
         self.bindings.retain(|_, binding| binding.room != room_id);
         self.remove_tasks(room_id);
         self.counters.cleaned.fetch_add(1, Ordering::Relaxed);
-        println!("event=room_cleaned room_id={room_id}");
+        println!(
+            "event=room_cleaned room_id={room_id} cause=emptied bindings={} connections={}",
+            links.len(),
+            links.join(",")
+        );
     }
 
     fn remove_tasks(&mut self, room_id: Uuid) {
@@ -902,10 +921,12 @@ impl Actor {
 
     fn shutdown(&mut self) {
         let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
+        let mut closed = 0;
         for room_id in rooms {
             let Some(room) = self.rooms.get(&room_id) else {
                 continue;
             };
+            closed += room.sinks.len();
             for (player, sink) in &room.sinks {
                 let snapshot = Box::new(room.snapshot(player));
                 let _ = sink.send_and_finish(
@@ -917,6 +938,7 @@ impl Actor {
                 );
             }
         }
+        let total = self.rooms.len();
         self.rooms.clear();
         self.bindings.clear();
         for (_, handle) in self.bots.drain() {
@@ -926,7 +948,7 @@ impl Actor {
             handle.abort();
         }
         self.refresh();
-        println!("event=room_shutdown");
+        println!("event=room_shutdown rooms={total} connections={closed}");
     }
 }
 
