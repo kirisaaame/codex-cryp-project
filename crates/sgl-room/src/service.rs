@@ -1,0 +1,998 @@
+//! 房间服务：串行命令队列、连接绑定、断线中止、AI 调度与运行计数。
+//!
+//! 传输层只负责把已验证的消息交进来；本服务在任何网络写失败时都不等待，
+//! 由传输层负责关闭对应连接并回调 `disconnected`。
+
+use crate::cache::fingerprint;
+use crate::config::RoomConfig;
+use crate::project;
+use crate::room::{Entropy, Room, UuidSource, new_player};
+use sgl_domain::{ActionLog, CardKind, CardRef, GameState, Phase, Player};
+use sgl_protocol::{
+    Action, Body, Command, CommandResult, Control, ControlResult, JoinRoomResult, LeaveRoomResult,
+    Request, RoomClosed, StateUpdate, Status, Target, Uuid, WebBody,
+};
+use sgl_transport::{ConnectionContext, Handler, Peer};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::sleep;
+
+/// 对外可读的运行计数。`enqueued/dequeued/decided/cleaned` 只增不减。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Metrics {
+    pub rooms: usize,
+    pub bindings: usize,
+    pub ai_tasks: usize,
+    pub cache_entries: usize,
+    pub enqueued: u64,
+    pub dequeued: u64,
+    pub decided: u64,
+    pub cleaned: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    rooms: AtomicUsize,
+    bindings: AtomicUsize,
+    ai_tasks: AtomicUsize,
+    cache_entries: AtomicUsize,
+    enqueued: AtomicU64,
+    dequeued: AtomicU64,
+    decided: AtomicU64,
+    cleaned: AtomicU64,
+}
+
+impl Counters {
+    fn metrics(&self) -> Metrics {
+        Metrics {
+            rooms: self.rooms.load(Ordering::Relaxed),
+            bindings: self.bindings.load(Ordering::Relaxed),
+            ai_tasks: self.ai_tasks.load(Ordering::Relaxed),
+            cache_entries: self.cache_entries.load(Ordering::Relaxed),
+            enqueued: self.enqueued.load(Ordering::Relaxed),
+            dequeued: self.dequeued.load(Ordering::Relaxed),
+            decided: self.decided.load(Ordering::Relaxed),
+            cleaned: self.cleaned.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// 房间到连接的投递抽象。生产实现是 `Peer`，测试实现记录并校验每条消息。
+pub trait Sink: Send + Sync {
+    fn connection_id(&self) -> Uuid;
+    fn send(&self, command_id: Option<Uuid>, body: Body) -> bool;
+    fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> bool;
+    fn mark_joined(&self) -> bool;
+    fn send_web(&self, command_id: Uuid, body: WebBody) -> bool;
+}
+
+impl Sink for Peer {
+    fn connection_id(&self) -> Uuid {
+        self.context().connection_id
+    }
+
+    fn send(&self, command_id: Option<Uuid>, body: Body) -> bool {
+        Peer::send(self, command_id, body).is_ok()
+    }
+
+    fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> bool {
+        Peer::send_and_finish(self, command_id, body).is_ok()
+    }
+
+    fn mark_joined(&self) -> bool {
+        Peer::mark_joined(self).is_ok()
+    }
+
+    fn send_web(&self, command_id: Uuid, body: WebBody) -> bool {
+        Peer::send_web(self, command_id, body).is_ok()
+    }
+}
+
+enum Event {
+    Command {
+        sink: Arc<dyn Sink>,
+        command: Box<Command>,
+    },
+    Web {
+        sink: Arc<dyn Sink>,
+        control: Control,
+    },
+    Disconnected(ConnectionContext),
+    Bot(Uuid),
+    Expire(Uuid),
+    Shutdown(oneshot::Sender<()>),
+}
+
+struct Inner {
+    config: RoomConfig,
+    counters: Arc<Counters>,
+    tx: mpsc::Sender<Event>,
+}
+
+#[derive(Clone)]
+pub struct RoomService {
+    inner: Arc<Inner>,
+}
+
+impl RoomService {
+    /// 启动房间 actor。必须在 Tokio 运行时内调用。
+    pub fn spawn(config: RoomConfig) -> Self {
+        let (tx, rx) = mpsc::channel(config.queue.max(1));
+        let counters = Arc::new(Counters::default());
+        let service = Self {
+            inner: Arc::new(Inner {
+                config: config.clone(),
+                counters: counters.clone(),
+                tx: tx.clone(),
+            }),
+        };
+        tokio::spawn(Actor::new(config, rx, tx, counters).run());
+        service
+    }
+
+    pub fn metrics(&self) -> Metrics {
+        self.inner.counters.metrics()
+    }
+
+    /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。
+    pub async fn shutdown(&self) {
+        let (done, wait) = oneshot::channel();
+        if self.inner.tx.send(Event::Shutdown(done)).await.is_ok() {
+            let _ = wait.await;
+        }
+    }
+
+    fn submit(&self, sink: &Arc<dyn Sink>, request: Request) {
+        let id = request.id();
+        let connection = sink.connection_id();
+        let game = matches!(request, Request::Game(_));
+        let event = match request {
+            Request::Game(command) => Event::Command {
+                sink: sink.clone(),
+                command: Box::new(command),
+            },
+            Request::Web(control) => Event::Web {
+                sink: sink.clone(),
+                control,
+            },
+        };
+        match self.inner.tx.try_send(event) {
+            Ok(()) => {
+                self.inner.counters.enqueued.fetch_add(1, Ordering::Relaxed);
+                println!("event=room_enqueued connection_id={connection} command_id={id}");
+            }
+            Err(TrySendError::Full(_)) => {
+                println!(
+                    "event=room_enqueued result=full connection_id={connection} command_id={id}"
+                );
+                if game {
+                    let event = project::event(
+                        Some(id),
+                        None,
+                        None,
+                        "authorize",
+                        "rejected",
+                        Some("SERVER_BUSY"),
+                        0,
+                    );
+                    let _ = sink.send(
+                        Some(id),
+                        Body::ProtocolError {
+                            code: "SERVER_BUSY",
+                            stage: "session",
+                            fatal: false,
+                            events: vec![event],
+                        },
+                    );
+                } else {
+                    let _ = sink.send_web(id, WebBody::ControlResult(rejected("SERVER_BUSY")));
+                }
+            }
+            Err(TrySendError::Closed(_)) => {
+                println!(
+                    "event=room_enqueued result=closed connection_id={connection} command_id={id}"
+                );
+            }
+        }
+    }
+
+    /// 测试专用入口：与 `Handler::handle` 走同一条入队路径。
+    #[cfg(test)]
+    pub(crate) fn test_submit<S: Sink + 'static>(&self, sink: &Arc<S>, command: Command) {
+        let sink: Arc<dyn Sink> = sink.clone();
+        self.submit(&sink, Request::Game(command));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_submit_web<S: Sink + 'static>(&self, sink: &Arc<S>, control: Control) {
+        let sink: Arc<dyn Sink> = sink.clone();
+        self.submit(&sink, Request::Web(control));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_disconnect(&self, connection: Uuid) {
+        let _ = self
+            .inner
+            .tx
+            .try_send(Event::Disconnected(ConnectionContext {
+                server_instance_id: Uuid::new_v4(),
+                connection_id: connection,
+            }));
+    }
+}
+
+impl Handler for RoomService {
+    fn experiment(&self) -> Option<(&'static str, Uuid)> {
+        self.inner
+            .config
+            .experiment_run_id
+            .map(|id| (self.inner.config.scenario, id))
+    }
+
+    fn handle(&self, peer: &Peer, request: Request) {
+        let sink: Arc<dyn Sink> = Arc::new(peer.clone());
+        self.submit(&sink, request);
+    }
+
+    fn disconnected(&self, context: ConnectionContext) {
+        // 队列满时把清理动作排到后台，断线回收不能丢。
+        if let Err(TrySendError::Full(event)) = self.inner.tx.try_send(Event::Disconnected(context))
+        {
+            let tx = self.inner.tx.clone();
+            tokio::spawn(async move {
+                let _ = tx.send(event).await;
+            });
+        }
+    }
+}
+
+struct Binding {
+    room: Uuid,
+    player: String,
+    sink: Arc<dyn Sink>,
+    /// 首次成功入房的编号与指纹，用于同号重发与冲突判定。
+    join: (Uuid, String),
+}
+
+struct Actor {
+    config: RoomConfig,
+    rx: mpsc::Receiver<Event>,
+    tx: mpsc::Sender<Event>,
+    counters: Arc<Counters>,
+    rooms: HashMap<Uuid, Room>,
+    bindings: HashMap<Uuid, Binding>,
+    bots: HashMap<Uuid, JoinHandle<()>>,
+    expiring: HashMap<Uuid, JoinHandle<()>>,
+    entropy: Entropy,
+    ids: UuidSource,
+}
+
+impl Actor {
+    fn new(
+        config: RoomConfig,
+        rx: mpsc::Receiver<Event>,
+        tx: mpsc::Sender<Event>,
+        counters: Arc<Counters>,
+    ) -> Self {
+        let mut rooms = HashMap::new();
+        if let Some(state) = config.fixture.clone() {
+            let room_id = Uuid::parse_str(&state.room_id).expect("fixture room_id");
+            rooms.insert(room_id, Room::fixed(state, config.command_budget));
+        }
+        let actor = Self {
+            config,
+            rx,
+            tx,
+            counters,
+            rooms,
+            bindings: HashMap::new(),
+            bots: HashMap::new(),
+            expiring: HashMap::new(),
+            entropy: Entropy::new(),
+            ids: UuidSource,
+        };
+        actor.refresh();
+        println!("event=room_ready rooms={}", actor.rooms.len());
+        actor
+    }
+
+    async fn run(mut self) {
+        while let Some(event) = self.rx.recv().await {
+            match event {
+                Event::Command { sink, command } => {
+                    self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
+                    println!(
+                        "event=room_dequeued connection_id={} command_id={}",
+                        sink.connection_id(),
+                        command.command_id
+                    );
+                    self.command(sink, *command);
+                }
+                Event::Web { sink, control } => {
+                    self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
+                    self.web(sink, control);
+                }
+                Event::Disconnected(context) => self.disconnected(context),
+                Event::Bot(room_id) => self.bot(room_id),
+                Event::Expire(room_id) => self.expire(room_id),
+                Event::Shutdown(done) => {
+                    self.shutdown();
+                    let _ = done.send(());
+                    break;
+                }
+            }
+            self.refresh();
+        }
+        // 通道关闭时不再有客户端可通知，直接回收。
+        self.shutdown();
+    }
+
+    fn refresh(&self) {
+        self.counters
+            .rooms
+            .store(self.rooms.len(), Ordering::Relaxed);
+        self.counters
+            .bindings
+            .store(self.bindings.len(), Ordering::Relaxed);
+        self.counters
+            .ai_tasks
+            .store(self.bots.len(), Ordering::Relaxed);
+        self.counters.cache_entries.store(
+            self.rooms.values().map(|room| room.cache.len()).sum(),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn command(&mut self, sink: Arc<dyn Sink>, command: Command) {
+        if matches!(command.action, Action::JoinRoom { .. }) {
+            self.join(sink, command);
+            return;
+        }
+        let connection = sink.connection_id();
+        let id = command.command_id;
+        let Some(binding) = self.bindings.get(&connection) else {
+            return self.protocol_error(sink, id, "NOT_JOINED");
+        };
+        let room_id = binding.room;
+        let player = binding.player.clone();
+        let reply = binding.sink.clone();
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            self.bindings.remove(&connection);
+            return self.protocol_error(sink, id, "NOT_JOINED");
+        };
+        if command.room_id != room.room_id() {
+            self.rooms.insert(room_id, room);
+            return self.protocol_error(sink, id, "NOT_ROOM_MEMBER");
+        }
+        match &command.action {
+            Action::SyncState {} => {
+                let snapshot = Box::new(room.snapshot(&player));
+                reply.send(
+                    Some(id),
+                    Body::StateUpdate(StateUpdate {
+                        reason: "sync".to_string(),
+                        snapshot,
+                    }),
+                );
+                self.rooms.insert(room_id, room);
+            }
+            Action::LeaveRoom {} => {
+                reply.send_and_finish(
+                    Some(id),
+                    Body::LeaveRoomResult(LeaveRoomResult {
+                        status: Status::Applied,
+                        code: None,
+                    }),
+                );
+                self.bindings.remove(&connection);
+                self.depart(room_id, room, &player);
+            }
+            _ => {
+                let decision = room.apply(&player, &command, &mut self.entropy, &mut self.ids);
+                self.counters.decided.fetch_add(1, Ordering::Relaxed);
+                println!(
+                    "event=room_decided room_id={room_id} player_id={player} command_id={id} status={:?} code={:?}",
+                    decision.status, decision.code
+                );
+                let snapshot = Box::new(room.snapshot(&player));
+                reply.send(
+                    Some(id),
+                    Body::CommandResult(CommandResult {
+                        status: decision.status,
+                        code: decision.code,
+                        original: decision.original,
+                        snapshot,
+                        events: decision.events,
+                    }),
+                );
+                let bot_due = matches!(command.action, Action::EndTurn {})
+                    || (room.state.phase == Phase::PlayerPhase
+                        && room
+                            .state
+                            .players
+                            .iter()
+                            .any(|player| !player.bot && player.hp <= 0));
+                self.rooms.insert(room_id, room);
+                if bot_due {
+                    self.schedule_bot(room_id);
+                }
+            }
+        }
+    }
+
+    fn join(&mut self, sink: Arc<dyn Sink>, command: Command) {
+        let Action::JoinRoom {
+            mode,
+            target_room_id,
+            display_name,
+            experiment_run_id,
+        } = &command.action
+        else {
+            return;
+        };
+        let id = command.command_id;
+        let connection = sink.connection_id();
+        let print = fingerprint(&command);
+
+        if let Some(binding) = self.bindings.get(&connection) {
+            let response = if binding.join.0 == id {
+                if binding.join.1 != print {
+                    join_rejected("COMMAND_ID_CONFLICT")
+                } else {
+                    let snapshot = self
+                        .rooms
+                        .get(&binding.room)
+                        .map(|room| Box::new(room.snapshot(&binding.player)));
+                    JoinRoomResult {
+                        status: Status::Duplicate,
+                        code: Some("DUPLICATE_COMMAND".to_string()),
+                        player_id: Some(project::id(&binding.player)),
+                        snapshot,
+                    }
+                }
+            } else {
+                join_rejected("ALREADY_JOINED")
+            };
+            sink.send(Some(id), Body::JoinRoomResult(response));
+            return;
+        }
+        if *experiment_run_id != self.config.experiment_run_id {
+            sink.send(
+                Some(id),
+                Body::JoinRoomResult(join_rejected("EXPERIMENT_MISMATCH")),
+            );
+            return;
+        }
+
+        let mut room;
+        let created;
+        if mode == "create" {
+            if self.rooms.len() >= self.config.max_rooms {
+                sink.send(Some(id), Body::JoinRoomResult(join_rejected("SERVER_BUSY")));
+                return;
+            }
+            room = Room::lobby(
+                Uuid::new_v4(),
+                self.config.scenario,
+                self.config.experiment_run_id,
+                self.config.command_budget,
+            );
+            created = true;
+        } else {
+            let Some(target) = target_room_id else {
+                sink.send(
+                    Some(id),
+                    Body::JoinRoomResult(join_rejected("ROOM_NOT_FOUND")),
+                );
+                return;
+            };
+            let Some(existing) = self.rooms.remove(target) else {
+                sink.send(
+                    Some(id),
+                    Body::JoinRoomResult(join_rejected("ROOM_NOT_FOUND")),
+                );
+                return;
+            };
+            room = existing;
+            created = false;
+            let run = self.config.experiment_run_id.map(|run| run.to_string());
+            if room.state.scenario != self.config.scenario || room.state.experiment_run_id != run {
+                self.rooms.insert(*target, room);
+                sink.send(
+                    Some(id),
+                    Body::JoinRoomResult(join_rejected("EXPERIMENT_MISMATCH")),
+                );
+                return;
+            }
+            if !room.fixed {
+                let code = if room.state.players.len() >= 2 {
+                    Some("ROOM_FULL")
+                } else if room.state.phase != Phase::Waiting {
+                    Some("INVALID_PHASE")
+                } else {
+                    None
+                };
+                if let Some(code) = code {
+                    self.rooms.insert(*target, room);
+                    sink.send(Some(id), Body::JoinRoomResult(join_rejected(code)));
+                    return;
+                }
+            }
+        }
+
+        let Some(room_id) = room.room_id() else {
+            panic!("room state holds a non-uuid room id");
+        };
+        let baseline = (!room.fixed).then(|| room.state.clone());
+        let player = if room.fixed {
+            let Some(player) = room.free_fixed_seat() else {
+                self.rooms.insert(room_id, room);
+                sink.send(Some(id), Body::JoinRoomResult(join_rejected("ROOM_FULL")));
+                return;
+            };
+            if let Some(entry) = room.state.player_mut(&player) {
+                entry.connected = true;
+            }
+            player
+        } else {
+            let player = Uuid::new_v4().to_string();
+            let seat = room.state.players.len() as u8 + 1;
+            room.state.players.push(new_player(
+                player.clone(),
+                seat,
+                display_name.clone(),
+                false,
+                false,
+            ));
+            if room.state.host_player_id.is_empty() {
+                room.state.host_player_id = player.clone();
+            }
+            room.state.revision += 1;
+            player
+        };
+
+        if !sink.mark_joined() {
+            // 旧句柄已关闭：撤销本次绑定，座位保持可用。
+            if let Some(baseline) = baseline {
+                room.state = baseline;
+            } else if let Some(entry) = room.state.player_mut(&player) {
+                entry.connected = false;
+            }
+            if !created {
+                self.rooms.insert(room_id, room);
+            }
+            return;
+        }
+
+        room.sinks.insert(player.clone(), sink.clone());
+        self.bindings.insert(
+            connection,
+            Binding {
+                room: room_id,
+                player: player.clone(),
+                sink: sink.clone(),
+                join: (id, print),
+            },
+        );
+        let snapshot = Box::new(room.snapshot(&player));
+        sink.send(
+            Some(id),
+            Body::JoinRoomResult(JoinRoomResult {
+                status: Status::Applied,
+                code: None,
+                player_id: Some(project::id(&player)),
+                snapshot: Some(snapshot),
+            }),
+        );
+        room.broadcast(Some(&player), "joined");
+        self.rooms.insert(room_id, room);
+    }
+
+    fn disconnected(&mut self, context: ConnectionContext) {
+        let Some(binding) = self.bindings.remove(&context.connection_id) else {
+            return;
+        };
+        let Some(room) = self.rooms.remove(&binding.room) else {
+            return;
+        };
+        println!(
+            "event=room_disconnected room_id={} player_id={}",
+            binding.room, binding.player
+        );
+        self.depart(binding.room, room, &binding.player);
+    }
+
+    /// 一个玩家离开后：无幸存者立即回收，否则中止并广播，最后按期限关闭。
+    fn depart(&mut self, room_id: Uuid, mut room: Room, player: &str) {
+        room.sinks.remove(player);
+        if let Some(entry) = room.state.player_mut(player) {
+            entry.connected = false;
+        }
+        if room.sinks.is_empty() {
+            self.remove_room(room_id);
+            return;
+        }
+        let aborted = matches!(room.state.phase, Phase::PlayerPhase | Phase::Aborted);
+        room.state.phase = if aborted {
+            Phase::Aborted
+        } else {
+            Phase::Closed
+        };
+        room.state.revision += 1;
+        push_aborted(&mut room.state);
+        room.broadcast(None, if aborted { "aborted" } else { "closed" });
+        self.rooms.insert(room_id, room);
+        if aborted {
+            self.schedule_expire(room_id);
+        } else {
+            self.close_room(room_id);
+        }
+    }
+
+    fn schedule_expire(&mut self, room_id: Uuid) {
+        if self.expiring.contains_key(&room_id) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let grace = self.config.abort_grace;
+        let handle = tokio::spawn(async move {
+            sleep(grace).await;
+            let _ = tx.send(Event::Expire(room_id)).await;
+        });
+        self.expiring.insert(room_id, handle);
+    }
+
+    fn expire(&mut self, room_id: Uuid) {
+        if let Some(handle) = self.expiring.remove(&room_id) {
+            handle.abort();
+        }
+        self.close_room(room_id);
+    }
+
+    /// 关闭房间：固定一条终态投影，逐个发送 RoomClosed 并封口。
+    fn close_room(&mut self, room_id: Uuid) {
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        room.state.phase = Phase::Closed;
+        room.state.revision += 1;
+        for (player, sink) in &room.sinks {
+            let snapshot = Box::new(room.snapshot(player));
+            let _ = sink.send_and_finish(
+                None,
+                Body::RoomClosed(RoomClosed {
+                    reason: "expired".to_string(),
+                    snapshot,
+                }),
+            );
+        }
+        self.bindings.retain(|_, binding| binding.room != room_id);
+        self.remove_tasks(room_id);
+        self.counters.cleaned.fetch_add(1, Ordering::Relaxed);
+        println!("event=room_cleaned room_id={room_id}");
+    }
+
+    fn remove_room(&mut self, room_id: Uuid) {
+        self.rooms.remove(&room_id);
+        self.bindings.retain(|_, binding| binding.room != room_id);
+        self.remove_tasks(room_id);
+        self.counters.cleaned.fetch_add(1, Ordering::Relaxed);
+        println!("event=room_cleaned room_id={room_id}");
+    }
+
+    fn remove_tasks(&mut self, room_id: Uuid) {
+        if let Some(handle) = self.bots.remove(&room_id) {
+            handle.abort();
+        }
+        if let Some(handle) = self.expiring.remove(&room_id) {
+            handle.abort();
+        }
+    }
+
+    fn schedule_bot(&mut self, room_id: Uuid) {
+        if self.bots.contains_key(&room_id) {
+            return;
+        }
+        if !self.rooms.get(&room_id).is_some_and(Room::needs_bot) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let delay = self.config.bot_delay;
+        let handle = tokio::spawn(async move {
+            sleep(delay).await;
+            let _ = tx.send(Event::Bot(room_id)).await;
+        });
+        self.bots.insert(room_id, handle);
+    }
+
+    fn bot(&mut self, room_id: Uuid) {
+        if let Some(handle) = self.bots.remove(&room_id) {
+            handle.abort();
+        }
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        self.act(&mut room);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// AI 与真人共用同一条裁决入口：每回合最多四张牌，然后结束回合。
+    fn act(&mut self, room: &mut Room) {
+        let Some(bot_id) = room
+            .state
+            .players
+            .iter()
+            .find(|player| player.bot && player.hp > 0 && !player.ended_turn)
+            .map(|player| player.player_id.clone())
+        else {
+            return;
+        };
+        for _ in 0..4 {
+            if room.state.phase != Phase::PlayerPhase {
+                return;
+            }
+            let Some(bot) = room.state.player(&bot_id).cloned() else {
+                return;
+            };
+            if bot.hp <= 0 || bot.ended_turn {
+                break;
+            }
+            let Some(card) = choose_card(&bot) else {
+                break;
+            };
+            let (Some(room_id), Some(battle_id)) = (room.room_id(), room.battle_id()) else {
+                return;
+            };
+            let Some(target) = target_for(&room.state, &bot, &card) else {
+                return;
+            };
+            let command = Command {
+                protocol_version: 1,
+                command_id: Uuid::new_v4(),
+                server_instance_id: None,
+                room_id: Some(room_id),
+                battle_id: Some(battle_id),
+                round: room.state.round,
+                action: Action::PlayCard {
+                    card_instance_id: project::id(&card.card_instance_id),
+                    target,
+                },
+            };
+            if room
+                .apply(&bot.player_id, &command, &mut self.entropy, &mut self.ids)
+                .code
+                .is_some()
+            {
+                break;
+            }
+        }
+        if room.state.phase != Phase::PlayerPhase {
+            return;
+        }
+        let (Some(room_id), Some(battle_id)) = (room.room_id(), room.battle_id()) else {
+            return;
+        };
+        let command = Command {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+            server_instance_id: None,
+            room_id: Some(room_id),
+            battle_id: Some(battle_id),
+            round: room.state.round,
+            action: Action::EndTurn {},
+        };
+        let _ = room.apply(&bot_id, &command, &mut self.entropy, &mut self.ids);
+    }
+
+    fn web(&mut self, sink: Arc<dyn Sink>, control: Control) {
+        let (id, scenario, display_name) = match control {
+            Control::QuickStart {
+                command_id,
+                scenario,
+                display_name,
+                ..
+            } => (command_id, scenario, display_name),
+            Control::CertificateProbe { command_id, .. } => {
+                let _ = sink.send_web(command_id, WebBody::ControlResult(rejected("SERVER_BUSY")));
+                return;
+            }
+        };
+        if self.bindings.contains_key(&sink.connection_id()) {
+            let _ = sink.send_web(id, WebBody::ControlResult(rejected("ALREADY_JOINED")));
+            return;
+        }
+        if scenario != self.config.scenario || self.rooms.len() >= self.config.max_rooms {
+            let _ = sink.send_web(id, WebBody::ControlResult(rejected("SERVER_BUSY")));
+            return;
+        }
+        let room_id = Uuid::new_v4();
+        let mut room = Room::lobby(
+            room_id,
+            self.config.scenario,
+            self.config.experiment_run_id,
+            self.config.command_budget,
+        );
+        let human = Uuid::new_v4().to_string();
+        room.state
+            .players
+            .push(new_player(human.clone(), 1, display_name, false, true));
+        room.state.host_player_id = human.clone();
+        room.state.revision += 1;
+        let bot = Uuid::new_v4().to_string();
+        room.state.players.push(new_player(
+            bot.clone(),
+            2,
+            "回声 · AI 队友".to_string(),
+            true,
+            true,
+        ));
+        room.state.revision += 1;
+        if !self.start(&mut room, &human) {
+            let _ = sink.send_web(id, WebBody::ControlResult(rejected("INTERNAL_ERROR")));
+            return;
+        }
+        if !sink.mark_joined() {
+            return;
+        }
+        room.sinks.insert(human.clone(), sink.clone());
+        let snapshot = Box::new(room.snapshot(&human));
+        self.bindings.insert(
+            sink.connection_id(),
+            Binding {
+                room: room_id,
+                player: human.clone(),
+                sink: sink.clone(),
+                join: (id, String::new()),
+            },
+        );
+        self.rooms.insert(room_id, room);
+        let _ = sink.send_web(
+            id,
+            WebBody::ControlResult(ControlResult {
+                status: Status::Applied,
+                code: None,
+                bot_player_id: Some(project::id(&bot)),
+            }),
+        );
+        sink.send(
+            None,
+            Body::StateUpdate(StateUpdate {
+                reason: "battle_started".to_string(),
+                snapshot,
+            }),
+        );
+    }
+
+    /// 快速开局直接走领域入口；返回 false 表示开战失败。
+    fn start(&mut self, room: &mut Room, actor: &str) -> bool {
+        let Some(room_id) = room.room_id() else {
+            return false;
+        };
+        let command = Command {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+            server_instance_id: None,
+            room_id: Some(room_id),
+            battle_id: None,
+            round: None,
+            action: Action::StartBattle {
+                lobby_generation: room.state.lobby_generation,
+            },
+        };
+        let decision = room.apply(actor, &command, &mut self.entropy, &mut self.ids);
+        matches!(decision.status, Status::Applied)
+    }
+
+    fn protocol_error(&self, sink: Arc<dyn Sink>, id: Uuid, code: &'static str) {
+        let event = project::event(Some(id), None, None, "authorize", "rejected", Some(code), 0);
+        sink.send(
+            Some(id),
+            Body::ProtocolError {
+                code,
+                stage: "session",
+                fatal: false,
+                events: vec![event],
+            },
+        );
+    }
+
+    fn shutdown(&mut self) {
+        let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
+        for room_id in rooms {
+            let Some(room) = self.rooms.get(&room_id) else {
+                continue;
+            };
+            for (player, sink) in &room.sinks {
+                let snapshot = Box::new(room.snapshot(player));
+                let _ = sink.send_and_finish(
+                    None,
+                    Body::RoomClosed(RoomClosed {
+                        reason: "server_shutdown".to_string(),
+                        snapshot,
+                    }),
+                );
+            }
+        }
+        self.rooms.clear();
+        self.bindings.clear();
+        for (_, handle) in self.bots.drain() {
+            handle.abort();
+        }
+        for (_, handle) in self.expiring.drain() {
+            handle.abort();
+        }
+        self.refresh();
+        println!("event=room_shutdown");
+    }
+}
+
+fn join_rejected(code: &'static str) -> JoinRoomResult {
+    JoinRoomResult {
+        status: Status::Rejected,
+        code: Some(code.to_string()),
+        player_id: None,
+        snapshot: None,
+    }
+}
+
+fn rejected(code: &'static str) -> ControlResult {
+    ControlResult {
+        status: Status::Rejected,
+        code: Some(code.to_string()),
+        bot_player_id: None,
+    }
+}
+
+/// 中止日志与领域公开日志同构，只多一条原因。
+fn push_aborted(state: &mut GameState) {
+    state.log.push(ActionLog {
+        event_id: Uuid::new_v4().to_string(),
+        trace_id: Uuid::new_v4().to_string(),
+        revision: state.revision,
+        kind: "aborted".to_string(),
+        actor_id: None,
+        target_id: None,
+        card_definition_id: None,
+        amount: None,
+    });
+    let excess = state.log.len().saturating_sub(50);
+    if excess > 0 {
+        state.log.drain(0..excess);
+    }
+}
+
+/// AI 选牌：可负担的攻击牌优先，其次是任意可负担的牌。
+fn choose_card(player: &Player) -> Option<CardRef> {
+    let affordable = |card: &&CardRef| {
+        sgl_domain::cards::definition(&card.definition_id)
+            .is_some_and(|definition| definition.cost <= player.energy)
+    };
+    player
+        .hand
+        .iter()
+        .find(|card| {
+            affordable(card)
+                && sgl_domain::cards::definition(&card.definition_id)
+                    .is_some_and(|definition| definition.kind == CardKind::Attack)
+        })
+        .or_else(|| player.hand.iter().find(affordable))
+        .cloned()
+}
+
+fn target_for(state: &GameState, bot: &Player, card: &CardRef) -> Option<Target> {
+    let definition = sgl_domain::cards::definition(&card.definition_id)?;
+    Some(match definition.kind {
+        CardKind::Attack => Target {
+            kind: "enemy".to_string(),
+            entity_id: project::id(&state.enemy.as_ref()?.entity_id),
+        },
+        _ => Target {
+            kind: "self".to_string(),
+            entity_id: project::id(&bot.player_id),
+        },
+    })
+}
