@@ -26,6 +26,55 @@ function mixedFifo(rows) {
     fin.event === 'FIN' && fin.command === undefined && fin.seq === leave.seq;
 }
 
+// These two scripts start after admission on one connection. A join is never
+// evidence of a sync or play. Do not impose reply parity on disconnect cases.
+function afterJoin(rows, validate) {
+  const joins = rows.filter(row => row.event === 'JoinRoomResult');
+  if (joins.length !== 1 || joins[0].status !== 'applied') return false;
+  const [join] = joins;
+  const events = rows.slice(join.order).filter(row => !['close', 'Disconnected'].includes(row.event));
+  if (!events.every(row => row.connection === join.connection && row.room === join.room &&
+    row.command && row.command !== join.command)) return false;
+  // The handler may run before the local write returns. Compare each stream
+  // separately instead of assuming a total order between those two events.
+  const writes = events.filter(row => row.event === 'writing');
+  const outcomes = events.filter(row => !['writing', 'sent', 'HandlerCalled'].includes(row.event));
+  if (writes.length !== outcomes.length) return false;
+  for (const kind of ['sent', 'HandlerCalled']) {
+    const seen = events.filter(row => row.event === kind);
+    if (seen.length !== writes.length || !seen.every((row, i) =>
+      row.command === writes[i].command && row.attempt === writes[i].attempt &&
+      writes[i].order < row.order && row.order < outcomes[i].order)) return false;
+  }
+  return validate(writes, outcomes);
+}
+
+function earlyFin(writes, outcomes) {
+  if (writes.length !== 2) return false;
+  const [first, second] = writes;
+  const [sync, fin] = outcomes;
+  return first.command !== second.command && second.order < sync.order &&
+    sync.event === 'StateUpdate' && sync.command === first.command && sync.seq === 3 &&
+    fin.event === 'early_fin' && fin.command === second.command && fin.seq === sync.seq;
+}
+
+function retries(writes, outcomes) {
+  if (writes.length !== 25) return false;
+  return writes.every((write, i) => {
+    const attempt = i + 1;
+    const reply = outcomes[i];
+    if (write.command !== writes[0].command || write.attempt !== attempt ||
+        reply.event !== 'CommandResult' || reply.command !== write.command ||
+        reply.attempt !== attempt || reply.seq !== attempt + 2 || reply.revision !== 6) return false;
+    if (attempt === 24) {
+      return write.variant === 'modified' && reply.status === 'rejected' && reply.code === 'COMMAND_ID_CONFLICT';
+    }
+    if (write.variant !== (attempt === 23 ? 'reordered' : 'original')) return false;
+    if (attempt === 1) return reply.status === 'applied' && reply.code === null;
+    return reply.status === 'duplicate' && reply.code === 'DUPLICATE_COMMAND' && reply.original_revision === 6;
+  });
+}
+
 // Reject a misplaced file, a truncated trace, or a cross-connection attempt mixup.
 export function checkCase(data, run, name) {
   if (data?.run !== run || data.case !== name || data.mode !== 'tools' || data.formal !== 'pending' ||
@@ -62,8 +111,11 @@ export function checkCase(data, run, name) {
       replies.set(key, row.attempt);
     }
   }
-  return writes.size > 0 && closed.size === connected.size && rooms.size === (name === 'B14-04' ? 2 : 1) &&
-    (name !== 'isolation' || (connected.size === 2 && mixedFifo(data.observations)));
+  if (!writes.size || closed.size !== connected.size || rooms.size !== (name === 'B14-04' ? 2 : 1)) return false;
+  if (name === 'isolation') return connected.size === 2 && mixedFifo(data.observations);
+  if (name === 'early-fin') return connected.size === 1 && afterJoin(data.observations, earlyFin);
+  if (name === 'retries') return connected.size === 1 && afterJoin(data.observations, retries);
+  return true;
 }
 
 function revision(cwd) {
