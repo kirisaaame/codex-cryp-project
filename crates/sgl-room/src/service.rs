@@ -966,6 +966,15 @@ impl Actor {
             }
         }
         let total = self.rooms.len();
+        // 停服时刻的四项资源量：与回收后的 0 对照，才能证明清零而非本来为空。
+        let at_stop = (
+            self.bindings.len(),
+            self.rooms
+                .values()
+                .map(|room| room.cache.len())
+                .sum::<usize>(),
+            self.bots.len(),
+        );
         self.rooms.clear();
         self.bindings.clear();
         for (_, handle) in self.bots.drain() {
@@ -975,7 +984,17 @@ impl Actor {
             handle.abort();
         }
         self.refresh();
-        println!("event=room_shutdown rooms={total} connections={closed}");
+        println!(
+            "event=room_shutdown rooms={total} connections={closed} bindings={} cache_entries={} ai_tasks={}",
+            at_stop.0, at_stop.1, at_stop.2
+        );
+        println!(
+            "event=room_reclaimed rooms={} bindings={} cache_entries={} ai_tasks={}",
+            self.counters.rooms.load(Ordering::Relaxed),
+            self.counters.bindings.load(Ordering::Relaxed),
+            self.counters.cache_entries.load(Ordering::Relaxed),
+            self.counters.ai_tasks.load(Ordering::Relaxed),
+        );
     }
 }
 
