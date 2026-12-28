@@ -6,7 +6,10 @@ import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 
 const fixtures = JSON.parse(await readFile(new URL('../fixtures/b04-traces.json', import.meta.url), 'utf8'));
 const upgradeOnly = process.argv[2] === '--upgrade-only';
-if (process.argv.length > (upgradeOnly ? 3 : 2)) throw new Error('Usage: node tests/a-acceptance/handoff.mjs [--upgrade-only]');
+const socketOnly = process.argv[2] === '--socket-only';
+if (process.argv.length > (upgradeOnly || socketOnly ? 3 : 2)) {
+  throw new Error('Usage: node tests/a-acceptance/handoff.mjs [--upgrade-only | --socket-only]');
+}
 const app = await createApp({ port: 0, lab: false });
 
 async function exported(page) {
@@ -16,6 +19,37 @@ async function exported(page) {
   const data = JSON.parse(await readFile(await file.path(), 'utf8'));
   await file.delete();
   return data;
+}
+
+// A successful opening followed by a normal close is not a failed upgrade.
+async function normalClose(page, report) {
+  await page.goto(app.url);
+  Object.assign(report, await page.evaluate(async () => {
+    const { openWebSocket } = await import('/transport/websocket.mjs');
+    const result = { opened: false, closed: 0, failures: 0 };
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('No open or close event')), 6000);
+    });
+    let finish;
+    const closed = new Promise(resolve => { finish = resolve; });
+    const socket = openWebSocket({
+      onText() {},
+      onStatus(event) { if (event.state === 'failed') result.failures++; },
+      onClose() { result.closed++; finish(); },
+    });
+    try {
+      await Promise.race([socket.ready, deadline]);
+      result.opened = true;
+      socket.close();
+      await Promise.race([closed, deadline]);
+      return result;
+    } finally {
+      clearTimeout(timer);
+      if (!result.closed) socket.close();
+    }
+  }));
+  return report.opened && report.closed === 1 && report.failures === 0;
 }
 
 async function refusal(page, report) {
@@ -116,6 +150,8 @@ async function playback(page, report, fixture) {
       player.markSent(record);
       player.applyTrace(record);
       player.applyTrace(record);
+      // A late snapshot from a different connection must not replace the result.
+      player.applyTrace({ ...record, connection_trace_id: crypto.randomUUID() });
     }
   }, fixture);
   const { connection, traces } = await exported(page);
@@ -149,6 +185,8 @@ try {
     }
     await run('upgrade', refusal);
     if (upgradeOnly) return;
+    await run('normal-close', normalClose);
+    if (socketOnly) return;
     await run('late', latePlay);
     for (const f of fixtures) await run(f.scenario, (p, r) => playback(p, r, f));
   }, { trust: false });

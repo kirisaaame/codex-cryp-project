@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { createApp } from '../../server/index.mjs';
 import { serveStatic } from '../../server/static.mjs';
-import { origin } from '../../server/loopback-https.mjs';
+import { certs, origin } from '../../server/loopback-https.mjs';
 import { project } from './trace.mjs';
 
 const mode = process.argv[2] ?? 'quic';
-const reference = mode === 'reference';
-const report = { mode: reference ? 'ws-control' : 'quic', scope: 'page-preflight', trials: [] };
+const wss = mode === 'wss';
+const reference = mode === 'reference' || wss;
+const report = { mode: wss ? 'wss-control' : reference ? 'ws-control' : 'quic', scope: 'page-preflight', trials: [] };
 
 async function trial(browser, url, kind) {
   const context = await browser.newContext({ acceptDownloads: true });
@@ -27,6 +28,7 @@ async function trial(browser, url, kind) {
   async function observe() {
     row.pages = await Promise.all(pages.map(p => p.evaluate(() => ({
       ...window.__a13Counts,
+      wssLabel: /本机 WSS/.test(document.querySelector('#transport-tag')?.textContent ?? ''),
       quicLabel: /QUIC/i.test(document.querySelector('#transport-tag')?.textContent ?? ''),
     }))));
   }
@@ -53,6 +55,7 @@ async function trial(browser, url, kind) {
     if (!(await host.goto(url))?.ok()) return;
     row.step = 'entry';
     await observe();
+    if (wss && !row.pages[0].wssLabel) return;
     if (!reference && (row.health || !row.pages[0].quicLabel)) return;
     row.step = 'join';
     if (kind === 'duo') {
@@ -87,11 +90,11 @@ async function trial(browser, url, kind) {
     await file.delete();
     await observe();
     row.step = 'transport';
-    const expected = reference ? 'ws_unencrypted' : 'webtransport_quic';
+    const expected = wss ? 'wss' : reference ? 'ws_unencrypted' : 'webtransport_quic';
     if (row.errors || row.trace.sensitiveFindings || row.trace.transport !== expected || row.trace.scenario !== 'normal'
       || !row.trace.rows.some(t => t.status === 'applied')) return;
     row.ok = reference
-      ? row.webSockets === pages.length && row.pages.every(p => p.ws === 1 && !p.game)
+      ? row.webSockets === pages.length && row.pages.every(p => p.ws === 1 && !p.game && !p.other && (!wss || p.wssLabel))
       : !row.health && !row.webSockets && row.pages.every(p =>
         p.quicLabel && p.game === 1 && p.ready === 1 && !p.ws && !p.other);
     if (row.ok) row.step = 'complete';
@@ -104,13 +107,19 @@ async function trial(browser, url, kind) {
 }
 
 try {
-  if (!['quic', 'reference'].includes(mode) || process.argv.length > 3) throw new Error();
-  const app = reference ? await createApp({ port: 0, lab: false }) : null;
+  if (!['quic', 'reference', 'wss'].includes(mode) || process.argv.length > 3) throw new Error();
+  // Both documented TLS entries use localhost:3000. Keep the origin and trust
+  // chain identical, varying only the server that supplies the page.
+  const tlsConfig = wss ? {
+    cert: await readFile(new URL('server.pem', certs)),
+    key: await readFile(new URL('server-key.pem', certs)),
+  } : null;
+  const app = reference ? await createApp({ port: wss ? 3000 : 0, lab: false, tlsConfig }) : null;
   const close = reference ? () => app.close() : await serveStatic();
   try {
     await withFirefox(async browser => {
-      for (const kind of ['duo', 'ai']) await trial(browser, app?.url ?? origin, kind);
-    }, { trust: !reference });
+      for (const kind of ['duo', 'ai']) await trial(browser, wss ? origin : app?.url ?? origin, kind);
+    }, { trust: wss || !reference });
   } finally {
     await close();
   }
