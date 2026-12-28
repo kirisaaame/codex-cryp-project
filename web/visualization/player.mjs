@@ -4,6 +4,12 @@ import { topics, observation } from './lessons.mjs';
 import { connectionSnapshot } from './connection.mjs';
 
 const state = { trace: null, traces: [], animationStep: -1, paused: false, selected: null };
+// Client metadata keyed by command_id. The session owns the transport-level trace
+// and feeds it back through applyTrace(); this module only decorates it with the
+// local player action and the teaching-model node, then keeps one snapshot per
+// attempt_id for the right-column animation and the event export.
+const pending = new Map();
+
 const nodes = [
   ['player_action', '玩家操作', 'play', '客户端事件', '浏览器记录你的操作，为这条指令分配请求 ID。重发时沿用原来的 ID。'],
   ['serialize', '消息序列化', 'code', '客户端事件', '浏览器把指令编码成 JSON。出牌消息包含卡牌、目标和当前回合等信息。'],
@@ -19,41 +25,137 @@ const nodes = [
 const certificateNodes = [nodes[0], nodes[3], ['certificate_verify', '服务器证书验证', 'certificate', '服务端 TLS 探针', 'TLS 客户端检查证书信任链，再核对证书里的名称是否匹配目标主机。'],
   ['receipt', '验证报告', 'check', '客户端事件', '浏览器展示证书验证结果、返回码和耗时。']];
 
-function localEvent(command, node, outcome = 'passed', source = 'client_runtime') { return { event_id: uid(), trace_id: command.command_id, command_id: command.command_id, node, outcome, source }; }
-export function beginTrace(command, label, certificate = false) {
-  state.trace = { command_id: command.command_id, attempt_id: uid(), label, certificate, status: 'pending', code: null,
-    events: [localEvent(command, 'player_action'), localEvent(command, 'serialize'), ...(!certificate ? [localEvent(command, 'transport_protect', 'info', 'teaching_model')] : []), localEvent(command, 'transport_send')] };
-  state.selected = null;
-  animationAccumulator = 0; state.animationStep = -1; state.paused = false; renderFlow();
-  return state.trace.attempt_id;
+function localEvent(command_id, node, outcome = 'passed', source = 'client_runtime') {
+  return { event_id: uid(), trace_id: command_id, command_id, node, outcome, source };
 }
 
-export function markUnconfirmed(attempt) {
-  if (state.trace?.attempt_id !== attempt || state.trace.status !== 'pending') return;
-  state.trace.status = 'unconfirmed';
-  renderFlow();
+// Register the client-side metadata before the write. onSent later marks the
+// attempt as written; until then applyTrace buffers instead of rendering, so a
+// failed write never starts an animation.
+export function startAttempt(command, label, certificate = false) {
+  const meta = pending.get(command.command_id) ?? {};
+  meta.label = label;
+  meta.certificate = certificate;
+  meta.sent = false;
+  meta.record = null;
+  pending.set(command.command_id, meta);
 }
 
-export function finishTrace(message) {
-  const trace = state.trace;
-  if (!trace || trace.command_id !== message.command_id || trace.events.some(e => e.node === 'receipt')) return;
-  const { payload, command_id } = message;
-  if (message.type === 'CertificateResult') {
-    trace.events.push({
-      event_id: payload.event_id, trace_id: command_id, command_id,
-      node: 'certificate_verify', source: 'server_runtime', executor: payload.executor,
-      outcome: payload.blocked ? 'rejected' : payload.verified ? 'passed' : 'info', code: payload.code,
-    });
-    trace.status = payload.blocked ? 'blocked' : payload.verified ? 'applied' : 'unconfirmed';
-  } else {
-    trace.events.push(...(payload.events ?? []));
-    trace.status = message.type === 'ProtocolError' ? 'rejected' : payload.status;
+// onSent: the write completed. Reveal (and play once) whatever the session has
+// already reported for this attempt.
+export function markSent(command) {
+  const meta = pending.get(command.command_id);
+  if (!meta) return;
+  meta.sent = true;
+  if (meta.record) commit(meta, meta.record);
+}
+
+function traceStatus(record) {
+  const receipt = record.steps.find(s => s.node === 'receipt');
+  if (receipt) {
+    const { result } = record;
+    if (result === 'applied' || result === 'noop' || result === 'duplicate' || result === 'rejected') return result;
+    if (result === 'CertificateResult') return 'pending'; // certificate verdict arrives separately
+    return 'rejected'; // ProtocolError carries its code as result
   }
-  trace.code = payload.code;
-  trace.events.push(localEvent({ command_id }, 'receipt'));
-  state.traces.push(structuredClone(trace));
+  if (record.steps.some(s => s.state === 'timeout')) return 'unconfirmed';
+  return 'pending';
+}
+
+function traceCode(record) {
+  for (const step of [...record.steps].reverse()) {
+    if (step.code) return step.code;
+  }
+  return null;
+}
+
+// Build the teaching view: local player action and the teaching-model node wrap
+// the session's transport-level steps. Server steps are passed through verbatim
+// so the export stays comparable with the raw reply evidence.
+function buildTrace(record, label, certificate) {
+  const command_id = record.command_id;
+  const byNode = node => record.steps.find(s => s.node === node);
+  const events = [localEvent(command_id, 'player_action')];
+  const serialize = byNode('serialize');
+  if (serialize) events.push(serialize);
+  if (!certificate) events.push(localEvent(command_id, 'transport_protect', 'info', 'teaching_model'));
+  const transportSend = byNode('transport_send');
+  if (transportSend) events.push(transportSend);
+  for (const step of record.steps) {
+    if (step.source === 'server_runtime' && step.node) events.push(step);
+  }
+  const receipt = byNode('receipt');
+  if (receipt) events.push(receipt);
+  return {
+    command_id,
+    attempt_id: record.attempt_id,
+    label,
+    certificate,
+    status: traceStatus(record),
+    code: traceCode(record),
+    events,
+  };
+}
+
+function commit(meta, record) {
+  const trace = buildTrace(record, meta.label, meta.certificate);
+  const existing = state.traces.findIndex(t => t.attempt_id === record.attempt_id);
+  if (existing >= 0) state.traces[existing] = trace; else state.traces.push(trace);
   state.traces = state.traces.slice(-32);
+  state.trace = trace;
+  state.selected = null;
+  if (existing < 0) {
+    animationAccumulator = 0; state.animationStep = -1; state.paused = false;
+  }
   renderFlow();
+}
+
+// onTrace: replace the snapshot for this attempt_id. Repeated notifications for
+// the same attempt never append stale steps because the whole record is rebuilt.
+export function applyTrace(record) {
+  if (!record || record.kind !== 'command') return;
+  const meta = pending.get(record.command_id);
+  if (!meta) return;
+  if (!meta.sent) { meta.record = record; return; }
+  commit(meta, record);
+}
+
+// onWaiting: a tracked state change has been pending for 3s without a receipt.
+export function markWaiting(command_id) {
+  const trace = findTrace(command_id);
+  if (!trace || trace.status !== 'pending') return;
+  trace.status = 'waiting';
+  renderFlow();
+}
+
+// onActivity: 7s without a receipt leaves the original request unconfirmed.
+export function markUnconfirmed(command_id) {
+  const trace = findTrace(command_id);
+  if (!trace || ['applied', 'noop', 'duplicate', 'rejected', 'blocked', 'unconfirmed'].includes(trace.status)) return;
+  trace.status = 'unconfirmed';
+  renderFlow();
+}
+
+// CertificateResult has no evidence events; the verdict arrives through onMessage.
+export function applyCertificateResult(payload, command_id) {
+  const trace = state.trace;
+  if (!trace || trace.command_id !== command_id || !trace.certificate) return;
+  const verify = {
+    event_id: payload.event_id, trace_id: command_id, command_id,
+    node: 'certificate_verify', source: 'server_runtime', executor: payload.executor,
+    outcome: payload.blocked ? 'rejected' : payload.verified ? 'passed' : 'info', code: payload.code,
+  };
+  const receiptIndex = trace.events.findIndex(e => e.node === 'receipt');
+  if (receiptIndex >= 0) trace.events.splice(receiptIndex, 0, verify);
+  else trace.events.push(verify);
+  trace.status = payload.blocked ? 'blocked' : payload.verified ? 'applied' : 'unconfirmed';
+  trace.code = payload.code;
+  renderFlow();
+}
+
+function findTrace(command_id) {
+  if (state.trace?.command_id === command_id) return state.trace;
+  return [...state.traces].reverse().find(t => t.command_id === command_id);
 }
 
 export function resetPlayer() {
@@ -63,6 +165,7 @@ export function resetPlayer() {
   state.paused = false;
   state.animationStep = -1;
   animationAccumulator = 0;
+  pending.clear();
   renderFlow();
 }
 
@@ -109,7 +212,7 @@ function showExplanation() {
 }
 
 const labels = { passed: '✓', rejected: '×', entered: '进入', info: '提示', teaching: '示意', waiting: '·' };
-const status = { pending: '等待服务端裁决', applied: '操作已确认', noop: '状态无需变更', duplicate: '重复请求已拦截',
+const status = { pending: '等待服务端裁决', waiting: '正在等待服务端确认', applied: '操作已确认', noop: '状态无需变更', duplicate: '重复请求已拦截',
   rejected: '请求已拒绝', blocked: '证书验证已拒绝', unconfirmed: '结果未判定' };
 
 let renderedList;

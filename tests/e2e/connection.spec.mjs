@@ -17,6 +17,11 @@ function expectSchema(events) {
   expect(events.map(e => matches(connectionSchema, e))).toEqual(events.map(() => true));
 }
 
+// Build a schema-valid connection event for direct renderer tests.
+function connEvent(node, outcome, code = null, trace_id = crypto.randomUUID(), sequence = node === 'connection_start' ? 0 : 1, extra = {}) {
+  return { event_id: crypto.randomUUID(), trace_id, sequence, source: 'client_runtime', node, outcome, code, ...extra };
+}
+
 test('one connection shows one handshake summary and reuses it for later plays; reconnect starts a new trace', async ({ page }) => {
   const sent = [];
   page.on('websocket', ws => ws.on('framesent', frame => sent.push(JSON.parse(frame.payload))));
@@ -83,11 +88,15 @@ test('one connection shows one handshake summary and reuses it for later plays; 
 
 test('a connection timeout is reported as failed and leaves later steps blank, never as a certificate result', async ({ page }) => {
   await page.goto('/');
-  const failed = await page.evaluate(async () => {
+  const failedTrace = crypto.randomUUID();
+  const failed = await page.evaluate(async ({ start, fail }) => {
     const connection = await import('/visualization/connection.mjs');
-    connection.beginConnection('ws_unencrypted');
-    connection.connectionFailed('请求确认超时。');
+    connection.applyConnectionEvent(start, 'ws_unencrypted');
+    connection.applyConnectionEvent(fail, 'ws_unencrypted');
     return connection.connectionSnapshot();
+  }, {
+    start: connEvent('connection_start', 'entered', null, failedTrace),
+    fail: connEvent('connection_failed', 'rejected', 'timeout', failedTrace),
   });
   expectSchema(failed.events);
   expect(failed.status).toBe('failed');
@@ -109,12 +118,16 @@ test('a connection timeout is reported as failed and leaves later steps blank, n
   await expect(page.locator('#connection-explanation')).toContainText('后续步骤留空');
   await expect(page.locator('#connection-explanation')).not.toContainText('证书被拒');
 
-  // Closing a connection while still connecting is a transport error, not a certificate error.
-  const closed = await page.evaluate(async () => {
+  // A transport error during connect is a transport error, not a certificate error.
+  const closedTrace = crypto.randomUUID();
+  const closed = await page.evaluate(async ({ start, fail }) => {
     const connection = await import('/visualization/connection.mjs');
-    connection.beginConnection('ws_unencrypted');
-    connection.connectionClosed();
+    connection.applyConnectionEvent(start, 'ws_unencrypted');
+    connection.applyConnectionEvent(fail, 'ws_unencrypted');
     return connection.connectionSnapshot();
+  }, {
+    start: connEvent('connection_start', 'entered', null, closedTrace),
+    fail: connEvent('connection_failed', 'rejected', 'transport_error', closedTrace),
   });
   expectSchema(closed.events);
   expect(closed.events.at(-1)).toMatchObject({ node: 'connection_failed', outcome: 'rejected', code: 'transport_error' });
@@ -174,11 +187,15 @@ test('all four scenarios export both a connection trace and the play or certific
 
 test('confirmed negotiated values are shown while unobserved fields stay omitted', async ({ page }) => {
   await page.goto('/');
-  const observed = await page.evaluate(async () => {
+  const trace_id = crypto.randomUUID();
+  const observed = await page.evaluate(async ({ start, ready }) => {
     const connection = await import('/visualization/connection.mjs');
-    connection.beginConnection('webtransport_quic');
-    connection.connectionReady({ alpn: 'h3', group: 'X25519', cipher: 'TLS_AES_256_GCM_SHA384', tls_version: undefined });
+    connection.applyConnectionEvent(start, 'webtransport_quic');
+    connection.applyConnectionEvent(ready, 'webtransport_quic');
     return connection.connectionSnapshot();
+  }, {
+    start: connEvent('connection_start', 'entered', null, trace_id),
+    ready: connEvent('connection_ready', 'passed', null, trace_id, 1, { negotiated: { alpn: 'h3', group: 'X25519', cipher: 'TLS_AES_256_GCM_SHA384' } }),
   });
   expectSchema(observed.events);
   expect(observed.events[1].negotiated).toEqual({ alpn: 'h3', tls_version: null, group: 'X25519', cipher: 'TLS_AES_256_GCM_SHA384' });
@@ -194,15 +211,19 @@ test('confirmed negotiated values are shown while unobserved fields stay omitted
 
 test('a stale connection failure cannot overwrite the newer connection summary', async ({ page }) => {
   await page.goto('/');
-  const snap = await page.evaluate(async () => {
+  const first = crypto.randomUUID(), second = crypto.randomUUID();
+  const events = [
+    connEvent('connection_start', 'entered', null, first),
+    connEvent('connection_start', 'entered', null, second),
+    connEvent('connection_failed', 'rejected', 'transport_error', first),
+    connEvent('connection_ready', 'passed', null, second),
+  ];
+  const snap = await page.evaluate(async events => {
     const connection = await import('/visualization/connection.mjs');
-    const first = connection.beginConnection('ws_unencrypted');
-    const second = connection.beginConnection('ws_unencrypted');
-    connection.connectionFailed('无法连接本机服务端，请确认 npm start 正在运行。', first);
-    connection.connectionReady({}, second);
+    for (const event of events) connection.applyConnectionEvent(event, 'ws_unencrypted');
     const s = connection.connectionSnapshot();
     return { status: s.status, code: s.code, nodes: s.events.map(e => e.node), outcomes: s.events.map(e => e.outcome) };
-  });
+  }, events);
   expect(snap.status).toBe('ready');
   expect(snap.code).toBeNull();
   expect(snap.nodes).toEqual(['connection_start', 'connection_ready']);
@@ -211,20 +232,21 @@ test('a stale connection failure cannot overwrite the newer connection summary',
 
 test('LAN mode shows the LAN WSS label and local mode keeps the local label', async ({ page }) => {
   await page.goto('/');
-  await page.evaluate(async () => {
+  const lan = crypto.randomUUID(), local = crypto.randomUUID();
+  const lanEvents = [connEvent('connection_start', 'entered', null, lan), connEvent('connection_ready', 'passed', null, lan)];
+  const localEvents = [connEvent('connection_start', 'entered', null, local), connEvent('connection_ready', 'passed', null, local)];
+  await page.evaluate(async events => {
     const connection = await import('/visualization/connection.mjs');
     connection.setConnectionMode('lan');
-    connection.beginConnection('wss');
-    connection.connectionReady({});
-  });
+    for (const event of events) connection.applyConnectionEvent(event, 'wss');
+  }, lanEvents);
   await expect(page.locator('#connection-mode')).toHaveText('局域网 WSS · TLS 1.3');
   await expect(page.locator('#connection-summary')).toContainText('局域网 WSS（TLS）连接');
-  await page.evaluate(async () => {
+  await page.evaluate(async events => {
     const connection = await import('/visualization/connection.mjs');
     connection.setConnectionMode(null);
-    connection.beginConnection('wss');
-    connection.connectionReady({});
-  });
+    for (const event of events) connection.applyConnectionEvent(event, 'wss');
+  }, localEvents);
   await expect(page.locator('#connection-mode')).toHaveText('本机 WSS · TLS');
   await expect(page.locator('#connection-summary')).toContainText('本机 WSS（TLS）连接');
 });

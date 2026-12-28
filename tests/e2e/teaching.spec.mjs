@@ -169,12 +169,18 @@ test('player fixture | a transport timeout is inconclusive, never a certificate 
   const { sent } = await observe(page);
   // Isolated renderer input, not part of the measured TLS controls above.
   await page.evaluate(async () => {
-    const { beginTrace, finishTrace } = await import('/visualization/player.mjs');
+    const player = await import('/visualization/player.mjs');
     const command_id = crypto.randomUUID();
-    beginTrace({ command_id }, 'test', true);
-    finishTrace({ type: 'CertificateResult', command_id, payload: {
-      verified: false, blocked: false, code: 'PROBE_TIMEOUT', executor: 'node_tls_probe', event_id: crypto.randomUUID(),
-    } });
+    const step = (node, sequence) => ({ event_id: crypto.randomUUID(), trace_id: command_id, command_id, source: 'client_runtime', producer: 'client', sequence, node, outcome: 'passed', explanation_key: node + '.passed', code: null, evidence_ref: null });
+    player.startAttempt({ command_id }, 'test', true);
+    player.markSent({ command_id });
+    player.applyTrace({
+      kind: 'command', connection_trace_id: crypto.randomUUID(), server_instance_id: null, connection_id: null,
+      trace_id: command_id, command_id, attempt_id: crypto.randomUUID(), request_type: 'CertificateProbe',
+      result: 'CertificateResult', revision: null, summarized: false,
+      steps: [step('serialize', 0), step('transport_send', 1), step('receipt', 2)],
+    });
+    player.applyCertificateResult({ verified: false, blocked: false, code: 'PROBE_TIMEOUT', executor: 'node_tls_probe', event_id: crypto.randomUUID() }, command_id);
   });
   await complete(page);
   await expect(page.locator('#trace-status')).toHaveText('结果未判定');

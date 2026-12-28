@@ -38,7 +38,7 @@ test('quick start during a pending Hello exports only the replacement handshake'
   await expect(page.locator('#connection-trace-id')).toHaveText('CONN ' + connection.trace_id.slice(0, 8).toUpperCase());
 });
 
-test('a rejected WS upgrade reports a transport error and permits a clean retry', async ({ page }) => {
+test('a rejected WS upgrade is reported as undetermined and permits a clean retry', async ({ page }) => {
   const app = await createApp({ port: 0, lab: false });
   try {
     await page.goto(app.url);
@@ -56,5 +56,5 @@ test('a failed schema request is not reported as a socket failure', async ({ pag
   await page.goto('/');
   await page.click('#quick-start');
   await expect(page.locator('#notice-text')).toHaveText('无法加载接口合同');
-  await expect(page.locator('#connection-status')).toHaveText('连接失败 · 原因未确认');
+  await expect(page.locator('#connection-status')).toHaveText('连接失败 · 原因未判定');
 });

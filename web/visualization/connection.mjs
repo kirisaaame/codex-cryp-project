@@ -1,8 +1,8 @@
 // Local connection observation view, separate from the play trace.
-// Events follow protocol/connection-event.schema.json. On the current WebSocket
-// demo the browser only knows that the connection started / became ready /
-// failed; negotiated handshake parameters stay null and are omitted by the UI.
-import { $, esc, icon, uid } from '/ui.mjs';
+// Events follow protocol/connection-event.schema.json. The session owns the
+// connection lifecycle and feeds this module one frozen event at a time through
+// applyConnectionEvent(); the browser no longer pushes its own client events.
+import { $, esc, icon } from '/ui.mjs';
 import { settings } from '/settings.mjs';
 
 function transportLabel(transport = state.transport, mode = state.mode) {
@@ -10,8 +10,7 @@ function transportLabel(transport = state.transport, mode = state.mode) {
   if (transport === 'webtransport_quic') return '本机 QUIC';
   return '本机 WS · 明文';
 }
-const FAILURE_TEXT = { timeout: '连接超时', transport_error: '传输错误', unknown: '原因未确认' };
-const FAILURE_CODES = ['timeout', 'transport_error', 'unknown'];
+const FAILURE_TEXT = { timeout: '连接超时', transport_error: '传输错误', unknown: '原因未判定' };
 const NEGOTIATED_KEYS = ['alpn', 'tls_version', 'group', 'cipher'];
 const NEGOTIATED_LABELS = { alpn: 'ALPN', tls_version: 'TLS 版本', group: '密钥交换组', cipher: '加密套件' };
 const NEGOTIATED_VALUE = /^[a-zA-Z0-9_.-]{1,64}$/;
@@ -35,28 +34,51 @@ function clearPlayback() {
   state.timer = null;
 }
 
-function pushEvent(node, outcome, code = null, extra = {}) {
-  const trace = state.trace;
-  const event = {
-    event_id: uid(), trace_id: trace.trace_id, sequence: trace.events.length,
-    source: 'client_runtime', node, outcome, code, ...extra,
-  };
-  trace.events.push(event);
-  return event;
+// Normalize observed TLS parameters to the connection-event contract: unknown
+// values stay null, only safe strings are kept, and all four keys are present.
+function negotiatedOf(event) {
+  const observed = {};
+  for (const key of NEGOTIATED_KEYS) {
+    const value = event?.negotiated?.[key];
+    observed[key] = typeof value === 'string' && NEGOTIATED_VALUE.test(value) ? value : null;
+  }
+  return observed;
 }
 
-// Start a fresh connection trace. Reconnecting assigns a new trace_id and id.
-export function beginConnection(transport = 'ws_unencrypted') {
-  clearPlayback();
-  state.transport = transport;
-  state.id = ++connectionSeq;
-  state.selected = null;
-  state.step = 0;
-  state.played = null;
-  state.trace = { trace_id: uid(), status: 'connecting', code: null, events: [] };
-  pushEvent('connection_start', 'entered');
+// The session owns the connection lifecycle. A connection_start always begins a
+// fresh summary (each connect() has a new trace_id). Terminal events only apply
+// to the current trace_id, so stale events and stale promises from an older
+// connection can never overwrite the newer summary.
+export function applyConnectionEvent(event, transport = state.transport) {
+  if (!event || typeof event !== 'object') return;
+  if (event.node === 'connection_start') {
+    clearPlayback();
+    state.transport = transport;
+    state.id = ++connectionSeq;
+    state.selected = null;
+    state.step = 0;
+    state.played = null;
+    state.trace = { trace_id: event.trace_id, status: 'connecting', code: null, events: [structuredClone(event)] };
+    renderConnection();
+    return;
+  }
+  const trace = state.trace;
+  if (!trace || trace.trace_id !== event.trace_id) return;
+  // One summary per connection: keep only the first occurrence of each node.
+  if (trace.events.some(e => e.node === event.node)) return;
+  const recorded = structuredClone(event);
+  if (event.node === 'connection_ready') recorded.negotiated = negotiatedOf(event);
+  trace.events.push(recorded);
+  if (event.node === 'connection_ready') {
+    trace.status = 'ready';
+    startPlayback(event.trace_id);
+  } else if (event.node === 'connection_failed') {
+    trace.status = 'failed';
+    trace.code = event.code ?? 'unknown';
+    state.step = nodes.length - 1;
+    state.selected = null;
+  }
   renderConnection();
-  return state.id;
 }
 
 // Local vs LAN WSS label comes from /api/health mode.
@@ -66,60 +88,18 @@ export function setConnectionMode(mode = null) {
   renderConnection();
 }
 
-// Mark the current connection ready. Only the first terminal event is kept.
-export function connectionReady(negotiated = {}, connectionId) {
-  if (connectionId !== undefined && connectionId !== state.id) return;
-  const trace = state.trace;
-  if (!trace || trace.status !== 'connecting') return;
-  const observed = {};
-  for (const key of NEGOTIATED_KEYS) {
-    const value = negotiated?.[key];
-    observed[key] = typeof value === 'string' && NEGOTIATED_VALUE.test(value) ? value : null;
-  }
-  pushEvent('connection_ready', 'passed', null, { negotiated: observed });
-  trace.status = 'ready';
-  startPlayback(trace.trace_id);
-}
-
-export function failureCode(errorOrMessage = '') {
-  const raw = typeof errorOrMessage === 'string' ? errorOrMessage : errorOrMessage?.message ?? '';
-  if (FAILURE_CODES.includes(raw)) return raw;
-  if (/超时/.test(raw)) return 'timeout';
-  if (/无法连接本机服务端|连接已结束|连接未建立|连接中断|断开/.test(raw)) return 'transport_error';
-  return 'unknown';
-}
-
-// Record a failed connection attempt. Transport failures never become certificate errors.
-export function connectionFailed(errorOrMessage = 'unknown', connectionId) {
-  if (connectionId !== undefined && connectionId !== state.id) return;
-  const trace = state.trace;
-  if (!trace || trace.status !== 'connecting') return;
-  const code = failureCode(errorOrMessage);
-  pushEvent('connection_failed', 'rejected', code);
-  trace.status = 'failed';
-  trace.code = code;
-  state.step = nodes.length - 1;
-  state.selected = null;
-  renderConnection();
-}
-
-// The transport closed. A ready connection keeps its summary; a pending one fails as transport error.
+// The transport closed. A ready connection keeps its summary and reads as closed.
+// A pending connection is failed by the session's connection_failed event instead.
 export function connectionClosed() {
   const trace = state.trace;
   if (!trace) return;
   clearPlayback();
-  if (trace.status === 'connecting') {
-    pushEvent('connection_failed', 'rejected', 'transport_error');
-    trace.status = 'failed';
-    trace.code = 'transport_error';
-  } else if (trace.status === 'ready') {
-    trace.status = 'closed';
-  }
+  if (trace.status === 'ready') trace.status = 'closed';
   state.step = nodes.length - 1;
   renderConnection();
 }
 
-// Snapshot used by the event export. Contains only local connection observations.
+// Snapshot used by the event export. Contains only the session's observations.
 export function connectionSnapshot() {
   const trace = state.trace;
   if (!trace) return null;
