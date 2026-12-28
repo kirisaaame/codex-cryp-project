@@ -1186,11 +1186,11 @@ async fn experiment_duplicate_request_three_summaries() {
     // 重发同样走到裁决（decided 计 2），但没有第二次提交：revision 仍是 6。
     assert_eq!(service.metrics().decided, 2);
 
-    // 伪造数值在解码层逐个被拒：只加一个未知字段，伤害、能量、生命各试一次，
+    // 伪造数值在解码层逐个被拒：只加一个未知字段，目标伤害、顶层伤害、能量、生命各试一次，
     // 每次拒绝后都用合法 SyncState 回读，证明拒绝没有改动状态、也没有进入裁决。
     let frames = [
         (
-            "damage",
+            "target.damage",
             serde_json::json!({
                 "protocol_version": 1,
                 "command_id": Uuid::new_v4().to_string(),
@@ -1201,6 +1201,22 @@ async fn experiment_duplicate_request_three_summaries() {
                 "payload": {
                     "card_instance_id": card.to_string(),
                     "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+                }
+            }),
+        ),
+        (
+            "payload.damage",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "damage": 9999,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
                 }
             }),
         ),
