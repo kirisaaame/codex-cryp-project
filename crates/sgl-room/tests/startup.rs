@@ -1,5 +1,5 @@
 //! 启动信号的进程级验证：配置、初始计数与对外就绪分开，
-//! 绑定失败或固定开局编号不符时不得发布端点。
+//! 固定开局编号/房号非法或绑定失败时不得发布端点。
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -66,6 +66,54 @@ fn lines_until_ready(args: &[&str]) -> Vec<String> {
     let _ = child.kill();
     let _ = child.wait();
     lines
+}
+
+#[test]
+fn invalid_fixture_room_id_is_rejected_before_startup() {
+    let dir = std::env::temp_dir().join(format!("sgl-room-invalid-room-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("创建临时目录");
+    let path = dir.join("F-NORMAL-invalid-room.json");
+    let text = std::fs::read_to_string(fixture("F-NORMAL.json")).expect("读取固定开局");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("解析固定开局");
+    // 保留原文件，只改临时副本的房号。
+    document["state"]["room_id"] = serde_json::Value::String("invalid".to_string());
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&document).expect("写回固定开局"),
+    )
+    .expect("写入临时固定开局");
+
+    let certs = absent_certs();
+    let output = run_to_exit(&[
+        "--port",
+        "0",
+        "--certs",
+        certs.to_str().expect("证书路径"),
+        "--fixture",
+        path.to_str().expect("固定开局路径"),
+    ]);
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(output.status.code(), Some(1), "配置错误必须以 1 退出");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("固定开局房号无效"),
+        "缺少可读配置错误: {stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "配置错误不得 panic: {stderr}");
+    let stdout = stdout_of(&output);
+    assert!(
+        !stdout.contains("event=room_init"),
+        "非法房号不得进入房间: {stdout}"
+    );
+    assert!(
+        !stdout.contains("event=room_ready"),
+        "非法房号不得发布端点: {stdout}"
+    );
+    assert!(
+        !stdout.contains("event=ready"),
+        "非法房号不得出现传输就绪: {stdout}"
+    );
 }
 
 #[test]

@@ -293,6 +293,7 @@ impl Actor {
     ) -> Self {
         let mut rooms = HashMap::new();
         if let Some(state) = config.fixture.clone() {
+            // 启动器已在读取配置时校验过房号，这里只是内部不变量。
             let room_id = Uuid::parse_str(&state.room_id).expect("fixture room_id");
             rooms.insert(room_id, Room::fixed(state, config.command_budget));
         }

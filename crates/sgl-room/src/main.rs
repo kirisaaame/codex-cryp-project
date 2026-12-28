@@ -71,6 +71,10 @@ async fn main() -> Result<()> {
                 .map(Uuid::parse_str)
                 .transpose()
                 .context("固定开局 experiment_run_id")?;
+            // 房号是预置房间的唯一身份，必须在启动前校验：非法时给出可读配置错误并非零退出，
+            // 不进入房间、不打印初始计数与就绪，也不绑定端点。
+            Uuid::parse_str(&state.room_id)
+                .with_context(|| format!("固定开局房号无效：{}", state.room_id))?;
             let declared = scenario.unwrap_or("normal");
             if state.scenario != declared || file_run != experiment_run {
                 let file_run = file_run.map_or_else(|| "none".to_string(), |id| id.to_string());
