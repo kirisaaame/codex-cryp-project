@@ -6,6 +6,7 @@ import { selectTransport, entryMode } from '../transport/index.mjs';
 import { startAttempt, markSent, applyTrace, markWaiting, markUnconfirmed, applyCertificateResult, resetPlayer, exportEvents } from '../visualization/player.mjs';
 import { applyConnectionEvent, applyTransportStatus, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
+import { experiment, experimentImpact, helloMismatch, joinRoomPayload, shortId } from './experiment.mjs';
 
 // Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
 const { openTransport, transportName } = selectTransport(entryMode());
@@ -50,13 +51,20 @@ function disconnect() {
 }
 
 async function connect() {
+  if (experiment?.invalid) throw new Error(`独立实验配置无效：${experiment.invalid}`);
   disconnect();
   Object.assign(state, {
     snapshot: null, lastPlay: null, selected: null, target: null, sceneResult: null, botPlayerId: null,
   });
   resetPlayer();
   renderGame();
-  await session.connect();
+  const ack = await session.connect();
+  const mismatch = helloMismatch(experiment, ack?.payload);
+  if (mismatch) {
+    disconnect();
+    renderGame();
+    throw new Error(mismatch);
+  }
 }
 
 function acceptSnapshot(s) {
@@ -126,16 +134,34 @@ async function run(action) {
   }
 }
 
+function prepareRoomDialog() {
+  if (!experiment?.fixed) return;
+  $('#room-form').elements.mode.value = 'join';
+  $('#room-id-input').value = experiment.roomId;
+  $('#room-id-field').hidden = true;
+  $('#room-dialog .segmented').hidden = true;
+  $('#room-dialog-copy').textContent = `固定实验房间 ${shortId(experiment.roomId)}：本页由独立实验实例提供，输入称呼后加入本轮固定开局，不能新建房间。`;
+}
+
+function openRoomDialog() {
+  if (experiment?.invalid) throw new Error(`独立实验配置无效：${experiment.invalid}`);
+  prepareRoomDialog();
+  $('#room-warning').hidden = !state.snapshot;
+  $('#room-dialog').showModal();
+}
+
 export function initGame() {
   $('#room-id-input').addEventListener('input', e => e.target.setCustomValidity(''));
   $('#room-form').addEventListener('change', () => {
+    if (experiment?.fixed) { $('#room-id-field').hidden = true; return; }
     $('#room-id-field').hidden = $('#room-form').elements.mode.value !== 'join';
     if ($('#room-id-field').hidden) $('#room-id-input').setCustomValidity('');
   });
   $('#room-form').addEventListener('submit', e => { e.preventDefault(); run(async () => {
-    const mode = $('#room-form').elements.mode.value, name = $('#player-name').value.trim();
-    let target = $('#room-id-input').value.trim();
-    if (mode === 'join' && state.lan && target.startsWith('https://')) {
+    const fixed = Boolean(experiment?.fixed);
+    const mode = fixed ? 'join' : $('#room-form').elements.mode.value, name = $('#player-name').value.trim();
+    let target = fixed ? experiment.roomId : $('#room-id-input').value.trim();
+    if (!fixed && mode === 'join' && state.lan && target.startsWith('https://')) {
       const invite = URL.parse(target);
       if (!invite || invite.origin !== location.origin || invite.pathname !== '/') {
         $('#room-id-input').setCustomValidity('请使用当前房主生成的邀请链接。');
@@ -145,25 +171,47 @@ export function initGame() {
       target = invite.searchParams.get('room') ?? '';
     }
     if (!name) throw new Error('请填写玩家名称。');
-    if (mode === 'join' && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target)) {
+    if (!fixed && mode === 'join' && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target)) {
       $('#room-id-input').setCustomValidity(state.lan ? '请粘贴完整邀请链接或房间 ID。' : '请粘贴完整房间 ID。');
       $('#room-id-input').reportValidity();
       return;
     }
-    $('#room-dialog').close(); setScene('normal'); await connect();
-    const response = await request(buildCommand('JoinRoom', { mode, target_room_id: mode === 'join' ? target : null, display_name: name, experiment_run_id: null }));
+    $('#room-dialog').close();
+    setScene(experiment?.invalid ? 'normal' : experiment?.scene ?? 'normal');
+    await connect();
+    const response = await request(buildCommand('JoinRoom', joinRoomPayload(experiment, { mode, target, name })));
     if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') {
-      const created = state.lan ? '已建房。点击「分享邀请」，把链接发给同一局域网的队友。' : '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。';
-      notice(mode === 'create' ? created : '已加入房间。双方准备后由房主开始。', 'success');
+      if (fixed) {
+        notice(experiment.scenario === 'duplicate_request'
+          ? '已加入固定实验房间。先正常打出一张牌，再点击「重发上次请求」。'
+          : '已加入固定实验房间。选择伪造字段后点击「注入请求」，每条拒绝后页面会自动发送合法同步。', 'success');
+      } else {
+        const created = state.lan ? '已建房。点击「分享邀请」，把链接发给同一局域网的队友。' : '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。';
+        notice(mode === 'create' ? created : '已加入房间。双方准备后由房主开始。', 'success');
+      }
     }
   }); });
+  if (experiment) {
+    const scene = experiment.invalid ? 'normal' : experiment.scene;
+    state.sceneChoice = scene;
+    setScene(scene);
+    prepareRoomDialog();
+    renderExperiment();
+    notice(experimentImpact(), experiment.invalid ? 'error' : '');
+  }
   document.addEventListener('change', e => {
     if (e.target.id === 'certificate-case') state.certificateCase = e.target.value;
   });
   document.addEventListener('click', e => {
     const button = e.target.closest('button'); if (!button || button.disabled) return;
     if (button.dataset.close) { $(`#${button.dataset.close}`).close(); return; }
-    if (button.dataset.scene) { showScene(button.dataset.scene); return; }
+    if (button.dataset.scene) {
+      if (experiment) {
+        notice(experiment.invalid ? `独立实验配置无效：${experiment.invalid}` : `当前是固定场景「${experiment.label}」的独立实验页面，不能在本页切换场景；请由启动器结束本实例后重新启动实验。`, 'error');
+        return;
+      }
+      showScene(button.dataset.scene); return;
+    }
     if (button.dataset.toggle) { $(`#${button.dataset.toggle === 'flow' ? 'flow-panel' : 'scenes-panel'}`).classList.toggle('open'); return; }
     if (button.dataset.card) {
       state.selected = button.dataset.card; const card = state.snapshot.self_hand.find(c => c.card_instance_id === state.selected), d = CARDS[card.definition_id];
@@ -173,10 +221,15 @@ export function initGame() {
       switch (button.id) {
         case 'settings-top': case 'open-settings': openSettings(); break;
         case 'restore-settings': restoreSettings(); break;
-        case 'room-button': $('#room-warning').hidden = !state.snapshot; $('#room-dialog').showModal(); break;
-        case 'quick-start': case 'new-demo': if (state.snapshot) showScene('normal'); else await quickStart(); break;
+        case 'room-button': openRoomDialog(); break;
+        case 'quick-start': case 'new-demo':
+          if (experiment?.fixed) { openRoomDialog(); break; }
+          if (state.snapshot) showScene('normal');
+          else await quickStart(experiment?.invalid ? 'normal' : experiment?.scene ?? 'normal');
+          break;
         case 'start-scene':
           $('#scene-dialog').close();
+          if (experiment) throw new Error('独立实验页面已固定场景，不能在本页切换。');
           if (state.sceneChoice === 'cert') { setScene('cert'); await connect(); await probeCertificate(); }
           else await quickStart(state.sceneChoice); break;
         case 'run-certificate': if (!state.connected) await connect(); await probeCertificate(); break;

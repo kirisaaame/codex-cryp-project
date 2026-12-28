@@ -5,6 +5,7 @@ import { initGame } from '/game/controller.mjs';
 import { resetPlayer } from '/visualization/player.mjs';
 import { selectTransport, entryMode } from '/transport/index.mjs';
 import { setConnectionMode } from '/visualization/connection.mjs';
+import { experiment } from '/game/experiment.mjs';
 
 // Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
 const { transportName } = selectTransport(entryMode());
@@ -35,4 +36,4 @@ if (transportName === 'webtransport_quic') {
   }).catch(() => notice('无法访问游戏服务，请检查服务地址和连接。', 'error'));
 }
 const invitedRoom = new URLSearchParams(location.search).get('room');
-if (invitedRoom) { $('#room-id-input').value = invitedRoom; $('#room-form').elements.mode.value = 'join'; $('#room-id-field').hidden = false; $('#player-name').value = '旅人二'; $('#room-dialog').showModal(); }
+if (invitedRoom && !experiment?.fixed) { $('#room-id-input').value = invitedRoom; $('#room-form').elements.mode.value = 'join'; $('#room-id-field').hidden = false; $('#player-name').value = '旅人二'; $('#room-dialog').showModal(); }
