@@ -2,14 +2,13 @@ import { CARDS, RULESET, ERROR_TEXT } from '/shared/cards.mjs';
 import { $, uid, notice } from '/ui.mjs';
 import { beep, openSettings, restoreSettings } from '/settings.mjs';
 import { createSession } from '../transport/session.mjs';
-import { selectTransport } from '../transport/index.mjs';
+import { selectTransport, entryMode } from '../transport/index.mjs';
 import { startAttempt, markSent, applyTrace, markWaiting, markUnconfirmed, applyCertificateResult, resetPlayer, exportEvents } from '../visualization/player.mjs';
 import { applyConnectionEvent, applyTransportStatus, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
-// The formal HTTPS page always talks QUIC; the plain-HTTP dev server stays an
-// explicit WS control. Selection is explicit and never falls back automatically.
-const { openTransport, transportName } = selectTransport(location.protocol === 'https:' ? 'quic' : 'ws');
+// Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
+const { openTransport, transportName } = selectTransport(entryMode());
 
 const waitingText = '正在等待服务端确认操作…';
 const session = createSession(openTransport, {

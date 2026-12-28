@@ -38,7 +38,7 @@ test('quick start during a pending Hello exports only the replacement handshake'
   await expect(page.locator('#connection-trace-id')).toHaveText('CONN ' + connection.trace_id.slice(0, 8).toUpperCase());
 });
 
-test('a rejected WS upgrade is reported as undetermined and permits a clean retry', async ({ page }) => {
+test('a rejected WS upgrade reports a transport error and permits a clean retry', async ({ page }) => {
   const app = await createApp({ port: 0, lab: false });
   try {
     await page.goto(app.url);

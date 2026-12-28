@@ -3,12 +3,11 @@ import { applySettings, settingsError } from './settings.mjs';
 import { renderGame, state } from '/game/view.mjs';
 import { initGame } from '/game/controller.mjs';
 import { resetPlayer } from '/visualization/player.mjs';
-import { selectTransport } from '/transport/index.mjs';
+import { selectTransport, entryMode } from '/transport/index.mjs';
 import { setConnectionMode } from '/visualization/connection.mjs';
 
-// The formal HTTPS page talks QUIC; the plain-HTTP dev server stays an explicit
-// WS control. Selection is explicit and never falls back automatically.
-const { transportName } = selectTransport(location.protocol === 'https:' ? 'quic' : 'ws');
+// Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
+const { transportName } = selectTransport(entryMode());
 
 initGame();
 applySettings();
@@ -20,7 +19,8 @@ if (transportName === 'webtransport_quic') {
   // Static HTTPS entry: QUIC only. No /api/health, /socket or Node cert probe.
   $('#transport-tag').innerHTML = '<i></i> 本机 QUIC';
 } else {
-  // WS dev server keeps LAN/TLS-lab detection through /api/health.
+  if (transportName === 'wss') $('#transport-tag').innerHTML = '<i></i> 本机 WSS · TLS';
+  // Node WS/WSS server keeps LAN/TLS-lab detection through /api/health.
   fetch('/api/health').then(r => r.json()).then(h => {
     if (h.mode === 'lan') {
       state.lan = true;

@@ -1,7 +1,7 @@
 import { $, esc, icon, uid, notice } from '/ui.mjs';
 import { settings } from '/settings.mjs';
 import { topics, observation } from './lessons.mjs';
-import { connectionSnapshot } from './connection.mjs';
+import { connectionSnapshot, currentConnectionTraceId } from './connection.mjs';
 
 const state = { trace: null, traces: [], animationStep: -1, paused: false, selected: null };
 // Client metadata keyed by command_id. The session owns the transport-level trace
@@ -89,6 +89,7 @@ function buildTrace(record, label, certificate) {
   return {
     command_id,
     attempt_id: record.attempt_id,
+    connection_trace_id: record.connection_trace_id,
     label,
     certificate,
     status: traceStatus(record),
@@ -114,6 +115,10 @@ function commit(meta, record) {
 // the same attempt never append stale steps because the whole record is rebuilt.
 export function applyTrace(record) {
   if (!record || record.kind !== 'command') return;
+  // Drop late snapshots from an older connection before they can overwrite the
+  // current summary or play an animation for a stale attempt.
+  const current = currentConnectionTraceId();
+  if (current && record.connection_trace_id && record.connection_trace_id !== current) return;
   const meta = pending.get(record.command_id);
   if (!meta) return;
   if (!meta.sent) { meta.record = record; return; }

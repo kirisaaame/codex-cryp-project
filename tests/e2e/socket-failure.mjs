@@ -21,14 +21,14 @@ export async function checkRejectedUpgrade(page, server) {
   try {
     await page.click('#quick-start');
     await expect(page.locator('#notice-text')).toHaveText('无法连接游戏服务，请确认服务仍在运行。局域网玩家请核对本次邀请。');
-    await expect(page.locator('#connection-status')).toHaveText('连接失败 · 原因未判定');
+    await expect(page.locator('#connection-status')).toHaveText('连接失败 · 传输错误');
     const download = page.waitForEvent('download');
     await page.click('#export-events');
     const { connection, traces } = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-    expect(connection).toMatchObject({ status: 'failed', code: 'unknown' });
+    expect(connection).toMatchObject({ status: 'failed', code: 'transport_error' });
     expect(connection.events.map(e => [e.node, e.outcome, e.code])).toEqual([
       ['connection_start', 'entered', null],
-      ['connection_failed', 'rejected', 'unknown'],
+      ['connection_failed', 'rejected', 'transport_error'],
     ]);
     expect(traces).toEqual([]);
     await expect.poll(() => responses.length).toBe(1);

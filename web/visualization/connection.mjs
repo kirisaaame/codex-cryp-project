@@ -116,6 +116,12 @@ export function connectionSnapshot() {
   return { trace_id: trace.trace_id, status: trace.status, code: trace.code, events: structuredClone(trace.events) };
 }
 
+// The trace_id of the current connection summary, used to drop late play snapshots
+// that still carry an older connection's connection_trace_id.
+export function currentConnectionTraceId() {
+  return state.trace?.trace_id ?? null;
+}
+
 function displayedEvent(trace, id) {
   if (!trace) return null;
   if (id === 'connection_ready') return trace.events.findLast(e => e.node === 'connection_ready' || e.node === 'connection_failed') ?? null;
