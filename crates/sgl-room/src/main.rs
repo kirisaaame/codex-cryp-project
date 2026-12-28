@@ -27,11 +27,14 @@ async fn main() -> Result<()> {
     let service = RoomService::spawn(RoomConfig::default());
     let server = Server::bind(port, &certs, Duration::from_secs(30))?;
     println!("event=room_listen port={}", server.port());
+    // 关房必须早于传输关闭端点：此时在房连接仍可写，RoomClosed(server_shutdown) 才能发出。
     let stop = async {
         tokio::signal::ctrl_c().await?;
+        service.shutdown().await;
         Ok(())
     };
     let result = server.serve(service.clone(), stop).await;
+    // serve 异常返回时 stop 未触发，这里兜底；正常路径第二次调用为空操作。
     service.shutdown().await;
     result
 }
