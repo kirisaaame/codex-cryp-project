@@ -9,11 +9,11 @@
 | 版本 | 可复验的内容 |
 |---|---|
 | [main@af67cff](https://github.com/kirisaaame/ecnu-cryp-project/commit/af67cff518576b6bf646edf82e5cbcb006fb395c) | 本机 Web 对局、连接与出牌双轨迹、S1–S3 [QUIC 传输原型](../prototypes/quic-echo/README.md)、S4 [Rust 战斗规则](17-C部分交接说明.md)、停服修复和 [B-15 测试工具](progress/B-15-S5真实房间联调计划.md)。在主线运行 `--s5` 时需指定 A 的集成目录 |
-| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)、[正式房间](../crates/sgl-room/src/lib.rs)及 [S5 联调结果](progress/A-12-S5接口联调.md#9-s5-集成验收)。双机候选版为 `c66f022`。[Windows 回归](https://github.com/kirisaaame/ecnu-cryp-project/actions/runs/51985773529)已在 `4955ab7` 通过。见[证书复测与本机限制](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
+| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)、[正式房间](../crates/sgl-room/src/lib.rs)、[S5 联调结果](progress/A-12-S5接口联调.md#9-s5-集成验收)及 [D 的正式 QUIC 页面](https://github.com/kirisaaame/ecnu-cryp-project/pull/16)。双机候选版为 `c66f022`。[Windows 回归](https://github.com/kirisaaame/ecnu-cryp-project/actions/runs/51985773529)已在 `4955ab7` 通过。见[证书复测与本机限制](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
 
 ## 接下来做什么
 
-1. **S6 页面联调。** [S6 已匹配 16/16](progress/A-13-S6页面专项验收.md#10-同局复测与交付阻塞)，暂不签收。A 将 [B 的 #17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17)、[C 的 #18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 和 [D 的 #16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16) 放在隔离目录联调。04、07 已取得真实 QUIC 同局记录。[D 的截图整改已通过](progress/A-13-S6页面专项验收.md#11-截图与页面回归)。B 需让原始页面测试识别新版普通房间的就绪信号，C 需在服务启动前拒绝无效开局房号。三份 PR 仍为草稿。
+1. **S6 页面联调。** [D 的 #16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16) 已合入 A 分支。页面用例已匹配 16/16，尚未正式签收。[C 的 #18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 已修复无效开局房号，单支及组合复验通过。[B 的 #17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17) 仍需让原始页面测试识别新版就绪信号。见[合并后回归与下一步](progress/A-13-S6页面专项验收.md#12-合并后回归与下一步)。
 2. **S7 实验准备。** B、C 可并行对接隔离启动器与正式房间。页面通过后，A 按[实验标准 18 项](progress/A-13-S7实验验收.md)复验证书异常、重复请求与伪造数值。S6 尚未签收，S7 正式实验待测。
 3. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
@@ -23,7 +23,7 @@
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
-A 的工具已可复测。按 [S6 页面预检](progress/A-13-S6页面专项验收.md#5-a-131-页面预检与记录检查)验证双窗口与 AI，按 [S7 结果检查](progress/A-13-S7实验验收.md#4-a-132-实验结果与脱敏检查)核对实验记录。按 [A-14](progress/A-14-性能采样准备.md)生成五轮采样计划。正式游戏页面、实验和性能数据均待验收。
+A 的工具已可复测。按 [S6 页面预检](progress/A-13-S6页面专项验收.md#5-a-131-页面预检与记录检查)验证双窗口与 AI，按 [S7 结果检查](progress/A-13-S7实验验收.md#4-a-132-实验结果与脱敏检查)核对实验记录。按 [A-14](progress/A-14-性能采样准备.md)生成五轮采样计划。页面回归记录见 [S6 验收](progress/A-13-S6页面专项验收.md#12-合并后回归与下一步)。正式实验和性能数据待验收。
 
 ## 容易漏掉的细节
 
