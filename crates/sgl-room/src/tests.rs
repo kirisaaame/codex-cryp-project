@@ -656,6 +656,78 @@ async fn rejected_play_keeps_revision_and_legal_play_recovers() {
     );
 }
 
+/// 越权目标（攻击选自己、治疗选敌方）在 rule_check 拒绝：版本不动、不广播，
+/// 随后合法出牌仍成功。对应 S6-04 的“不可用目标”两条与服务端可复现的请求口径。
+#[tokio::test]
+async fn invalid_targets_are_rejected_without_version_change() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let joined = join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    let alpha_id =
+        Uuid::parse_str(payload(&joined)["player_id"].as_str().expect("甲编号")).unwrap();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let strike = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let mend = Uuid::parse_str("51f51f57-1fdd-44ca-a56d-1da181809a8c").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let overreach = |id: Uuid, card: Uuid, kind: &str, entity: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: kind.to_string(),
+                    entity_id: entity,
+                },
+            },
+        )
+    };
+
+    let attack_self = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(attack_self, strike, "self", alpha_id));
+    let refused = reply(&mut alpha_rx, attack_self).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "INVALID_TARGET");
+
+    let heal_enemy = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(heal_enemy, mend, "enemy", enemy));
+    let refused = reply(&mut alpha_rx, heal_enemy).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "INVALID_TARGET");
+    assert!(beta_rx.try_recv().is_err(), "拒绝不得广播");
+
+    let applied = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(applied, strike, "enemy", enemy));
+    let played = reply(&mut alpha_rx, applied).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["revision"], 6);
+    let seen = push(&mut beta_rx, "card_played").await;
+    assert_eq!(payload(&seen)["snapshot"]["revision"], 6);
+}
+
 #[tokio::test]
 async fn budget_exhaustion_keeps_sync() {
     let service = RoomService::spawn(
