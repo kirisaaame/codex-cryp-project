@@ -14,7 +14,14 @@ export function openWebSocket({ onText, onClose, onStatus = () => {} }) {
       onStatus({ source: 'client_runtime', mode: transportName, state: 'failed', reason: '握手被拒绝。', code: 'transport_error' });
       reject(new Error('无法连接游戏服务，请确认服务仍在运行。局域网玩家请核对本次邀请。'));
     };
-    socket.addEventListener('open', resolve, { once: true });
+    // Only treat error/close as a handshake failure before the connection is open.
+    // Once open, a later normal close must reach the outer onClose listener, not fail.
+    const onOpen = () => {
+      socket.removeEventListener('error', fail);
+      socket.removeEventListener('close', fail);
+      resolve();
+    };
+    socket.addEventListener('open', onOpen, { once: true });
     socket.addEventListener('error', fail, { once: true });
     socket.addEventListener('close', fail, { once: true });
   });

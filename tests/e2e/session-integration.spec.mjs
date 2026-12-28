@@ -51,6 +51,34 @@ test('a rejected WS upgrade reports a transport error and permits a clean retry'
   }
 });
 
+test('a normal close after open reports no handshake failure', async ({ page }) => {
+  const app = await createApp({ port: 0, lab: false });
+  try {
+    await page.goto(app.url);
+    const result = await page.evaluate(async () => {
+      const { openWebSocket } = await import('/transport/websocket.mjs');
+      const out = { opened: false, closed: 0, failures: 0 };
+      let finish;
+      const closed = new Promise(resolve => { finish = resolve; });
+      const socket = openWebSocket({
+        onText() {},
+        onStatus(event) { if (event.state === 'failed') out.failures++; },
+        onClose() { out.closed++; finish(); },
+      });
+      await socket.ready;
+      out.opened = true;
+      socket.close();
+      await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 3000))]);
+      return out;
+    });
+    expect(result.opened).toBe(true);
+    expect(result.closed).toBe(1);
+    expect(result.failures).toBe(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test('a failed schema request is not reported as a socket failure', async ({ page }) => {
   await page.route('**/protocol/server-message.schema.json', route => route.fulfill({ status: 503 }));
   await page.goto('/');
