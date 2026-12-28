@@ -22,8 +22,11 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 /// 对外可读的运行计数。`enqueued/dequeued/decided/cleaned` 只增不减。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `scenario` 与 `experiment_run_id` 标明本实例是普通对局还是业务实验。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metrics {
+    pub scenario: &'static str,
+    pub experiment_run_id: Option<Uuid>,
     pub rooms: usize,
     pub bindings: usize,
     pub ai_tasks: usize,
@@ -47,8 +50,10 @@ struct Counters {
 }
 
 impl Counters {
-    fn metrics(&self) -> Metrics {
+    fn metrics(&self, scenario: &'static str, experiment_run_id: Option<Uuid>) -> Metrics {
         Metrics {
+            scenario,
+            experiment_run_id,
             rooms: self.rooms.load(Ordering::Relaxed),
             bindings: self.bindings.load(Ordering::Relaxed),
             ai_tasks: self.ai_tasks.load(Ordering::Relaxed),
@@ -135,7 +140,10 @@ impl RoomService {
     }
 
     pub fn metrics(&self) -> Metrics {
-        self.inner.counters.metrics()
+        self.inner.counters.metrics(
+            self.inner.config.scenario,
+            self.inner.config.experiment_run_id,
+        )
     }
 
     /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。

@@ -47,6 +47,21 @@ impl Default for RoomConfig {
 }
 
 impl RoomConfig {
+    /// 构造非 normal 的业务实验实例：场景取自协议闭集，本轮运行编号由启动器给出。
+    ///
+    /// # Panics
+    ///
+    /// 场景为 `normal` 或不在协议闭集内时立即失败。
+    pub fn experiment(mut self, scenario: &str, run: Uuid) -> Self {
+        assert!(
+            scenario != "normal",
+            "normal 场景不能带实验编号，请直接使用默认配置"
+        );
+        self.scenario = static_scenario(scenario);
+        self.experiment_run_id = Some(run);
+        self
+    }
+
     /// 从固定开局文件构造配置，场景与运行编号随状态一起固定。
     ///
     /// # Panics

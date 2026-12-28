@@ -100,11 +100,15 @@ fn cmd(
 }
 
 fn join_action(room: Option<Uuid>, name: &str) -> Action {
+    join_run(room, name, None)
+}
+
+fn join_run(room: Option<Uuid>, name: &str, run: Option<Uuid>) -> Action {
     Action::JoinRoom {
         mode: if room.is_some() { "join" } else { "create" }.to_string(),
         target_room_id: room,
         display_name: name.to_string(),
-        experiment_run_id: None,
+        experiment_run_id: run,
     }
 }
 
@@ -811,6 +815,58 @@ async fn noop_ready_keeps_revision() {
     let again = ready(&service, &host, &mut host_rx, room, true).await;
     assert_eq!(status(&again), "noop");
     assert_eq!(payload(&again)["snapshot"]["revision"], 2);
+}
+
+#[tokio::test]
+async fn experiment_run_binds_before_seating() {
+    let run = Uuid::new_v4();
+    let service = RoomService::spawn(RoomConfig::default().experiment("duplicate_request", run));
+    let (host, mut host_rx) = mock();
+
+    let submit = |sink: &Arc<Mock>, room: Option<Uuid>, name: &str, run: Option<Uuid>| {
+        let id = Uuid::new_v4();
+        service.test_submit(sink, cmd(id, None, None, None, join_run(room, name, run)));
+        id
+    };
+
+    // 普通客户端（空编号）不能进入实验实例。
+    let id = submit(&host, None, "旅人", None);
+    let missing = reply(&mut host_rx, id).await;
+    assert_eq!(status(&missing), "rejected");
+    assert_eq!(code(&missing), "EXPERIMENT_MISMATCH");
+    assert!(payload(&missing)["player_id"].is_null());
+    let metrics = service.metrics();
+    assert_eq!(metrics.scenario, "duplicate_request");
+    assert_eq!(metrics.experiment_run_id, Some(run));
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+
+    // 编号不符同样不占座。
+    let id = submit(&host, None, "旅人", Some(Uuid::new_v4()));
+    assert_eq!(code(&reply(&mut host_rx, id).await), "EXPERIMENT_MISMATCH");
+
+    // 正确编号：建房并占座。
+    let id = submit(&host, None, "旅人", Some(run));
+    let created = reply(&mut host_rx, id).await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+
+    // 空编号的第二个连接加入已有实验房：拒绝且不改变绑定。
+    let (guest, mut guest_rx) = mock();
+    let id = submit(&guest, Some(room), "旅人", None);
+    assert_eq!(code(&reply(&mut guest_rx, id).await), "EXPERIMENT_MISMATCH");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+
+    // 携带正确编号的队友可以正常入座。
+    let id = submit(&guest, Some(room), "旅人", Some(run));
+    assert_eq!(status(&reply(&mut guest_rx, id).await), "applied");
+    push(&mut host_rx, "joined").await;
+    assert_eq!(service.metrics().bindings, 2);
 }
 
 #[tokio::test]
