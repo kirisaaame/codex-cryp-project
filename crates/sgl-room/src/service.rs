@@ -22,8 +22,11 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 /// 对外可读的运行计数。`enqueued/dequeued/decided/cleaned` 只增不减。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `scenario` 与 `experiment_run_id` 标明本实例是普通对局还是业务实验。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metrics {
+    pub scenario: &'static str,
+    pub experiment_run_id: Option<Uuid>,
     pub rooms: usize,
     pub bindings: usize,
     pub ai_tasks: usize,
@@ -47,8 +50,10 @@ struct Counters {
 }
 
 impl Counters {
-    fn metrics(&self) -> Metrics {
+    fn metrics(&self, scenario: &'static str, experiment_run_id: Option<Uuid>) -> Metrics {
         Metrics {
+            scenario,
+            experiment_run_id,
             rooms: self.rooms.load(Ordering::Relaxed),
             bindings: self.bindings.load(Ordering::Relaxed),
             ai_tasks: self.ai_tasks.load(Ordering::Relaxed),
@@ -130,12 +135,20 @@ impl RoomService {
                 tx: tx.clone(),
             }),
         };
+        // 初始计数与配置、对外就绪分开：只有固定开局会在启动时预置一房。
+        println!(
+            "event=room_init rooms={}",
+            usize::from(config.fixture.is_some())
+        );
         tokio::spawn(Actor::new(config, rx, tx, counters).run());
         service
     }
 
     pub fn metrics(&self) -> Metrics {
-        self.inner.counters.metrics()
+        self.inner.counters.metrics(
+            self.inner.config.scenario,
+            self.inner.config.experiment_run_id,
+        )
     }
 
     /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。
@@ -280,6 +293,7 @@ impl Actor {
     ) -> Self {
         let mut rooms = HashMap::new();
         if let Some(state) = config.fixture.clone() {
+            // 启动器已在读取配置时校验过房号，这里只是内部不变量。
             let room_id = Uuid::parse_str(&state.room_id).expect("fixture room_id");
             rooms.insert(room_id, Room::fixed(state, config.command_budget));
         }
@@ -296,7 +310,6 @@ impl Actor {
             ids: UuidSource,
         };
         actor.refresh();
-        println!("event=room_ready rooms={}", actor.rooms.len());
         actor
     }
 

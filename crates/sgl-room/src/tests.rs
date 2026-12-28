@@ -100,11 +100,15 @@ fn cmd(
 }
 
 fn join_action(room: Option<Uuid>, name: &str) -> Action {
+    join_run(room, name, None)
+}
+
+fn join_run(room: Option<Uuid>, name: &str, run: Option<Uuid>) -> Action {
     Action::JoinRoom {
         mode: if room.is_some() { "join" } else { "create" }.to_string(),
         target_room_id: room,
         display_name: name.to_string(),
-        experiment_run_id: None,
+        experiment_run_id: run,
     }
 }
 
@@ -181,15 +185,76 @@ fn seat(value: &Value) -> u8 {
         .expect("座位") as u8
 }
 
-fn fixture() -> GameState {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/F-NORMAL.json"
+fn fixture_doc(name: &str) -> Value {
+    let path = format!(
+        "{}/../../tests/fixtures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
     );
-    let document: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
-            .expect("固定数据");
-    serde_json::from_value(document["state"].clone()).expect("固定状态")
+    serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读")).expect("固定数据")
+}
+
+fn fixture_named(name: &str) -> GameState {
+    serde_json::from_value(fixture_doc(name)["state"].clone()).expect("固定状态")
+}
+
+fn fixture() -> GameState {
+    fixture_named("F-NORMAL")
+}
+
+/// 三份摘要共用的投影字段：版本、回合、敌人生命、本人能量与手牌张数。
+fn summary(snapshot: &Value) -> Value {
+    serde_json::json!({
+        "revision": snapshot["revision"],
+        "round": snapshot["round"],
+        "enemy_hp": snapshot["enemy"]["hp"],
+        "energy": snapshot["players"][0]["energy"],
+        "hand": snapshot["players"][0]["hand_count"],
+    })
+}
+
+/// 去掉观察者相关字段后的公开投影，用于两端逐字段对照。
+fn public(snapshot: &Value) -> Value {
+    let mut shared = snapshot.clone();
+    if let Some(map) = shared.as_object_mut() {
+        map.remove("viewer_player_id");
+        map.remove("self_hand");
+    }
+    shared
+}
+
+fn viewer(snapshot: &Value) -> String {
+    snapshot["viewer_player_id"]
+        .as_str()
+        .expect("观察者号")
+        .to_string()
+}
+
+fn hand_ids(snapshot: &Value) -> Vec<String> {
+    snapshot["self_hand"]
+        .as_array()
+        .expect("本人手牌")
+        .iter()
+        .map(|card| {
+            card["card_instance_id"]
+                .as_str()
+                .expect("卡牌实例号")
+                .to_string()
+        })
+        .collect()
+}
+
+fn fixture_hand(document: &Value, seat: usize) -> Vec<String> {
+    document["state"]["players"][seat]["hand"]
+        .as_array()
+        .expect("固定手牌")
+        .iter()
+        .map(|card| {
+            card["card_instance_id"]
+                .as_str()
+                .expect("卡牌实例号")
+                .to_string()
+        })
+        .collect()
 }
 
 fn fixture_room() -> Uuid {
@@ -507,6 +572,162 @@ async fn fixed_scenario_projection_and_actions() {
     push(&mut alpha_rx, "round_advanced").await;
 }
 
+/// 拒绝不改版本、不广播，随后合法动作仍推进；双方公开视图逐字段一致。
+#[tokio::test]
+async fn rejected_play_keeps_revision_and_legal_play_recovers() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let card = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let play = |id: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        )
+    };
+
+    let applied = Uuid::new_v4();
+    service.test_submit(&alpha, play(applied));
+    let played = reply(&mut alpha_rx, applied).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["revision"], 6);
+    let seen = push(&mut beta_rx, "card_played").await;
+    assert_eq!(payload(&seen)["snapshot"]["revision"], 6);
+    assert_eq!(
+        public(&payload(&played)["snapshot"]),
+        public(&payload(&seen)["snapshot"]),
+        "拒绝前双方公开视图必须一致"
+    );
+
+    // 同一张牌已离手，再出是真实拒绝：版本不动，也不向对手广播。
+    let refused_id = Uuid::new_v4();
+    service.test_submit(&alpha, play(refused_id));
+    let refused = reply(&mut alpha_rx, refused_id).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "CARD_NOT_OWNED");
+    assert!(beta_rx.try_recv().is_err(), "拒绝不得产生推送");
+
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(end, Some(room), Some(battle), Some(1), Action::EndTurn {}),
+    );
+    let turned = reply(&mut alpha_rx, end).await;
+    assert_eq!(status(&turned), "applied");
+    assert_eq!(payload(&turned)["snapshot"]["revision"], 7);
+    let advanced = push(&mut beta_rx, "turn_ended").await;
+    assert_eq!(payload(&advanced)["snapshot"]["revision"], 7);
+    assert_eq!(
+        public(&payload(&turned)["snapshot"]),
+        public(&payload(&advanced)["snapshot"]),
+        "拒绝后的合法动作仍须双方一致"
+    );
+}
+
+/// 越权目标（攻击选自己、治疗选敌方）在 rule_check 拒绝：版本不动、不广播，
+/// 随后合法出牌仍成功。对应 S6-04 的“不可用目标”两条与服务端可复现的请求口径。
+#[tokio::test]
+async fn invalid_targets_are_rejected_without_version_change() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let joined = join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    let alpha_id =
+        Uuid::parse_str(payload(&joined)["player_id"].as_str().expect("甲编号")).unwrap();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let strike = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let mend = Uuid::parse_str("51f51f57-1fdd-44ca-a56d-1da181809a8c").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let overreach = |id: Uuid, card: Uuid, kind: &str, entity: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: kind.to_string(),
+                    entity_id: entity,
+                },
+            },
+        )
+    };
+
+    let attack_self = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(attack_self, strike, "self", alpha_id));
+    let refused = reply(&mut alpha_rx, attack_self).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "INVALID_TARGET");
+
+    let heal_enemy = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(heal_enemy, mend, "enemy", enemy));
+    let refused = reply(&mut alpha_rx, heal_enemy).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "INVALID_TARGET");
+    assert!(beta_rx.try_recv().is_err(), "拒绝不得广播");
+
+    let applied = Uuid::new_v4();
+    service.test_submit(&alpha, overreach(applied, strike, "enemy", enemy));
+    let played = reply(&mut alpha_rx, applied).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["revision"], 6);
+    let seen = push(&mut beta_rx, "card_played").await;
+    assert_eq!(payload(&seen)["snapshot"]["revision"], 6);
+}
+
 #[tokio::test]
 async fn budget_exhaustion_keeps_sync() {
     let service = RoomService::spawn(
@@ -814,6 +1035,328 @@ async fn noop_ready_keeps_revision() {
 }
 
 #[tokio::test]
+async fn experiment_run_binds_before_seating() {
+    let run = Uuid::new_v4();
+    let service = RoomService::spawn(RoomConfig::default().experiment("duplicate_request", run));
+    let (host, mut host_rx) = mock();
+
+    let submit = |sink: &Arc<Mock>, room: Option<Uuid>, name: &str, run: Option<Uuid>| {
+        let id = Uuid::new_v4();
+        service.test_submit(sink, cmd(id, None, None, None, join_run(room, name, run)));
+        id
+    };
+
+    // 普通客户端（空编号）不能进入实验实例。
+    let id = submit(&host, None, "旅人", None);
+    let missing = reply(&mut host_rx, id).await;
+    assert_eq!(status(&missing), "rejected");
+    assert_eq!(code(&missing), "EXPERIMENT_MISMATCH");
+    assert!(payload(&missing)["player_id"].is_null());
+    let metrics = service.metrics();
+    assert_eq!(metrics.scenario, "duplicate_request");
+    assert_eq!(metrics.experiment_run_id, Some(run));
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+
+    // 编号不符同样不占座。
+    let id = submit(&host, None, "旅人", Some(Uuid::new_v4()));
+    assert_eq!(code(&reply(&mut host_rx, id).await), "EXPERIMENT_MISMATCH");
+
+    // 正确编号：建房并占座。
+    let id = submit(&host, None, "旅人", Some(run));
+    let created = reply(&mut host_rx, id).await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+
+    // 空编号的第二个连接加入已有实验房：拒绝且不改变绑定。
+    let (guest, mut guest_rx) = mock();
+    let id = submit(&guest, Some(room), "旅人", None);
+    assert_eq!(code(&reply(&mut guest_rx, id).await), "EXPERIMENT_MISMATCH");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+
+    // 携带正确编号的队友可以正常入座。
+    let id = submit(&guest, Some(room), "旅人", Some(run));
+    assert_eq!(status(&reply(&mut guest_rx, id).await), "applied");
+    push(&mut host_rx, "joined").await;
+    assert_eq!(service.metrics().bindings, 2);
+}
+
+#[tokio::test]
+async fn experiment_duplicate_request_three_summaries() {
+    let doc = fixture_doc("F-DUP");
+    let state: GameState = serde_json::from_value(doc["state"].clone()).expect("固定状态");
+    let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+    let run = Uuid::parse_str(state.experiment_run_id.as_deref().expect("固定编号")).expect("编号");
+    let battle = Uuid::parse_str(doc["state"]["battle_id"].as_str().unwrap()).unwrap();
+    let card = Uuid::parse_str(
+        doc["state"]["players"][0]["hand"][0]["card_instance_id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let enemy = Uuid::parse_str(doc["state"]["enemy"]["entity_id"].as_str().unwrap()).unwrap();
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_millis(20),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(state),
+    );
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    let opened = reply(&mut alpha_rx, id).await;
+    assert_eq!(status(&opened), "applied");
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    assert_eq!(status(&reply(&mut beta_rx, id).await), "applied");
+    push(&mut alpha_rx, "joined").await;
+
+    // 首次提交前。
+    let before = summary(&payload(&opened)["snapshot"]);
+    assert_eq!(before["revision"], 5);
+    assert_eq!(before["enemy_hp"], 60);
+    assert_eq!(before["energy"], 3);
+
+    let play_id = Uuid::new_v4();
+    let play = |id: Uuid, kind: &str, entity: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: kind.to_string(),
+                    entity_id: entity,
+                },
+            },
+        )
+    };
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    push(&mut beta_rx, "card_played").await;
+
+    // 首次提交后。
+    let after = summary(&payload(&played)["snapshot"]);
+    assert_eq!(after["revision"], 6);
+    assert_eq!(after["enemy_hp"], 54);
+    assert_eq!(after["energy"], 2);
+    assert_eq!(after["hand"], 4);
+
+    // 同一编号、同一内容重发。
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let duplicate = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&duplicate), "duplicate");
+    assert_eq!(code(&duplicate), "DUPLICATE_COMMAND");
+    assert_eq!(payload(&duplicate)["original"]["status"], "applied");
+    assert_eq!(payload(&duplicate)["original"]["committed_revision"], 6);
+    // 重复后的第三份快照与首次后逐字段相同。
+    let duplicate_after =
+        summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
+    assert_eq!(duplicate_after, after);
+    // 重发同样走到裁决（decided 计 2），但没有第二次提交：revision 仍是 6。
+    assert_eq!(service.metrics().decided, 2);
+
+    // 伪造数值在解码层逐个被拒：只加一个未知字段，伤害、能量、生命各试一次，
+    // 每次拒绝后都用合法 SyncState 回读，证明拒绝没有改动状态、也没有进入裁决。
+    let frames = [
+        (
+            "damage",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+                }
+            }),
+        ),
+        (
+            "energy",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "energy": 99,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
+                }
+            }),
+        ),
+        (
+            "hp",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "hp": 99,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
+                }
+            }),
+        ),
+    ];
+    for (field, frame) in frames {
+        let fault = protocol::decode(&frame.to_string()).expect_err("未知字段必须被拒");
+        assert_eq!(fault.code, "UNKNOWN_FIELD", "{field} 未被拒");
+        let synced = sync(&service, &alpha, &mut alpha_rx, room).await;
+        assert_eq!(payload(&synced)["reason"], "sync", "{field} 后回读");
+        assert_eq!(
+            summary(&payload(&synced)["snapshot"]),
+            after,
+            "{field} 被拒后状态被改动"
+        );
+        assert_eq!(service.metrics().decided, 2, "{field} 不得进入裁决");
+    }
+
+    // 停服后四项资源计数归零，隔离实例不留残量。
+    service.shutdown().await;
+    let stopped = service.metrics();
+    assert_eq!(stopped.rooms, 0, "房间未回收");
+    assert_eq!(stopped.bindings, 0, "绑定未回收");
+    assert_eq!(stopped.ai_tasks, 0, "AI 任务未回收");
+    assert_eq!(stopped.cache_entries, 0, "幂等缓存未回收");
+}
+
+#[tokio::test]
+async fn experiment_forged_value_stops_at_decode() {
+    let doc = fixture_doc("F-FORGED");
+    let state: GameState = serde_json::from_value(doc["state"].clone()).expect("固定状态");
+    let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+    let run = Uuid::parse_str(state.experiment_run_id.as_deref().expect("固定编号")).expect("编号");
+    let battle = doc["state"]["battle_id"].as_str().unwrap();
+    let card = doc["state"]["players"][0]["hand"][0]["card_instance_id"]
+        .as_str()
+        .unwrap();
+    let enemy = doc["state"]["enemy"]["entity_id"].as_str().unwrap();
+    let battle = Uuid::parse_str(battle).unwrap();
+    let card = Uuid::parse_str(card).unwrap();
+    let enemy = Uuid::parse_str(enemy).unwrap();
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_millis(20),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(state),
+    );
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    let opened = reply(&mut alpha_rx, id).await;
+    assert_eq!(status(&opened), "applied");
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    assert_eq!(status(&reply(&mut beta_rx, id).await), "applied");
+    push(&mut alpha_rx, "joined").await;
+    let before = summary(&payload(&opened)["snapshot"]);
+
+    // 伪造数值在解码层被拒，没有进入裁决。
+    let forged = serde_json::json!({
+        "protocol_version": 1,
+        "command_id": Uuid::new_v4().to_string(),
+        "room_id": room.to_string(),
+        "battle_id": battle.to_string(),
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+            "card_instance_id": card.to_string(),
+            "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+        }
+    });
+    let fault = protocol::decode(&forged.to_string()).expect_err("未知字段必须被拒");
+    assert_eq!(fault.code, "UNKNOWN_FIELD");
+    assert_eq!(service.metrics().decided, 0);
+    let unchanged =
+        summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
+    assert_eq!(unchanged, before);
+
+    // 合法对照：火花突击按规则结算 6 点伤害。
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            play_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        ),
+    );
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["enemy"]["hp"], 54);
+    assert_eq!(service.metrics().decided, 1);
+}
+
+#[tokio::test]
 async fn aborted_fixed_room_rejects_new_join() {
     let service = RoomService::spawn(
         RoomConfig {
@@ -1011,4 +1554,508 @@ async fn mid_battle_restart_keeps_room() {
     let metrics = service.metrics();
     assert_eq!(metrics.rooms, 1);
     assert_eq!(metrics.bindings, 2);
+}
+
+/// 双人一局：出牌与敌方行动之后，两端公开投影逐字段一致，手牌只含本人。
+#[tokio::test]
+async fn dual_view_keeps_public_state_and_own_hand() {
+    let doc = fixture_doc("F-NORMAL");
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let opened = join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "甲",
+    )
+    .await;
+    let joined = join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "乙",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let alpha_id = payload(&opened)["player_id"].as_str().unwrap().to_string();
+    let beta_id = payload(&joined)["player_id"].as_str().unwrap().to_string();
+    assert_ne!(alpha_id, beta_id);
+    let alpha_seat = payload(&opened)["snapshot"].clone();
+    let beta_seat = payload(&joined)["snapshot"].clone();
+    assert_eq!(public(&alpha_seat), public(&beta_seat));
+    assert_eq!(viewer(&alpha_seat), alpha_id);
+    assert_eq!(viewer(&beta_seat), beta_id);
+    assert_eq!(hand_ids(&alpha_seat), fixture_hand(&doc, 0));
+    assert_eq!(hand_ids(&beta_seat), fixture_hand(&doc, 1));
+    for player in beta_seat["players"].as_array().expect("名册") {
+        assert!(player.get("hand").is_none(), "对手手牌不得进入投影");
+    }
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let card = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            play_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        ),
+    );
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    let seen = push(&mut beta_rx, "card_played").await;
+    let after_play = payload(&played)["snapshot"].clone();
+    assert_eq!(public(&after_play), public(&payload(&seen)["snapshot"]));
+    assert_eq!(after_play["enemy"]["hp"], 54);
+    assert_eq!(hand_ids(&after_play).len(), 4);
+    assert!(!hand_ids(&after_play).contains(&card.to_string()));
+    assert_eq!(hand_ids(&payload(&seen)["snapshot"]), fixture_hand(&doc, 1));
+
+    let beta_end = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            beta_end,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    assert_eq!(status(&reply(&mut beta_rx, beta_end).await), "applied");
+    push(&mut alpha_rx, "turn_ended").await;
+
+    let alpha_end = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            alpha_end,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    let ended = reply(&mut alpha_rx, alpha_end).await;
+    assert_eq!(status(&ended), "applied");
+    let advance = push(&mut beta_rx, "round_advanced").await;
+    let alpha_round2 = payload(&ended)["snapshot"].clone();
+    let beta_round2 = payload(&advance)["snapshot"].clone();
+    assert_eq!(public(&alpha_round2), public(&beta_round2));
+    assert_eq!(alpha_round2["round"], 2);
+    // 敌方行动对双方各结算 6 点，双方投影同时可见。
+    for player in alpha_round2["players"].as_array().expect("名册") {
+        assert_eq!(player["hp"], 34);
+    }
+    let enemy_actions = alpha_round2["public_log"]
+        .as_array()
+        .expect("公开日志")
+        .iter()
+        .filter(|entry| entry["kind"] == "enemy_action")
+        .count();
+    assert_eq!(enemy_actions, 2);
+
+    // 新回合重抽后仍是各自五张，互不重叠。
+    let alpha_hand = hand_ids(&alpha_round2);
+    let beta_hand = hand_ids(&beta_round2);
+    assert_eq!(alpha_hand.len(), 5);
+    assert_eq!(beta_hand.len(), 5);
+    assert!(alpha_hand.iter().all(|card| !beta_hand.contains(card)));
+}
+
+/// 双人一局：胜负、重开与再次开战都保持两端公开投影一致。
+#[tokio::test]
+async fn dual_view_victory_restart_and_battle_start() {
+    let doc = fixture_doc("F-WIN");
+    let state: GameState = serde_json::from_value(doc["state"].clone()).expect("固定状态");
+    let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+    let battle = Uuid::parse_str(doc["state"]["battle_id"].as_str().unwrap()).unwrap();
+    let card = Uuid::parse_str(
+        doc["state"]["players"][0]["hand"][0]["card_instance_id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let enemy = Uuid::parse_str(doc["state"]["enemy"]["entity_id"].as_str().unwrap()).unwrap();
+    let service = RoomService::spawn(RoomConfig::default().fixed(state));
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "甲",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "乙",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            play_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        ),
+    );
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    let seen = push(&mut beta_rx, "card_played").await;
+    let victory = payload(&played)["snapshot"].clone();
+    assert_eq!(public(&victory), public(&payload(&seen)["snapshot"]));
+    assert_eq!(victory["phase"], "Victory");
+    assert_eq!(victory["enemy"]["hp"], 0);
+
+    // 房主终局重开：双方回到同一大厅代数。
+    let restart_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            restart_id,
+            Some(room),
+            Some(battle),
+            None,
+            Action::RestartBattle {},
+        ),
+    );
+    let restarted = reply(&mut alpha_rx, restart_id).await;
+    assert_eq!(status(&restarted), "applied");
+    let lobby = push(&mut beta_rx, "restarted").await;
+    let restart_view = payload(&restarted)["snapshot"].clone();
+    assert_eq!(public(&restart_view), public(&payload(&lobby)["snapshot"]));
+    assert_eq!(restart_view["phase"], "Waiting");
+    assert_eq!(restart_view["lobby_generation"], 2);
+    assert!(restart_view["battle_id"].is_null());
+    assert!(hand_ids(&restart_view).is_empty());
+
+    // 重开后重新就绪并开战：第二局的公开投影仍一致。
+    for (sink, rx) in [(&alpha, &mut alpha_rx), (&beta, &mut beta_rx)] {
+        let id = Uuid::new_v4();
+        service.test_submit(
+            sink,
+            cmd(
+                id,
+                Some(room),
+                None,
+                None,
+                Action::SetReady {
+                    ready: true,
+                    lobby_generation: 2,
+                },
+            ),
+        );
+        assert_eq!(status(&reply(rx, id).await), "applied");
+    }
+    let start_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            start_id,
+            Some(room),
+            None,
+            None,
+            Action::StartBattle {
+                lobby_generation: 2,
+            },
+        ),
+    );
+    let started = reply(&mut alpha_rx, start_id).await;
+    assert_eq!(status(&started), "applied");
+    let opened = push(&mut beta_rx, "battle_started").await;
+    let second = payload(&started)["snapshot"].clone();
+    assert_eq!(public(&second), public(&payload(&opened)["snapshot"]));
+    assert_eq!(second["phase"], "PlayerPhase");
+    assert_eq!(second["round"], 1);
+    assert_ne!(
+        second["battle_id"].as_str().unwrap(),
+        battle.to_string().as_str()
+    );
+    assert_eq!(hand_ids(&second).len(), 5);
+    assert_eq!(service.metrics().bindings, 2);
+}
+
+/// Web 快速开局：真人可与 AI 同名，靠实例编号区分，AI 动作不泄露卡牌。
+#[tokio::test]
+async fn quick_start_same_name_ai_is_separated_by_id() {
+    let service = RoomService::spawn(RoomConfig {
+        bot_delay: Duration::from_millis(5),
+        abort_grace: Duration::from_millis(20),
+        ..RoomConfig::default()
+    });
+    let (human, mut rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit_web(
+        &human,
+        Control::QuickStart {
+            web_demo_version: 1,
+            command_id: id,
+            scenario: "normal".to_string(),
+            display_name: "回声 · AI 队友".to_string(),
+        },
+    );
+    let control = reply(&mut rx, id).await;
+    assert_eq!(status(&control), "applied");
+    let bot_id = payload(&control)["bot_player_id"]
+        .as_str()
+        .expect("AI 实例号")
+        .to_string();
+
+    let started = push(&mut rx, "battle_started").await;
+    let first = payload(&started)["snapshot"].clone();
+    let players = first["players"].as_array().expect("名册");
+    assert_eq!(players[0]["display_name"], players[1]["display_name"]);
+    assert_ne!(players[0]["player_id"], players[1]["player_id"]);
+    assert_eq!(viewer(&first), players[0]["player_id"].as_str().unwrap());
+    assert_eq!(bot_id, players[1]["player_id"].as_str().unwrap());
+    assert_eq!(players[0]["hand_count"], 5);
+    assert_eq!(players[1]["hand_count"], 5);
+    assert_eq!(hand_ids(&first).len(), 5);
+    assert!(players[1].get("hand").is_none());
+
+    let baseline = service.metrics();
+    assert_eq!(baseline.scenario, "normal");
+    assert_eq!(baseline.experiment_run_id, None);
+    assert_eq!(baseline.rooms, 1);
+    assert_eq!(baseline.bindings, 1);
+    assert_eq!(baseline.ai_tasks, 0);
+
+    let room = Uuid::parse_str(first["room_id"].as_str().unwrap()).unwrap();
+    let battle = Uuid::parse_str(first["battle_id"].as_str().unwrap()).unwrap();
+    let round = first["round"].as_u64().unwrap() as u32;
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &human,
+        cmd(
+            end,
+            Some(room),
+            Some(battle),
+            Some(round),
+            Action::EndTurn {},
+        ),
+    );
+    assert_eq!(status(&reply(&mut rx, end).await), "applied");
+    let advanced = push(&mut rx, "round_advanced").await;
+    let after = &payload(&advanced)["snapshot"];
+    assert_eq!(after["round"], 2);
+    for player in after["players"].as_array().expect("名册") {
+        assert!(player.get("hand").is_none(), "AI 手牌只暴露张数");
+    }
+    assert_eq!(service.metrics().ai_tasks, 0);
+
+    service.test_disconnect(human.id);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cleaned = service.metrics();
+    assert_eq!(cleaned.rooms, 0);
+    assert_eq!(cleaned.bindings, 0);
+    assert_eq!(cleaned.ai_tasks, 0);
+    assert_eq!(cleaned.cache_entries, 0);
+    assert_eq!(cleaned.cleaned, baseline.cleaned + 1);
+}
+
+/// 战斗中断线：幸存者不能继续行动，新连接不能顶替，期限后计数回到基线。
+#[tokio::test]
+async fn aborted_room_blocks_play_and_returns_to_baseline() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+    let baseline = service.metrics();
+    assert_eq!(baseline.rooms, 1);
+    assert_eq!(baseline.bindings, 2);
+    assert_eq!(baseline.cache_entries, 0);
+    assert_eq!(baseline.ai_tasks, 0);
+
+    service.test_disconnect(alpha.id);
+    let aborted = push(&mut beta_rx, "aborted").await;
+    assert_eq!(payload(&aborted)["snapshot"]["phase"], "Aborted");
+    let revision = payload(&aborted)["snapshot"]["revision"].clone();
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let card = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            play_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        ),
+    );
+    let refused = reply(&mut beta_rx, play_id).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "INVALID_PHASE");
+
+    let end_id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            end_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    let ended = reply(&mut beta_rx, end_id).await;
+    assert_eq!(status(&ended), "rejected");
+    assert_eq!(code(&ended), "INVALID_PHASE");
+
+    let synced = sync(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["phase"], "Aborted");
+    assert_eq!(payload(&synced)["snapshot"]["revision"], revision);
+
+    // 新连接不得顶替断线玩家的座位。
+    let (late, mut late_rx) = mock();
+    let late_id = Uuid::new_v4();
+    service.test_submit(
+        &late,
+        cmd(late_id, None, None, None, join_action(Some(room), "旅人")),
+    );
+    let rejected = reply(&mut late_rx, late_id).await;
+    assert_eq!(code(&rejected), "INVALID_PHASE");
+    assert!(payload(&rejected)["player_id"].is_null());
+
+    let closed = until(&mut beta_rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "expired");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cleaned = service.metrics();
+    assert_eq!(cleaned.rooms, 0);
+    assert_eq!(cleaned.bindings, 0);
+    assert_eq!(cleaned.cache_entries, 0);
+    assert_eq!(cleaned.ai_tasks, 0);
+    assert_eq!(cleaned.cleaned, baseline.cleaned + 1);
+}
+
+/// 普通实例与实验实例的计数互不影响；停服时先通知房间再清零。
+#[tokio::test]
+async fn experiment_and_normal_instances_report_separately() {
+    let normal = RoomService::spawn(RoomConfig::default());
+    let (alpha, mut alpha_rx) = mock();
+    let created = join(&normal, &alpha, &mut alpha_rx, Uuid::new_v4(), None, "甲").await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+    let normal_metrics = normal.metrics();
+    assert_eq!(normal_metrics.scenario, "normal");
+    assert_eq!(normal_metrics.experiment_run_id, None);
+    assert_eq!(normal_metrics.rooms, 1);
+    assert_eq!(normal_metrics.bindings, 1);
+
+    let run = Uuid::new_v4();
+    let experiment = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_millis(20),
+            ..RoomConfig::default()
+        }
+        .experiment("duplicate_request", run),
+    );
+    let (guest, mut guest_rx) = mock();
+    let id = Uuid::new_v4();
+    experiment.test_submit(
+        &guest,
+        cmd(id, None, None, None, join_run(None, "旅人", None)),
+    );
+    assert_eq!(code(&reply(&mut guest_rx, id).await), "EXPERIMENT_MISMATCH");
+    assert_eq!(experiment.metrics().rooms, 0);
+
+    let id = Uuid::new_v4();
+    experiment.test_submit(
+        &guest,
+        cmd(id, None, None, None, join_run(None, "旅人", Some(run))),
+    );
+    assert_eq!(status(&reply(&mut guest_rx, id).await), "applied");
+    let experiment_metrics = experiment.metrics();
+    assert_eq!(experiment_metrics.scenario, "duplicate_request");
+    assert_eq!(experiment_metrics.experiment_run_id, Some(run));
+    assert_eq!(experiment_metrics.rooms, 1);
+    assert_eq!(experiment_metrics.bindings, 1);
+
+    // 实验实例存在期间普通对局照常同步，计数不被污染。
+    let synced = sync(&normal, &alpha, &mut alpha_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["scenario"], "normal");
+    assert_eq!(normal.metrics().rooms, 1);
+
+    experiment.shutdown().await;
+    let closed = until(&mut guest_rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "server_shutdown");
+    let stopped = experiment.metrics();
+    assert_eq!(stopped.scenario, "duplicate_request");
+    assert_eq!(stopped.experiment_run_id, Some(run));
+    assert_eq!(stopped.rooms, 0);
+    assert_eq!(stopped.bindings, 0);
+    assert_eq!(stopped.cache_entries, 0);
+    assert_eq!(stopped.ai_tasks, 0);
+
+    normal.shutdown().await;
+    let stop = until(&mut alpha_rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&stop)["reason"], "server_shutdown");
+    let stopped_normal = normal.metrics();
+    assert_eq!(stopped_normal.rooms, 0);
+    assert_eq!(stopped_normal.bindings, 0);
+    assert_eq!(stopped_normal.cache_entries, 0);
+    assert_eq!(stopped_normal.cleaned, normal_metrics.cleaned);
 }
