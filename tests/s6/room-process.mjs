@@ -4,24 +4,26 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { startup } from '../../prototypes/quic-echo/startup.mjs';
 
-export async function startRoom(cwd) {
+export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000 } = {}) {
   const windows = process.platform === 'win32';
   const helper = fileURLToPath(new URL('./ctrl_c.py', import.meta.url));
   const env = { ...process.env };
   delete env.SSLKEYLOGFILE;
-  const child = spawn(windows ? 'python' : join(cwd, 'target/debug/sgl-room'), windows ? ['-u', helper] : [],
+  const child = spawnRoom(windows ? 'python' : join(cwd, 'target/debug/sgl-room'), windows ? ['-u', helper] : [],
     { cwd, windowsHide: true, env, stdio: ['pipe', 'pipe', 'ignore'] });
-  const gate = startup({ udp: 4433 });
+  const gate = startup({ udp: 4433, seen });
   const lines = [], ready = Promise.withResolvers();
   const closed = new Promise(resolve => child.once('close', resolve));
   child.on('error', ready.reject);
   child.stdin.on('error', ready.reject);
   closed.then(() => ready.reject(new Error('room startup exit')));
+  let started = false;
   createInterface({ input: child.stdout }).on('line', line => {
     lines.push(line);
-    if (line === 'event=stopped') return;
+    if (started) return;
     try {
-      if (gate.observe(line)) ready.resolve();
+      // Drain any queued duplicate, fault or stop before exposing the room.
+      if (gate.observe(line)) setImmediate(ready.resolve);
     } catch (error) { ready.reject(error); }
   });
   let stopping;
@@ -36,11 +38,13 @@ export async function startRoom(cwd) {
       return { lines, pid };
     } finally { clearTimeout(timeout); }
   }
-  const timer = setTimeout(() => ready.reject(new Error('room timeout')), 8000);
+  const timer = setTimeout(() => ready.reject(new Error('room timeout')), timeoutMs);
   try {
     await ready.promise;
     const id = gate.confirm(child);
-    return { id, stop: () => stopping ??= stop() };
+    started = true;
+    const legacy = lines.some(line => line.startsWith('event=room_listen '));
+    return { id, legacy, stop: () => stopping ??= stop() };
   } catch (error) {
     await stop().catch(() => {});
     throw error;

@@ -69,18 +69,19 @@ async function exercise(browser, probe) {
   const context = await browser.newContext();
   context.setDefaultTimeout(10000);
   const counts = await observe(context, cwd, run);
+  const seen = new Set();
   let room;
   try {
     const host = await context.newPage();
     await host.goto('https://localhost:3000');
     await expect(host.locator('#transport-tag')).toContainText('QUIC');
     step = 'first game';
-    room = await startRoom(cwd);
+    room = await startRoom(cwd, { seen });
     const peer = await duel(host);
     const pages = [host, peer], invite = peer.url();
     const views = [await synchronized(pages, 5)];
     step = 'missing certificates';
-    const startup = await missingCerts(cwd);
+    const startup = await missingCerts(cwd, room.legacy);
     const control = await synchronized(pages, 5);
     for (let i = 1; i <= 2; i++) {
       step = 'play ' + i;
@@ -98,7 +99,7 @@ async function exercise(browser, probe) {
     const end = await Promise.all(pages.map(view));
     await peer.close();
     step = 'same port restart';
-    room = await startRoom(cwd);
+    room = await startRoom(cwd, { seen });
     const stale = await context.newPage();
     await stale.goto(invite);
     await submit(stale);

@@ -136,10 +136,10 @@ function generation(source, pid, run, restarted) {
   const lines = source.split(/\r?\n/);
   const wire = indexTransport(lines, pid, run);
   const aliases = links(lines, wire.id);
-  const { observations, metrics, ready } = collect(source, (raw, alias) =>
+  const { observations, metrics, ready: roomInitialized } = collect(source, (raw, alias) =>
     check(aliases.get(raw) === alias, 'room binding'));
   const count = restarted ? 1 : 2;
-  check(ready && wire.connections.length === count && aliases.size === (restarted ? 6 : 12) &&
+  check(roomInitialized && wire.connections.length === count && aliases.size === (restarted ? 6 : 12) &&
     [...aliases.values()].includes(restarted ? 'R2' : 'R1') &&
     observations.every(r => r.connection === 'C1' || (!restarted && r.connection === 'C2')), 'client count');
   const connections = wire.connections.map(c => correlate(c, wire.rows, aliases, observations, restarted))

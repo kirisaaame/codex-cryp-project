@@ -42,6 +42,8 @@ function observation(raw, capture) {
 // With one outstanding request at a time, the actor's decision belongs to
 // its current dequeue. Match both identifiers since players may reuse an ID.
 export function collect(stdout, verifyBinding) {
+  // The historical "ready" field only records RoomService initialization.
+  // Endpoint publication and transport readiness are verified independently.
   const rows = [], metrics = {}, ids = new Map(), pending = new Map();
   let handler, active, rebound = false, ready = false;
   function bind(raw, value) {
@@ -62,7 +64,7 @@ export function collect(stdout, verifyBinding) {
       rebound = true;
     } else if (line.startsWith('event=room_')) {
       const f = Object.fromEntries(line.split(' ').map(x => x.split('=')));
-      if (f.event === 'room_ready') ready = true;
+      if (f.event === 'room_init' || f.event === 'room_ready') ready = true;
       if (f.event === 'room_enqueued') {
         requireEvent(handler && !f.result, 'rejected or unmatched enqueue');
         const {connection, command, attempt, room} = handler;

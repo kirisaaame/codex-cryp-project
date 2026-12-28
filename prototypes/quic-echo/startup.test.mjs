@@ -43,6 +43,15 @@ function harness(script) {
 
 for (const [name, script] of Object.entries({
   'room signals only, timeout': l => l.slice(0, 2),
+  'current ordinary CLI instead of isolation': l => [
+    'event=room_config scenario=normal experiment_run=none fixture=none',
+    'event=room_init rooms=0', 'event=room_ready port=5000 scenario=normal experiment_run=none',
+    ...l.slice(3),
+  ],
+  'mixed ordinary and isolation binding': l => [
+    'event=room_ready port=5000 scenario=normal experiment_run=none', ...l,
+  ],
+  'legacy listener instead of isolation': l => ['event=room_listen port=5000', ...l.slice(3)],
   'missing cert': l => [...l.slice(0, 2), 'event=startup_error reason=certificate_io', ...l.slice(2)],
   'early exit': () => null,
   'wrong run': l => l.map(s => s.replace('run_id=', 'run_id=stale')),

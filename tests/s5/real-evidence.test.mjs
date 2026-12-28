@@ -55,6 +55,13 @@ function round() {
   return lines.join('\n');
 }
 
+test('room_init is in-process initialization evidence, never enough for a complete case', () => {
+  const current = round().replace('event=room_ready rooms=1', 'event=room_init rooms=1');
+  assert.ok(checkRoomCase('S5-04', collect(current)));
+  assert.equal(checkRoomCase('S5-04', collect('event=room_init rooms=1')), false);
+  assert.equal(collect('event=room_config scenario=normal experiment_run=none fixture=none').ready, false);
+});
+
 test('RoomService log correlates same-ID decisions without exporting raw identifiers or payloads', () => {
   const data = collect(round());
   assert.ok(checkRoomCase('S5-04', data));
