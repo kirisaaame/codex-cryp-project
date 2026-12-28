@@ -1199,6 +1199,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sgl-room"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sgl-domain",
+ "sgl-protocol",
+ "sgl-transport",
+ "tokio",
+]
+
+[[package]]
 name = "sgl-transport"
 version = "0.1.0"
 dependencies = [

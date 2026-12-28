@@ -1,0 +1,1014 @@
+//! 房间服务的行为测试。每个 `Sink` 都按服务端契约校验消息，
+//! 因此任何越界投影或事件次序错误都会在这里失败。
+
+use crate::config::RoomConfig;
+use crate::service::{RoomService, Sink};
+use serde_json::Value;
+use sgl_domain::GameState;
+use sgl_protocol::{
+    self as protocol, Action, Body, Command, Control, Reply, Target, Uuid, WebBody,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+struct Mock {
+    id: Uuid,
+    out: UnboundedSender<(Option<Uuid>, Value)>,
+    refuse: AtomicBool,
+    seq: AtomicU64,
+}
+
+impl Mock {
+    fn record(&self, command_id: Option<Uuid>, reply: Reply) -> bool {
+        let text = protocol::encode(&reply).expect("服务端消息必须满足协议");
+        let value: Value = serde_json::from_str(&text).expect("服务端投影必须是 JSON");
+        self.out.send((command_id, value)).expect("测试通道仍可写");
+        true
+    }
+}
+
+impl Sink for Mock {
+    fn connection_id(&self) -> Uuid {
+        self.id
+    }
+
+    fn send(&self, command_id: Option<Uuid>, body: Body) -> bool {
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.record(
+            command_id,
+            Reply {
+                protocol_version: 1,
+                server_instance_id: Uuid::new_v4(),
+                message_seq: seq,
+                command_id,
+                body,
+            },
+        )
+    }
+
+    fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> bool {
+        self.send(command_id, body)
+    }
+
+    fn mark_joined(&self) -> bool {
+        !self.refuse.load(Ordering::Relaxed)
+    }
+
+    fn send_web(&self, command_id: Uuid, body: WebBody) -> bool {
+        let text = protocol::encode_web(command_id, &body).expect("Web 消息必须满足协议");
+        let value: Value = serde_json::from_str(&text).expect("Web 投影必须是 JSON");
+        self.out
+            .send((Some(command_id), value))
+            .expect("测试通道仍可写");
+        true
+    }
+}
+
+type MockReceiver = UnboundedReceiver<(Option<Uuid>, Value)>;
+
+fn mock() -> (Arc<Mock>, MockReceiver) {
+    let (out, rx) = unbounded_channel();
+    (
+        Arc::new(Mock {
+            id: Uuid::new_v4(),
+            out,
+            refuse: AtomicBool::new(false),
+            seq: AtomicU64::new(0),
+        }),
+        rx,
+    )
+}
+
+fn cmd(
+    id: Uuid,
+    room: Option<Uuid>,
+    battle: Option<Uuid>,
+    round: Option<u32>,
+    action: Action,
+) -> Command {
+    Command {
+        protocol_version: 1,
+        command_id: id,
+        server_instance_id: None,
+        room_id: room,
+        battle_id: battle,
+        round,
+        action,
+    }
+}
+
+fn join_action(room: Option<Uuid>, name: &str) -> Action {
+    Action::JoinRoom {
+        mode: if room.is_some() { "join" } else { "create" }.to_string(),
+        target_room_id: room,
+        display_name: name.to_string(),
+        experiment_run_id: None,
+    }
+}
+
+async fn next(rx: &mut MockReceiver) -> Value {
+    let (_, value) = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("消息应在 2 秒内到达")
+        .expect("测试通道未关闭");
+    value
+}
+
+async fn until(rx: &mut MockReceiver, matches: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let value = next(rx).await;
+        if matches(&value) {
+            return value;
+        }
+    }
+}
+
+fn payload(value: &Value) -> &Value {
+    &value["payload"]
+}
+
+fn status(value: &Value) -> &str {
+    payload(value)["status"].as_str().unwrap_or_default()
+}
+
+fn code(value: &Value) -> &str {
+    payload(value)["code"].as_str().unwrap_or_default()
+}
+
+async fn reply(rx: &mut MockReceiver, id: Uuid) -> Value {
+    until(rx, |value| value["command_id"] == id.to_string()).await
+}
+
+async fn push(rx: &mut MockReceiver, reason: &str) -> Value {
+    until(rx, |value| {
+        value["type"] == "StateUpdate" && payload(value)["reason"] == reason
+    })
+    .await
+}
+
+async fn join(
+    service: &RoomService,
+    sink: &Arc<Mock>,
+    rx: &mut MockReceiver,
+    id: Uuid,
+    target: Option<Uuid>,
+    name: &str,
+) -> Value {
+    service.test_submit(sink, cmd(id, None, None, None, join_action(target, name)));
+    reply(rx, id).await
+}
+
+fn room_of(value: &Value) -> Uuid {
+    Uuid::parse_str(
+        payload(value)["snapshot"]["room_id"]
+            .as_str()
+            .expect("快照房号"),
+    )
+    .expect("快照房号是 UUID")
+}
+
+fn seat(value: &Value) -> u8 {
+    let snapshot = &payload(value)["snapshot"];
+    let viewer = &snapshot["viewer_player_id"];
+    let players = snapshot["players"].as_array().expect("名册");
+    players
+        .iter()
+        .find(|player| &player["player_id"] == viewer)
+        .expect("本人在名册")["seat"]
+        .as_u64()
+        .expect("座位") as u8
+}
+
+fn fixture() -> GameState {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/F-NORMAL.json"
+    );
+    let document: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
+            .expect("固定数据");
+    serde_json::from_value(document["state"].clone()).expect("固定状态")
+}
+
+fn fixture_room() -> Uuid {
+    Uuid::parse_str(&fixture().room_id).expect("固定房号")
+}
+
+fn fixed_config() -> RoomConfig {
+    RoomConfig {
+        abort_grace: Duration::from_millis(20),
+        bot_delay: Duration::from_millis(5),
+        ..RoomConfig::default()
+    }
+    .fixed(fixture())
+}
+
+async fn ready(
+    service: &RoomService,
+    sink: &Arc<Mock>,
+    rx: &mut MockReceiver,
+    room: Uuid,
+    value: bool,
+) -> Value {
+    let id = Uuid::new_v4();
+    service.test_submit(
+        sink,
+        cmd(
+            id,
+            Some(room),
+            None,
+            None,
+            Action::SetReady {
+                ready: value,
+                lobby_generation: 1,
+            },
+        ),
+    );
+    reply(rx, id).await
+}
+
+async fn start(
+    service: &RoomService,
+    sink: &Arc<Mock>,
+    rx: &mut MockReceiver,
+    room: Uuid,
+) -> Value {
+    let id = Uuid::new_v4();
+    service.test_submit(
+        sink,
+        cmd(
+            id,
+            Some(room),
+            None,
+            None,
+            Action::StartBattle {
+                lobby_generation: 1,
+            },
+        ),
+    );
+    reply(rx, id).await
+}
+
+async fn sync(service: &RoomService, sink: &Arc<Mock>, rx: &mut MockReceiver, room: Uuid) -> Value {
+    let id = Uuid::new_v4();
+    service.test_submit(sink, cmd(id, Some(room), None, None, Action::SyncState {}));
+    reply(rx, id).await
+}
+
+#[tokio::test]
+async fn lobby_join_ready_start_and_full() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let (guest, mut guest_rx) = mock();
+    let (third, mut third_rx) = mock();
+
+    let created = join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+    assert_eq!(seat(&created), 1);
+
+    let joined = join(
+        &service,
+        &guest,
+        &mut guest_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "乙",
+    )
+    .await;
+    assert_eq!(status(&joined), "applied");
+    assert_eq!(seat(&joined), 2);
+    assert_eq!(
+        payload(&joined)["snapshot"]["players"][1]["display_name"],
+        "乙"
+    );
+    push(&mut host_rx, "joined").await;
+
+    let full = join(
+        &service,
+        &third,
+        &mut third_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "丙",
+    )
+    .await;
+    assert_eq!(status(&full), "rejected");
+    assert_eq!(code(&full), "ROOM_FULL");
+
+    let not_ready = start(&service, &host, &mut host_rx, room).await;
+    assert_eq!(status(&not_ready), "rejected");
+    assert_eq!(code(&not_ready), "NOT_READY");
+
+    assert_eq!(
+        status(&ready(&service, &guest, &mut guest_rx, room, true).await),
+        "applied"
+    );
+    assert_eq!(
+        status(&ready(&service, &host, &mut host_rx, room, true).await),
+        "applied"
+    );
+
+    let not_host = start(&service, &guest, &mut guest_rx, room).await;
+    assert_eq!(status(&not_host), "rejected");
+    assert_eq!(code(&not_host), "NOT_HOST");
+
+    let started = start(&service, &host, &mut host_rx, room).await;
+    assert_eq!(status(&started), "applied");
+    assert_eq!(payload(&started)["snapshot"]["phase"], "PlayerPhase");
+    assert!(!payload(&started)["snapshot"]["battle_id"].is_null());
+    push(&mut guest_rx, "battle_started").await;
+
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 2);
+    assert_eq!(metrics.ai_tasks, 0);
+}
+
+#[tokio::test]
+async fn join_dedup_and_conflict() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let (guest, mut guest_rx) = mock();
+    let room = room_of(&join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await);
+    let id = Uuid::new_v4();
+    let first = join(&service, &guest, &mut guest_rx, id, Some(room), "乙").await;
+    assert_eq!(status(&first), "applied");
+    assert_eq!(seat(&first), 2);
+    push(&mut host_rx, "joined").await;
+
+    let resend = |name: &str| {
+        service.test_submit(
+            &guest,
+            cmd(id, None, None, None, join_action(Some(room), name)),
+        );
+    };
+
+    // 同一编号、同一内容：返回原裁决和当前投影。
+    resend("乙");
+    let duplicate = reply(&mut guest_rx, id).await;
+    assert_eq!(status(&duplicate), "duplicate");
+    assert_eq!(code(&duplicate), "DUPLICATE_COMMAND");
+    assert_eq!(
+        payload(&duplicate)["player_id"],
+        payload(&first)["player_id"]
+    );
+
+    // 同一编号、不同显示名：编号冲突，不改变绑定。
+    resend("乙二号");
+    let conflict = reply(&mut guest_rx, id).await;
+    assert_eq!(status(&conflict), "rejected");
+    assert_eq!(code(&conflict), "COMMAND_ID_CONFLICT");
+
+    // 新编号再次入房：已入房。
+    let other = Uuid::new_v4();
+    service.test_submit(
+        &guest,
+        cmd(other, None, None, None, join_action(Some(room), "乙")),
+    );
+    let already = reply(&mut guest_rx, other).await;
+    assert_eq!(status(&already), "rejected");
+    assert_eq!(code(&already), "ALREADY_JOINED");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queue_full_reports_server_busy() {
+    let service = RoomService::spawn(RoomConfig {
+        queue: 1,
+        ..RoomConfig::default()
+    });
+    let (sink, mut rx) = mock();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    // 两次同步都未入房：第一次占满容量，第二次直接被队列拒绝。
+    service.test_submit(&sink, cmd(first, None, None, None, Action::SyncState {}));
+    service.test_submit(&sink, cmd(second, None, None, None, Action::SyncState {}));
+
+    let busy = reply(&mut rx, second).await;
+    assert_eq!(busy["type"], "ProtocolError");
+    assert_eq!(code(&busy), "SERVER_BUSY");
+    let not_joined = reply(&mut rx, first).await;
+    assert_eq!(code(&not_joined), "NOT_JOINED");
+}
+
+#[tokio::test]
+async fn fixed_scenario_projection_and_actions() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let joined = join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    assert_eq!(status(&joined), "applied");
+    assert_eq!(
+        payload(&joined)["player_id"],
+        "4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c"
+    );
+    assert_eq!(payload(&joined)["snapshot"]["revision"], 5);
+    assert_eq!(payload(&joined)["snapshot"]["enemy"]["hp"], 60);
+
+    let second = join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    assert_eq!(
+        payload(&second)["player_id"],
+        "cdce416f-41d1-4002-8d45-3f79330e6284"
+    );
+    push(&mut alpha_rx, "joined").await;
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let card = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let play = |id: Uuid, kind: &str, entity: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: kind.to_string(),
+                    entity_id: entity,
+                },
+            },
+        )
+    };
+
+    let play_id = Uuid::new_v4();
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["revision"], 6);
+    assert_eq!(payload(&played)["snapshot"]["enemy"]["hp"], 54);
+    assert_eq!(payload(&played)["snapshot"]["players"][0]["energy"], 2);
+    assert_eq!(payload(&played)["snapshot"]["players"][0]["hand_count"], 4);
+    let observation = push(&mut beta_rx, "card_played").await;
+    assert_eq!(payload(&observation)["snapshot"]["revision"], 6);
+
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let duplicate = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&duplicate), "duplicate");
+    assert_eq!(code(&duplicate), "DUPLICATE_COMMAND");
+    assert_eq!(payload(&duplicate)["original"]["status"], "applied");
+    assert_eq!(payload(&duplicate)["original"]["committed_revision"], 6);
+
+    let self_id = Uuid::parse_str("4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c").unwrap();
+    service.test_submit(&alpha, play(play_id, "self", self_id));
+    let conflict = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&conflict), "rejected");
+    assert_eq!(code(&conflict), "COMMAND_ID_CONFLICT");
+
+    let alpha_end = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            alpha_end,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    let turned = reply(&mut alpha_rx, alpha_end).await;
+    assert_eq!(status(&turned), "applied");
+    assert_eq!(payload(&turned)["snapshot"]["revision"], 7);
+
+    let beta_end = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            beta_end,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    let advanced = reply(&mut beta_rx, beta_end).await;
+    assert_eq!(status(&advanced), "applied");
+    assert_eq!(payload(&advanced)["snapshot"]["revision"], 8);
+    assert_eq!(payload(&advanced)["snapshot"]["round"], 2);
+    push(&mut alpha_rx, "round_advanced").await;
+}
+
+#[tokio::test]
+async fn budget_exhaustion_keeps_sync() {
+    let service = RoomService::spawn(
+        RoomConfig {
+            command_budget: 1,
+            ..RoomConfig::default()
+        }
+        .fixed(fixture()),
+    );
+    let room = fixture_room();
+    let (alpha, mut rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+
+    let first = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(first, Some(room), Some(battle), Some(1), Action::EndTurn {}),
+    );
+    assert_eq!(status(&reply(&mut rx, first).await), "applied");
+
+    let second = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            second,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::EndTurn {},
+        ),
+    );
+    let exhausted = reply(&mut rx, second).await;
+    assert_eq!(status(&exhausted), "rejected");
+    assert_eq!(code(&exhausted), "COMMAND_BUDGET_EXHAUSTED");
+
+    let synced = sync(&service, &alpha, &mut rx, room).await;
+    assert_eq!(payload(&synced)["reason"], "sync");
+    assert_eq!(payload(&synced)["snapshot"]["revision"], 6);
+}
+
+#[tokio::test]
+async fn disconnect_aborts_then_expires() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    service.test_disconnect(alpha.id);
+    let aborted = push(&mut beta_rx, "aborted").await;
+    assert_eq!(payload(&aborted)["snapshot"]["phase"], "Aborted");
+
+    let closed = until(&mut beta_rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "expired");
+    assert_eq!(payload(&closed)["snapshot"]["phase"], "Closed");
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+    assert_eq!(metrics.cache_entries, 0);
+}
+
+#[tokio::test]
+async fn leave_reports_then_closes() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let leave = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(leave, Some(room), None, None, Action::LeaveRoom {}),
+    );
+    let receipt = reply(&mut alpha_rx, leave).await;
+    assert_eq!(receipt["type"], "LeaveRoomResult");
+    assert_eq!(status(&receipt), "applied");
+
+    let aborted = push(&mut beta_rx, "aborted").await;
+    assert_eq!(
+        payload(&aborted)["snapshot"]["players"][0]["connected"],
+        false
+    );
+    let closed = until(&mut beta_rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "expired");
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(service.metrics().rooms, 0);
+}
+
+#[tokio::test]
+async fn quick_start_bot_plays_and_cleans_up() {
+    let service = RoomService::spawn(RoomConfig {
+        bot_delay: Duration::from_millis(5),
+        ..RoomConfig::default()
+    });
+    let (human, mut rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit_web(
+        &human,
+        Control::QuickStart {
+            web_demo_version: 1,
+            command_id: id,
+            scenario: "normal".to_string(),
+            display_name: "旅人".to_string(),
+        },
+    );
+    let control = reply(&mut rx, id).await;
+    assert_eq!(control["type"], "ControlResult");
+    assert_eq!(status(&control), "applied");
+    assert!(payload(&control)["bot_player_id"].is_string());
+
+    let started = push(&mut rx, "battle_started").await;
+    let snapshot = &payload(&started)["snapshot"];
+    let room = Uuid::parse_str(snapshot["room_id"].as_str().unwrap()).unwrap();
+    let battle = Uuid::parse_str(snapshot["battle_id"].as_str().unwrap()).unwrap();
+    let round = snapshot["round"].as_u64().unwrap() as u32;
+
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &human,
+        cmd(
+            end,
+            Some(room),
+            Some(battle),
+            Some(round),
+            Action::EndTurn {},
+        ),
+    );
+    assert_eq!(status(&reply(&mut rx, end).await), "applied");
+
+    let advanced = push(&mut rx, "round_advanced").await;
+    assert_eq!(payload(&advanced)["snapshot"]["round"], 2);
+    assert_eq!(service.metrics().ai_tasks, 0);
+
+    service.test_disconnect(human.id);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+    assert_eq!(metrics.ai_tasks, 0);
+}
+
+#[tokio::test]
+async fn refused_join_keeps_seat_available() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (stale, _stale_rx) = mock();
+    stale.refuse.store(true, Ordering::Relaxed);
+    service.test_submit(
+        &stale,
+        cmd(
+            Uuid::new_v4(),
+            None,
+            None,
+            None,
+            join_action(Some(room), "旅人"),
+        ),
+    );
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(service.metrics().bindings, 0);
+
+    let (alpha, mut alpha_rx) = mock();
+    let joined = join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    assert_eq!(status(&joined), "applied");
+    assert_eq!(
+        payload(&joined)["player_id"],
+        "4ead44e7-ff3e-4d1a-8ffd-a9b1f036175c"
+    );
+}
+
+#[tokio::test]
+async fn cross_room_and_unjoined_rejected() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let (other, mut other_rx) = mock();
+    let room = room_of(&join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await);
+    let foreign = room_of(&join(&service, &other, &mut other_rx, Uuid::new_v4(), None, "乙").await);
+
+    let stray = Uuid::new_v4();
+    service.test_submit(
+        &host,
+        cmd(stray, Some(foreign), None, None, Action::EndTurn {}),
+    );
+    let denied = reply(&mut host_rx, stray).await;
+    assert_eq!(denied["type"], "ProtocolError");
+    assert_eq!(code(&denied), "NOT_ROOM_MEMBER");
+
+    let synced = sync(&service, &host, &mut host_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["revision"], 1);
+
+    let (stranger, mut stranger_rx) = mock();
+    let probe = Uuid::new_v4();
+    service.test_submit(
+        &stranger,
+        cmd(probe, None, None, None, Action::SyncState {}),
+    );
+    let missing = reply(&mut stranger_rx, probe).await;
+    assert_eq!(missing["type"], "ProtocolError");
+    assert_eq!(code(&missing), "NOT_JOINED");
+}
+
+#[tokio::test]
+async fn shutdown_closes_rooms() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    service.shutdown().await;
+    for rx in [&mut alpha_rx, &mut beta_rx] {
+        let closed = until(rx, |value| value["type"] == "RoomClosed").await;
+        assert_eq!(payload(&closed)["reason"], "server_shutdown");
+    }
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+}
+
+#[tokio::test]
+async fn noop_ready_keeps_revision() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let room = room_of(&join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await);
+
+    let first = ready(&service, &host, &mut host_rx, room, true).await;
+    assert_eq!(status(&first), "applied");
+    let again = ready(&service, &host, &mut host_rx, room, true).await;
+    assert_eq!(status(&again), "noop");
+    assert_eq!(payload(&again)["snapshot"]["revision"], 2);
+}
+
+#[tokio::test]
+async fn aborted_fixed_room_rejects_new_join() {
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_secs(5),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(fixture()),
+    );
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    service.test_disconnect(alpha.id);
+    let aborted = push(&mut beta_rx, "aborted").await;
+    assert_eq!(payload(&aborted)["snapshot"]["phase"], "Aborted");
+
+    // 中止后新连接入房：拒绝，且不返回旧玩家号与快照。
+    let (late, mut late_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &late,
+        cmd(id, None, None, None, join_action(Some(room), "旅人")),
+    );
+    let rejected = reply(&mut late_rx, id).await;
+    assert_eq!(status(&rejected), "rejected");
+    assert_eq!(code(&rejected), "INVALID_PHASE");
+    assert!(payload(&rejected)["player_id"].is_null());
+    assert!(payload(&rejected)["snapshot"].is_null());
+
+    // 幸存连接仍能同步，绑定未被新连接抢占。
+    let synced = sync(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["phase"], "Aborted");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+}
+
+fn exhausted_state() -> GameState {
+    limited_state("Victory")
+}
+
+fn limited_state(phase: &str) -> GameState {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/F-WIN.json"
+    );
+    let document: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
+            .expect("固定数据");
+    let mut state = document["state"].clone();
+    state["phase"] = Value::String(phase.to_string());
+    state["lobby_generation"] = Value::from(u32::MAX);
+    state["battle_id"] = Value::Null;
+    serde_json::from_value(state).expect("固定状态")
+}
+
+#[tokio::test]
+async fn generation_limit_closes_room() {
+    let state = exhausted_state();
+    let room = Uuid::parse_str(&state.room_id).expect("固定房号");
+    let host = state.host_player_id.clone();
+    let service = RoomService::spawn(RoomConfig::default().fixed(state));
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let alpha_id = payload(
+        &join(
+            &service,
+            &alpha,
+            &mut alpha_rx,
+            Uuid::new_v4(),
+            Some(room),
+            "旅人",
+        )
+        .await,
+    )["player_id"]
+        .as_str()
+        .expect("玩家号")
+        .to_string();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let (host_sink, host_rx, guest_rx) = if alpha_id == host {
+        (&alpha, &mut alpha_rx, &mut beta_rx)
+    } else {
+        (&beta, &mut beta_rx, &mut alpha_rx)
+    };
+
+    let id = Uuid::new_v4();
+    service.test_submit(
+        host_sink,
+        cmd(id, Some(room), None, None, Action::RestartBattle {}),
+    );
+    let receipt = reply(host_rx, id).await;
+    assert_eq!(status(&receipt), "rejected");
+    assert_eq!(code(&receipt), "INVALID_PHASE");
+
+    // 回执之后：双方各收到一次 RoomClosed，房间与绑定清零。
+    for rx in [host_rx, guest_rx] {
+        let closed = until(rx, |value| value["type"] == "RoomClosed").await;
+        assert_eq!(payload(&closed)["reason"], "expired");
+        assert_eq!(payload(&closed)["snapshot"]["phase"], "Closed");
+    }
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+}
+
+#[tokio::test]
+async fn mid_battle_restart_keeps_room() {
+    let state = limited_state("PlayerPhase");
+    let room = Uuid::parse_str(&state.room_id).expect("固定房号");
+    let host = state.host_player_id.clone();
+    let service = RoomService::spawn(RoomConfig::default().fixed(state));
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let alpha_id = payload(
+        &join(
+            &service,
+            &alpha,
+            &mut alpha_rx,
+            Uuid::new_v4(),
+            Some(room),
+            "旅人",
+        )
+        .await,
+    )["player_id"]
+        .as_str()
+        .expect("玩家号")
+        .to_string();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let (host_sink, host_rx, guest_sink, guest_rx) = if alpha_id == host {
+        (&alpha, &mut alpha_rx, &beta, &mut beta_rx)
+    } else {
+        (&beta, &mut beta_rx, &alpha, &mut alpha_rx)
+    };
+
+    // 代数已满但还在战斗：只拒绝请求，不关房。
+    let id = Uuid::new_v4();
+    service.test_submit(
+        host_sink,
+        cmd(id, Some(room), None, None, Action::RestartBattle {}),
+    );
+    let receipt = reply(host_rx, id).await;
+    assert_eq!(status(&receipt), "rejected");
+    assert_eq!(code(&receipt), "INVALID_PHASE");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), host_rx.recv())
+            .await
+            .is_err(),
+        "战斗中提前重开不应产生 RoomClosed"
+    );
+
+    let synced = sync(&service, guest_sink, guest_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["phase"], "PlayerPhase");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 2);
+}
