@@ -393,6 +393,10 @@ impl Actor {
             }
             _ => {
                 let decision = room.apply(&player, &command, &mut self.entropy, &mut self.ids);
+                // 大厅代数触顶：重开被拒后按设计关房，避免房间停在可同步的终局。
+                let generation_limit = matches!(command.action, Action::RestartBattle {})
+                    && room.state.lobby_generation == u32::MAX
+                    && decision.code.as_deref() == Some("INVALID_PHASE");
                 self.counters.decided.fetch_add(1, Ordering::Relaxed);
                 println!(
                     "event=room_decided room_id={room_id} player_id={player} command_id={id} status={:?} code={:?}",
@@ -417,6 +421,10 @@ impl Actor {
                             .iter()
                             .any(|player| !player.bot && player.hp <= 0));
                 self.rooms.insert(room_id, room);
+                if generation_limit {
+                    self.close_room(room_id);
+                    return;
+                }
                 if bot_due {
                     self.schedule_bot(room_id);
                 }
@@ -508,19 +516,21 @@ impl Actor {
                 );
                 return;
             }
-            if !room.fixed {
-                let code = if room.state.players.len() >= 2 {
-                    Some("ROOM_FULL")
-                } else if room.state.phase != Phase::Waiting {
-                    Some("INVALID_PHASE")
-                } else {
-                    None
-                };
-                if let Some(code) = code {
-                    self.rooms.insert(*target, room);
-                    sink.send(Some(id), Body::JoinRoomResult(join_rejected(code)));
-                    return;
-                }
+            // 固定房跳过大厅阶段检查；房间一中止就不再接纳新连接，
+            // 否则断线玩家的座位会被新连接重新占用。
+            let code = if room.fixed {
+                (room.state.phase == Phase::Aborted).then_some("INVALID_PHASE")
+            } else if room.state.players.len() >= 2 {
+                Some("ROOM_FULL")
+            } else if room.state.phase != Phase::Waiting {
+                Some("INVALID_PHASE")
+            } else {
+                None
+            };
+            if let Some(code) = code {
+                self.rooms.insert(*target, room);
+                sink.send(Some(id), Body::JoinRoomResult(join_rejected(code)));
+                return;
             }
         }
 

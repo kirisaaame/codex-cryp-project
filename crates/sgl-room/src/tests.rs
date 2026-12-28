@@ -812,3 +812,136 @@ async fn noop_ready_keeps_revision() {
     assert_eq!(status(&again), "noop");
     assert_eq!(payload(&again)["snapshot"]["revision"], 2);
 }
+
+#[tokio::test]
+async fn aborted_fixed_room_rejects_new_join() {
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_secs(5),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(fixture()),
+    );
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    service.test_disconnect(alpha.id);
+    let aborted = push(&mut beta_rx, "aborted").await;
+    assert_eq!(payload(&aborted)["snapshot"]["phase"], "Aborted");
+
+    // 中止后新连接入房：拒绝，且不返回旧玩家号与快照。
+    let (late, mut late_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &late,
+        cmd(id, None, None, None, join_action(Some(room), "旅人")),
+    );
+    let rejected = reply(&mut late_rx, id).await;
+    assert_eq!(status(&rejected), "rejected");
+    assert_eq!(code(&rejected), "INVALID_PHASE");
+    assert!(payload(&rejected)["player_id"].is_null());
+    assert!(payload(&rejected)["snapshot"].is_null());
+
+    // 幸存连接仍能同步，绑定未被新连接抢占。
+    let synced = sync(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["phase"], "Aborted");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 1);
+}
+
+fn exhausted_state() -> GameState {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/F-WIN.json"
+    );
+    let document: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
+            .expect("固定数据");
+    let mut state = document["state"].clone();
+    state["phase"] = Value::String("Victory".to_string());
+    state["lobby_generation"] = Value::from(u32::MAX);
+    state["battle_id"] = Value::Null;
+    serde_json::from_value(state).expect("固定状态")
+}
+
+#[tokio::test]
+async fn generation_limit_closes_room() {
+    let state = exhausted_state();
+    let room = Uuid::parse_str(&state.room_id).expect("固定房号");
+    let host = state.host_player_id.clone();
+    let service = RoomService::spawn(RoomConfig::default().fixed(state));
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let alpha_id = payload(
+        &join(
+            &service,
+            &alpha,
+            &mut alpha_rx,
+            Uuid::new_v4(),
+            Some(room),
+            "旅人",
+        )
+        .await,
+    )["player_id"]
+        .as_str()
+        .expect("玩家号")
+        .to_string();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let (host_sink, host_rx, guest_rx) = if alpha_id == host {
+        (&alpha, &mut alpha_rx, &mut beta_rx)
+    } else {
+        (&beta, &mut beta_rx, &mut alpha_rx)
+    };
+
+    let id = Uuid::new_v4();
+    service.test_submit(
+        host_sink,
+        cmd(id, Some(room), None, None, Action::RestartBattle {}),
+    );
+    let receipt = reply(host_rx, id).await;
+    assert_eq!(status(&receipt), "rejected");
+    assert_eq!(code(&receipt), "INVALID_PHASE");
+
+    // 回执之后：双方各收到一次 RoomClosed，房间与绑定清零。
+    for rx in [host_rx, guest_rx] {
+        let closed = until(rx, |value| value["type"] == "RoomClosed").await;
+        assert_eq!(payload(&closed)["reason"], "expired");
+        assert_eq!(payload(&closed)["snapshot"]["phase"], "Closed");
+    }
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 0);
+    assert_eq!(metrics.bindings, 0);
+}
