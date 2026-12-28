@@ -13,7 +13,7 @@
 
 ## 接下来做什么
 
-1. **S6 页面联调。** [本轮 14/16 项匹配](progress/A-13-S6页面专项验收.md#9-正式页面集成复测)，还差 04 和 07。A 将 [B 的 #17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17)、[C 的 #18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 和 [D 的 #16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16) 放在隔离目录联调。本机 WSS 和正常关闭误报已复测通过。下一步核对拒绝出牌后版本不变、合法操作可恢复，以及同名 AI 的行动来源与退出清理。三份 PR 均为草稿，尚未合并。
+1. **S6 页面联调。** [本轮 16/16 项匹配](progress/A-13-S6页面专项验收.md#10-同局复测与交付阻塞)，暂不签收。A 将 [B 的 #17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17)、[C 的 #18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 和 [D 的 #16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16) 放在隔离目录联调。04、07 已取得真实 QUIC 同局记录。B 的启动检查不识别新版房间就绪信号，D 的测试会改写仓库截图且画面包含手牌。C 还需处理无效开局房号。三份 PR 仍为草稿。
 2. **S7 实验准备。** B、C 可并行对接隔离启动器与正式房间。页面通过后，A 按[实验标准 18 项](progress/A-13-S7实验验收.md)复验证书异常、重复请求与伪造数值。S6 尚未签收，S7 正式实验待测。
 3. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
