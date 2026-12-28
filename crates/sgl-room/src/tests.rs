@@ -1179,10 +1179,84 @@ async fn experiment_duplicate_request_three_summaries() {
     assert_eq!(code(&duplicate), "DUPLICATE_COMMAND");
     assert_eq!(payload(&duplicate)["original"]["status"], "applied");
     assert_eq!(payload(&duplicate)["original"]["committed_revision"], 6);
-    let resent = summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
-    assert_eq!(resent, after);
+    // 重复后的第三份快照与首次后逐字段相同。
+    let duplicate_after =
+        summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
+    assert_eq!(duplicate_after, after);
     // 重发同样走到裁决（decided 计 2），但没有第二次提交：revision 仍是 6。
     assert_eq!(service.metrics().decided, 2);
+
+    // 伪造数值在解码层逐个被拒：只加一个未知字段，伤害、能量、生命各试一次，
+    // 每次拒绝后都用合法 SyncState 回读，证明拒绝没有改动状态、也没有进入裁决。
+    let frames = [
+        (
+            "damage",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+                }
+            }),
+        ),
+        (
+            "energy",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "energy": 99,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
+                }
+            }),
+        ),
+        (
+            "hp",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "hp": 99,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
+                }
+            }),
+        ),
+    ];
+    for (field, frame) in frames {
+        let fault = protocol::decode(&frame.to_string()).expect_err("未知字段必须被拒");
+        assert_eq!(fault.code, "UNKNOWN_FIELD", "{field} 未被拒");
+        let synced = sync(&service, &alpha, &mut alpha_rx, room).await;
+        assert_eq!(payload(&synced)["reason"], "sync", "{field} 后回读");
+        assert_eq!(
+            summary(&payload(&synced)["snapshot"]),
+            after,
+            "{field} 被拒后状态被改动"
+        );
+        assert_eq!(service.metrics().decided, 2, "{field} 不得进入裁决");
+    }
+
+    // 停服后四项资源计数归零，隔离实例不留残量。
+    service.shutdown().await;
+    let stopped = service.metrics();
+    assert_eq!(stopped.rooms, 0, "房间未回收");
+    assert_eq!(stopped.bindings, 0, "绑定未回收");
+    assert_eq!(stopped.ai_tasks, 0, "AI 任务未回收");
+    assert_eq!(stopped.cache_entries, 0, "幂等缓存未回收");
 }
 
 #[tokio::test]
