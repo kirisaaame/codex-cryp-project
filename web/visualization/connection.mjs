@@ -24,7 +24,7 @@ const nodes = [
 ];
 
 let connectionSeq = 0;
-const state = { trace: null, transport: null, mode: null, id: 0, selected: null, step: -1, played: null, timer: null };
+const state = { trace: null, transport: null, mode: null, transportState: null, id: 0, selected: null, step: -1, played: null, timer: null };
 
 const sourceLabel = source => ({ client_runtime: '客户端事件', server_runtime: '服务端事件' }[source] ?? '连接观测');
 const failureLabel = code => FAILURE_TEXT[code] ?? FAILURE_TEXT.unknown;
@@ -54,6 +54,7 @@ export function applyConnectionEvent(event, transport = state.transport) {
   if (event.node === 'connection_start') {
     clearPlayback();
     state.transport = transport;
+    state.transportState = null;
     state.id = ++connectionSeq;
     state.selected = null;
     state.step = 0;
@@ -85,6 +86,15 @@ export function applyConnectionEvent(event, transport = state.transport) {
 export function setConnectionMode(mode = null) {
   if (state.mode === mode) return;
   state.mode = mode;
+  renderConnection();
+}
+
+// Bottom-layer transport status from the session. It never marks the summary as
+// ready — only the HelloAck-driven connection_ready event does. A transport that
+// reports ready merely refines the "connecting" label while Hello is unconfirmed.
+export function applyTransportStatus(event) {
+  if (!event || typeof event !== 'object') return;
+  state.transportState = event.state;
   renderConnection();
 }
 
@@ -126,7 +136,8 @@ function connectionSummary(trace) {
   if (trace.status === 'failed') return `连接失败：${failureLabel(trace.code)}。失败类别来自客户端传输事件，尚未判定证书。`;
   const mode = state.transport === 'wss' ? (state.mode === 'lan' ? '局域网 WSS（TLS）连接。' : '本机 WSS（TLS）连接。')
     : state.transport === 'ws_unencrypted' ? '本机 WS 明文连接，未启用加密握手。'
-      : '当前连接未报告传输参数。';
+      : state.transport === 'webtransport_quic' ? '本机 QUIC（WebTransport）连接。'
+        : '当前连接未报告传输参数。';
   const cert = trace.events.some(e => e.node === 'certificate_verify') ? '服务器身份验证见连接轨迹。' : '';
   const suffix = trace.status === 'closed' ? '连接已断开，以上为断开前的摘要。' : '';
   return `${mode}${readySummary(trace)}${cert}${suffix}`;
@@ -134,7 +145,10 @@ function connectionSummary(trace) {
 
 function statusOf(trace) {
   if (!trace) return { text: '尚未连接', tone: 'idle' };
-  if (trace.status === 'connecting') return { text: '正在连接', tone: 'pending' };
+  if (trace.status === 'connecting') {
+    if (state.transportState === 'ready') return { text: '传输就绪 · 等待确认', tone: 'pending' };
+    return { text: '正在连接', tone: 'pending' };
+  }
   if (trace.status === 'ready') return { text: '连接就绪', tone: 'passed' };
   if (trace.status === 'failed') return { text: `连接失败 · ${failureLabel(trace.code)}`, tone: 'rejected' };
   return { text: '连接已断开', tone: 'closed' };

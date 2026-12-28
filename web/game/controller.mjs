@@ -2,25 +2,20 @@ import { CARDS, RULESET, ERROR_TEXT } from '/shared/cards.mjs';
 import { $, uid, notice } from '/ui.mjs';
 import { beep, openSettings, restoreSettings } from '/settings.mjs';
 import { createSession } from '../transport/session.mjs';
-import { openWebSocket, transportName } from '../transport/websocket.mjs';
+import { selectTransport } from '../transport/index.mjs';
 import { startAttempt, markSent, applyTrace, markWaiting, markUnconfirmed, applyCertificateResult, resetPlayer, exportEvents } from '../visualization/player.mjs';
-import { applyConnectionEvent, connectionClosed } from '../visualization/connection.mjs';
+import { applyConnectionEvent, applyTransportStatus, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
-// The connection summary reads Error.message as a code. Keep the original
-// WS/WSS notice as the cause, and only classify failures before socket open.
-function openGameSocket(callbacks) {
-  const socket = openWebSocket(callbacks);
-  const ready = socket.ready.catch(cause => {
-    throw new Error('transport_error', { cause });
-  });
-  return { ...socket, ready };
-}
+// The formal HTTPS page always talks QUIC; the plain-HTTP dev server stays an
+// explicit WS control. Selection is explicit and never falls back automatically.
+const { openTransport, transportName } = selectTransport(location.protocol === 'https:' ? 'quic' : 'ws');
 
 const waitingText = '正在等待服务端确认操作…';
-const session = createSession(openGameSocket, {
+const session = createSession(openTransport, {
   onMessage,
   onConnectionEvent(event) { applyConnectionEvent(event, transportName); },
+  onStatus(event) { applyTransportStatus(event); },
   onTrace(record) { applyTrace(record); },
   onWaiting({ command_id }) { markWaiting(command_id); notice(waitingText); },
   onActivity(busy, uncertain) {
@@ -128,8 +123,7 @@ async function run(action) {
   try {
     await action();
   } catch (error) {
-    const message = error.message === 'transport_error' ? error.cause?.message : error.message;
-    notice(message || '操作失败。', 'error');
+    notice(error?.message || '操作失败。', 'error');
   }
 }
 
