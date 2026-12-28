@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beginRun } from '../s5/evidence.mjs';
+import { beginRealRun, realCases } from '../s5/real-evidence.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const integration = resolve(process.argv[2] ?? root);
@@ -12,33 +13,40 @@ const certs = join(root, 'local-data/certs/quic');
 // main and A use the same package names and versions with different wire types.
 // Never let their path dependencies share build fingerprints.
 const checkout = createHash('sha256').update(integration).digest('hex').slice(0, 12);
-const scratch = join(root, 'artifacts/b14', checkout);
 const target = join(resolve(process.env.CARGO_TARGET_DIR || join(root, 'target')), 'b15-' + checkout);
 const args = process.argv.slice(2);
-if (args.includes('--s5-real')) {
-  console.error('S5_HANDLER_UNAVAILABLE: production room Handler not connected. No tools fallback.');
+const real = args[1] === '--s5-real';
+const scratch = join(root, 'artifacts/b14', real ? checkout + '-real' : checkout);
+if (args.includes('--s5-real') && (!real || !existsSync(join(integration, 'crates/sgl-room/Cargo.toml')))) {
+  console.error('S5_HANDLER_UNAVAILABLE: use a checkout containing sgl-room. No tools fallback.');
   process.exit(2);
 }
 const s5 = args[1] === '--s5';
-if (args.length > 2 || args[0]?.startsWith('-') || (args.length === 2 && !s5)) {
-  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-real]');
+const single = real && args.length === 4 && args[2] === '--case' && realCases.includes(args[3]);
+if (args[0]?.startsWith('-') || (args.length > 1 && !(args.length === 2 && (real || s5)) && !single)) {
+  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-real [--case S5-01..S5-04]]');
 }
 for (const path of ['crates/sgl-domain/Cargo.toml', 'crates/sgl-protocol/src/replies.rs',
   'crates/sgl-transport/Cargo.toml', 'tests/fixtures/F-NORMAL.json']) {
   if (!existsSync(join(integration, path))) throw new Error('Use an integrated checkout containing ' + path);
 }
 if (!existsSync(join(certs, 'ca.pem'))) throw new Error('Run npm run quic:certs first');
-const evidence = s5 ? beginRun(root, integration) : null;
-if (evidence) console.log('B-15 tools evidence: artifacts/b15/' + evidence.run);
+const selected = single ? [args[3]] : realCases;
+const evidence = real ? beginRealRun(root, integration, selected) : s5 ? beginRun(root, integration) : null;
+if (s5) console.log('B-15 tools evidence: artifacts/b15/' + evidence.run);
+if (real) console.log('B-15 real evidence: ' + evidence.dir);
 
 function cargo(cwd, ...args) {
-  const run = spawnSync('cargo', args, { cwd, stdio: 'inherit', windowsHide: true,
+  const capture = args.includes('--message-format=json-render-diagnostics');
+  const run = spawnSync('cargo', args, { cwd, stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+    encoding: 'utf8', windowsHide: true, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, CARGO_TARGET_DIR: target,
       B14_FIXTURES: join(integration, 'tests/fixtures'), B14_CERTS: certs,
       S5_PROTOCOL: join(integration, 'protocol'), S5_OUTPUT: evidence?.dir ?? '',
       S5_RUN: evidence?.run ?? '' } });
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error('cargo ' + args[0] + ' failed');
+  return run.stdout;
 }
 
 // Only the test executable depends on both the transport and the domain.
@@ -61,6 +69,9 @@ path = ${path(root, 'tests/b14/handoff.rs')}
 [[test]]
 name = "tools"
 path = ${path(root, 'tests/s5/tools.rs')}
+${real ? `[[test]]
+name = "real"
+path = ${path(root, 'tests/s5/real.rs')}` : ''}
 [dependencies]
 anyhow = "1"
 serde_json = "1"
@@ -71,9 +82,11 @@ sgl-protocol = { path = ${path(integration, 'crates/sgl-protocol')} }
 sgl-transport = { path = ${path(integration, 'crates/sgl-transport')} }
 [dev-dependencies]
 sgl-domain = { path = ${path(integration, 'crates/sgl-domain')} }
+${real ? `sgl-room = { path = ${path(integration, 'crates/sgl-room')} }` : ''}
 `);
   const lock = join(integration, 'Cargo.lock');
-  cargo(integration, 'check', '--locked', '-p', 'sgl-transport', '-p', 'sgl-domain');
+  cargo(integration, 'check', '--locked', '-p', 'sgl-transport', '-p', 'sgl-domain',
+    ...(real ? ['-p', 'sgl-room'] : []));
   copyFileSync(lock, join(scratch, 'Cargo.lock'));
   cargo(scratch, 'check', '--offline', '--tests');
   const source = readFileSync(lock, 'utf8');
@@ -81,6 +94,20 @@ sgl-domain = { path = ${path(integration, 'crates/sgl-domain')} }
     if (!source.includes(hash)) throw new Error('Unexpected dependency outside integration lock');
   }
   cargo(scratch, 'clippy', '--frozen', '--tests', '--', '-D', 'warnings');
+  if (real) {
+    const output = cargo(scratch, 'test', '--frozen', '--test', 'real', '--no-run',
+      '--message-format=json-render-diagnostics');
+    const binary = output.trim().split(/\r?\n/).map(line => JSON.parse(line))
+      .find(item => item.target?.name === 'real' && item.executable)?.executable;
+    if (!binary) throw new Error('Missing RoomService test executable');
+    for (const id of selected) {
+      const result = spawnSync(binary, ['--exact', id.toLowerCase().replace('-', '_'), '--nocapture'],
+        { cwd: scratch, encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+      if (result.error) throw result.error;
+      evidence.record(id, result);
+    }
+    return;
+  }
   cargo(scratch, 'test', '--frozen', '--test', 'handoff');
   if (s5) {
     cargo(scratch, 'test', '--frozen', '--lib', '--test', 'tools');
@@ -95,5 +122,6 @@ try {
 }
 if (evidence) {
   if (!evidence.finish(true)) throw new Error('Incomplete B-15 evidence');
-  console.log('B-15 tools only. A-11 S5-01..16 pending: production room Handler not connected.');
+  console.log(real ? 'RoomService local verification complete. A-11 review pending.' :
+    'B-15 tools only. A-11 S5-01..16 pending.');
 }

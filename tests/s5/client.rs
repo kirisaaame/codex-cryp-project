@@ -277,7 +277,8 @@ impl Client {
             p.owner == self.context(),
             "packet belongs to another connection"
         );
-        self.trace.writing(self.context(), p.id, p.room, p.variant);
+        self.trace
+            .writing(self.context(), p.id, p.room, p.variant, &p.text);
         if let Err(error) = frame::write(&mut self.tx, &p.text).await {
             self.record(Some(p.id), "write_failed", &Value::Null);
             return Err(error.into());

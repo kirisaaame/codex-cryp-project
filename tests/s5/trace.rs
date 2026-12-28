@@ -16,6 +16,7 @@ struct Attempt {
 
 #[derive(Default)]
 struct Log {
+    stream: bool,
     started: Option<Instant>,
     connections: HashMap<ConnectionContext, usize>,
     commands: HashMap<Uuid, usize>,
@@ -39,6 +40,11 @@ pub enum Observation {
 }
 
 impl Trace {
+    // Interleave alias-only observations with the room's log on a private pipe.
+    pub fn stream(&self) {
+        self.0.lock().unwrap().stream = true;
+    }
+
     pub fn observe(&self, ctx: ConnectionContext, id: Option<Uuid>, event: Observation) {
         self.append(ctx, id, None, json!({"event":format!("{event:?}")}));
     }
@@ -50,13 +56,14 @@ impl Trace {
         id: Uuid,
         room: Option<Uuid>,
         variant: &'static str,
+        text: &str,
     ) {
-        self.append(
-            ctx,
-            Some(id),
-            room,
-            json!({"event":"writing","variant":variant}),
-        );
+        let mut row = json!({"event":"writing","variant":variant});
+        if self.0.lock().unwrap().stream {
+            row["action"] =
+                serde_json::from_str::<Value>(text).expect("checked packet")["type"].take();
+        }
+        self.append(ctx, Some(id), room, row);
     }
 
     pub(super) fn client(
@@ -77,6 +84,9 @@ impl Trace {
             json!({
                 "event":event, "seq":seq, "code":payload["code"], "status":payload["status"],
                 "revision":payload["snapshot"]["revision"],
+                "phase":payload["snapshot"]["phase"],
+                "round":payload["snapshot"]["round"],
+                "reason":payload["reason"],
                 "original_revision":payload["original"]["committed_revision"]
             }),
         );
@@ -138,6 +148,9 @@ impl Trace {
             }
         }
         row["order"] = json!(log.entries.len() + 1);
+        if log.stream {
+            println!("b15_trace={row}");
+        }
         log.entries.push(row);
     }
 
