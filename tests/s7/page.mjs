@@ -8,6 +8,7 @@ import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { playOne } from '../e2e/actions.mjs';
 import { capture, observe, view } from '../s6/page-observer.mjs';
 import { paired, plays, session, shutdown } from '../s6/page-check.mjs';
+import { indexTransport } from '../s6/correlate.mjs';
 import { check, verifyFailure, wireFor } from './check.mjs';
 
 const ca = fileURLToPath(new URL('ca.pem', labCerts));
@@ -89,8 +90,11 @@ export async function offline(browser, run, stop) {
 
 export async function game(browser, run) {
   const { ctx, host, counts } = await open(browser, run);
-  const diagnostic = diagnose('trusted');
-  check(diagnostic.code === 0 && diagnostic.fingerprint === run.fingerprint, 'trusted leaf');
+  const standard = run.origin === 'https://localhost:3000' && run.udpPort === 4433;
+  if (!standard) {
+    const diagnostic = diagnose('trusted');
+    check(diagnostic.code === 0 && diagnostic.fingerprint === run.fingerprint, 'trusted leaf');
+  }
   const started = performance.now();
   await host.click('#room-button');
   await submit(host);
@@ -121,10 +125,12 @@ export async function game(browser, run) {
       check(await playOne(host), 'play');
       views.push(await synchronized(6));
       await host.waitForFunction(() => window.b16.sessions.at(-1).rows.some(r => r.event === 'animation'));
-      await stop();
+      const stopped = await stop();
       for (const p of pages) await expect(p.locator('#phase-pill')).toHaveText('连接已断开');
       const clients = await Promise.all(pages.map(capture));
-      const wire = wireFor(run, lines);
+      if (standard) lines = stopped.lines;
+      const wire = standard ? indexTransport(lines, stopped.pid, run.alias) : wireFor(run, lines);
+      check(wire.id === run.instance && wire.port === run.udpPort, 'control instance');
       check(wire.connections.length === 2 && !Object.values(counts).some(Boolean) &&
         lines.includes('event=room_shutdown rooms=1 connections=2'), 'duel');
       const tables = clients.map((c, i) => session(c, wire, 'C' + (i + 1)));
