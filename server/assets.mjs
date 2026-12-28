@@ -17,7 +17,7 @@ const sharedAssets = new Map([
 function assetPath(path) {
   if (/[\\:\0]/.test(path)) return null;
   if (sharedAssets.has(path)) return fileURLToPath(sharedAssets.get(path));
-  if (/^\/(game|transport|visualization)\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(path)) {
+  if (/^\/(game|transport|visualization|chat)\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(path)) {
     return resolve(webRoot, `.${path}`);
   }
   const file = resolve(publicRoot, `.${path === '/' ? '/index.html' : path}`);
