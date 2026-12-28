@@ -4,18 +4,18 @@
 
 ## 当前做到哪一步
 
-截至 2026-12-28，B 的 [#12](https://github.com/kirisaaame/codex-cryp-project/pull/12) 已合入 [main@af67cff](https://github.com/kirisaaame/codex-cryp-project/commit/af67cff518576b6bf646edf82e5cbcb006fb395c)。A 同步主线后将 C 的 [#8](https://github.com/kirisaaame/codex-cryp-project/pull/8) 合入 `codex/a-protocol`，正式房间在本机通过 [S5 的 16 项验收](progress/A-11-S5权威房间联调验收.md#4-提交证据与复验)。[#5](https://github.com/kirisaaame/codex-cryp-project/pull/5) 仍为草稿，待补两台实体电脑的局域网记录。
+截至 2026-12-28，B 的 [#12](https://github.com/kirisaaame/ecnu-cryp-project/pull/12) 已合入 [main@af67cff](https://github.com/kirisaaame/ecnu-cryp-project/commit/af67cff518576b6bf646edf82e5cbcb006fb395c)。A 同步主线后将 C 的 [#8](https://github.com/kirisaaame/ecnu-cryp-project/pull/8) 合入 `codex/a-protocol`，正式房间在本机通过 [S5 的 16 项验收](progress/A-11-S5权威房间联调验收.md#4-提交证据与复验)。[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍为草稿，待补两台实体电脑的局域网记录。
 
 | 版本 | 可复验的内容 |
 |---|---|
-| [main@af67cff](https://github.com/kirisaaame/codex-cryp-project/commit/af67cff518576b6bf646edf82e5cbcb006fb395c) | 本机 Web 对局、连接与出牌双轨迹、S1–S3 [QUIC 传输原型](../prototypes/quic-echo/README.md)、S4 [Rust 战斗规则](17-C部分交接说明.md)、停服修复和 [B-15 测试工具](progress/B-15-S5真实房间联调计划.md)。在主线运行 `--s5` 时需指定 A 的集成目录 |
-| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/codex-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)、[正式房间](../crates/sgl-room/src/lib.rs)及 [S5 联调结果](progress/A-12-S5接口联调.md#9-s5-集成验收)。双机候选版为 `c66f022`。[Windows 回归](https://github.com/kirisaaame/codex-cryp-project/actions/runs/51985773529)已在 `4955ab7` 通过。见[证书复测与本机限制](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
+| [main@af67cff](https://github.com/kirisaaame/ecnu-cryp-project/commit/af67cff518576b6bf646edf82e5cbcb006fb395c) | 本机 Web 对局、连接与出牌双轨迹、S1–S3 [QUIC 传输原型](../prototypes/quic-echo/README.md)、S4 [Rust 战斗规则](17-C部分交接说明.md)、停服修复和 [B-15 测试工具](progress/B-15-S5真实房间联调计划.md)。在主线运行 `--s5` 时需指定 A 的集成目录 |
+| `codex/a-protocol` · [草稿 PR #5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) | 包含主线、局域网 WSS、[Rust 回复编码](../crates/sgl-protocol/src/replies.rs)、[正式房间](../crates/sgl-room/src/lib.rs)及 [S5 联调结果](progress/A-12-S5接口联调.md#9-s5-集成验收)。双机候选版为 `c66f022`。[Windows 回归](https://github.com/kirisaaame/ecnu-cryp-project/actions/runs/51985773529)已在 `4955ab7` 通过。见[证书复测与本机限制](11-Web初版适配与验证.md#静态-https-排查)。[A-10](progress/A-10-分支审查.md) 列出待合并范围 |
 
 ## 接下来做什么
 
-1. **S6 页面联调。** A 已[交叉复验三份草稿](progress/A-13-S6页面专项验收.md#8-三份草稿的交叉复验)。D 的 [#16](https://github.com/kirisaaame/codex-cryp-project/pull/16) 跑通了 QUIC 双人和 AI 对局，还需修复本机 WSS 入口和正常关闭误报。B 的 [#17](https://github.com/kirisaaame/codex-cryp-project/pull/17) 已通过受控客户端取证，C 的 [#18](https://github.com/kirisaaame/codex-cryp-project/pull/18) 通过房间回归。正式签收还缺同一局的页面轨迹、传输实收和房间双视角。
+1. **S6 页面联调。** A 已[交叉复验三份草稿](progress/A-13-S6页面专项验收.md#8-三份草稿的交叉复验)。D 的 [#16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16) 跑通了 QUIC 双人和 AI 对局，还需修复本机 WSS 入口和正常关闭误报。B 的 [#17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17) 已通过受控客户端取证，C 的 [#18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 通过房间回归。正式签收还缺同一局的页面轨迹、传输实收和房间双视角。
 2. **S7 实验准备。** B、C 可并行对接隔离启动器与正式房间。页面通过后，A 按[实验标准 18 项](progress/A-13-S7实验验收.md)复验证书异常、重复请求与伪造数值。S6 尚未签收，S7 正式实验待测。
-3. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
+3. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
 5. **复测 S5。** 在 A 分支按[房间交接](19-S5房间服务实现与交接.md)准备环境，运行[真实客户端、24 个场景和停服专项](progress/A-12-S5接口联调.md#9-s5-集成验收)。正式房间暂未进入主线。
 
