@@ -872,6 +872,10 @@ async fn aborted_fixed_room_rejects_new_join() {
 }
 
 fn exhausted_state() -> GameState {
+    limited_state("Victory")
+}
+
+fn limited_state(phase: &str) -> GameState {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/fixtures/F-WIN.json"
@@ -880,7 +884,7 @@ fn exhausted_state() -> GameState {
         serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
             .expect("固定数据");
     let mut state = document["state"].clone();
-    state["phase"] = Value::String("Victory".to_string());
+    state["phase"] = Value::String(phase.to_string());
     state["lobby_generation"] = Value::from(u32::MAX);
     state["battle_id"] = Value::Null;
     serde_json::from_value(state).expect("固定状态")
@@ -944,4 +948,67 @@ async fn generation_limit_closes_room() {
     let metrics = service.metrics();
     assert_eq!(metrics.rooms, 0);
     assert_eq!(metrics.bindings, 0);
+}
+
+#[tokio::test]
+async fn mid_battle_restart_keeps_room() {
+    let state = limited_state("PlayerPhase");
+    let room = Uuid::parse_str(&state.room_id).expect("固定房号");
+    let host = state.host_player_id.clone();
+    let service = RoomService::spawn(RoomConfig::default().fixed(state));
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let alpha_id = payload(
+        &join(
+            &service,
+            &alpha,
+            &mut alpha_rx,
+            Uuid::new_v4(),
+            Some(room),
+            "旅人",
+        )
+        .await,
+    )["player_id"]
+        .as_str()
+        .expect("玩家号")
+        .to_string();
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let (host_sink, host_rx, guest_sink, guest_rx) = if alpha_id == host {
+        (&alpha, &mut alpha_rx, &beta, &mut beta_rx)
+    } else {
+        (&beta, &mut beta_rx, &alpha, &mut alpha_rx)
+    };
+
+    // 代数已满但还在战斗：只拒绝请求，不关房。
+    let id = Uuid::new_v4();
+    service.test_submit(
+        host_sink,
+        cmd(id, Some(room), None, None, Action::RestartBattle {}),
+    );
+    let receipt = reply(host_rx, id).await;
+    assert_eq!(status(&receipt), "rejected");
+    assert_eq!(code(&receipt), "INVALID_PHASE");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), host_rx.recv())
+            .await
+            .is_err(),
+        "战斗中提前重开不应产生 RoomClosed"
+    );
+
+    let synced = sync(&service, guest_sink, guest_rx, room).await;
+    assert_eq!(payload(&synced)["snapshot"]["phase"], "PlayerPhase");
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 2);
 }

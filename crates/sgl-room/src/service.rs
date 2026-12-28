@@ -392,11 +392,15 @@ impl Actor {
                 self.depart(room_id, room, &player);
             }
             _ => {
+                // 只有房主在终局申请重开、且大厅代数确实耗尽时才关房；
+                // 战斗中提前重开同样回 INVALID_PHASE，但必须保持对局可用。
+                let restart_at_end = matches!(command.action, Action::RestartBattle {})
+                    && matches!(room.state.phase, Phase::Victory | Phase::Defeat)
+                    && room.state.host_player_id == player
+                    && room.state.lobby_generation == u32::MAX;
                 let decision = room.apply(&player, &command, &mut self.entropy, &mut self.ids);
-                // 大厅代数触顶：重开被拒后按设计关房，避免房间停在可同步的终局。
-                let generation_limit = matches!(command.action, Action::RestartBattle {})
-                    && room.state.lobby_generation == u32::MAX
-                    && decision.code.as_deref() == Some("INVALID_PHASE");
+                let generation_limit =
+                    restart_at_end && decision.code.as_deref() == Some("INVALID_PHASE");
                 self.counters.decided.fetch_add(1, Ordering::Relaxed);
                 println!(
                     "event=room_decided room_id={room_id} player_id={player} command_id={id} status={:?} code={:?}",
