@@ -2,28 +2,25 @@ import { CARDS, RULESET, ERROR_TEXT } from '/shared/cards.mjs';
 import { $, uid, notice } from '/ui.mjs';
 import { beep, openSettings, restoreSettings } from '/settings.mjs';
 import { createSession } from '../transport/session.mjs';
-import { openWebSocket, transportName } from '../transport/websocket.mjs';
-import { beginTrace, finishTrace, markUnconfirmed, resetPlayer, exportEvents } from '../visualization/player.mjs';
-import { beginConnection, connectionReady, connectionFailed, connectionClosed } from '../visualization/connection.mjs';
+import { selectTransport, entryMode } from '../transport/index.mjs';
+import { startAttempt, markSent, applyTrace, markWaiting, markUnconfirmed, applyCertificateResult, resetPlayer, exportEvents } from '../visualization/player.mjs';
+import { applyConnectionEvent, applyTransportStatus, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 
-// The connection summary reads Error.message as a code. Keep the original
-// WS/WSS notice as the cause, and only classify failures before socket open.
-function openGameSocket(callbacks) {
-  const socket = openWebSocket(callbacks);
-  const ready = socket.ready.catch(cause => {
-    throw new Error('transport_error', { cause });
-  });
-  return { ...socket, ready };
-}
+// Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
+const { openTransport, transportName } = selectTransport(entryMode());
 
 const waitingText = '正在等待服务端确认操作…';
-const session = createSession(openGameSocket, {
+const session = createSession(openTransport, {
   onMessage,
-  onWaiting() { notice(waitingText); },
+  onConnectionEvent(event) { applyConnectionEvent(event, transportName); },
+  onStatus(event) { applyTransportStatus(event); },
+  onTrace(record) { applyTrace(record); },
+  onWaiting({ command_id }) { markWaiting(command_id); notice(waitingText); },
   onActivity(busy, uncertain) {
     state.busy = busy;
     state.uncertain = uncertain;
+    if (uncertain) markUnconfirmed(uncertain.command_id);
     renderControls();
   },
   onClose() {
@@ -40,15 +37,10 @@ function buildCommand(type, payload) {
 }
 
 async function request(command, { trace, certificate = false, track = true } = {}) {
-  let attempt;
-  try {
-    return await session.request(command, track, () => {
-      if (trace) attempt = beginTrace(command, trace, certificate);
-    });
-  } catch (error) {
-    if (attempt) markUnconfirmed(attempt);
-    throw error;
-  }
+  if (trace) startAttempt(command, trace, certificate);
+  return await session.request(command, track, () => {
+    if (trace) markSent(command);
+  });
 }
 
 function disconnect() {
@@ -64,14 +56,7 @@ async function connect() {
   });
   resetPlayer();
   renderGame();
-  const connectionId = beginConnection(transportName);
-  try {
-    await session.connect();
-    connectionReady({}, connectionId);
-  } catch (error) {
-    connectionFailed(error, connectionId);
-    throw error;
-  }
+  await session.connect();
 }
 
 function acceptSnapshot(s) {
@@ -91,12 +76,10 @@ function onMessage(m, command) {
   if (m.type === 'HelloAck') state.connected = true;
   if (m.type === 'ControlResult' && m.payload.bot_player_id) { state.botPlayerId = m.payload.bot_player_id; renderGame(); }
   if (m.type === 'ControlResult' && m.payload.status === 'rejected' && command?.type === 'CertificateProbe') {
-    finishTrace(m);
     notice(ERROR_TEXT[m.payload.code], 'error');
   }
   if (m.payload.snapshot) acceptSnapshot(m.payload.snapshot);
   if (m.type === 'CommandResult' || m.type === 'ProtocolError') {
-    finishTrace(m);
     if (command?.type === 'PlayCard' && m.payload.status === 'applied') { state.lastPlay = structuredClone(command); beep(380); }
     if (m.type === 'ProtocolError' || m.payload.status === 'rejected') notice(ERROR_TEXT[m.payload.code] ?? m.payload.code, 'error');
     else if (m.payload.status === 'duplicate') {
@@ -113,7 +96,7 @@ function onMessage(m, command) {
   if (m.type === 'JoinRoomResult' && m.payload.status === 'rejected') notice(ERROR_TEXT[m.payload.code] ?? '加入失败。', 'error');
   if (m.type === 'CertificateResult') {
     state.sceneResult = m.payload;
-    finishTrace(m);
+    applyCertificateResult(m.payload, m.command_id);
     const result = m.payload.blocked ? '证书已拒绝' : m.payload.verified ? '证书验证通过' : '验证结果未判定';
     notice(`${result} · ${m.payload.code}（${m.payload.duration_ms} ms）`, m.payload.blocked || m.payload.verified ? 'success' : 'error');
     renderExperiment();
@@ -139,8 +122,7 @@ async function run(action) {
   try {
     await action();
   } catch (error) {
-    const message = error.message === 'transport_error' ? error.cause?.message : error.message;
-    notice(message || '操作失败。', 'error');
+    notice(error?.message || '操作失败。', 'error');
   }
 }
 

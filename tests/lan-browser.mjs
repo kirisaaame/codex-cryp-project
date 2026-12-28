@@ -106,7 +106,7 @@ try {
     await checkRejectedUpgrade(page, app.server);
     await expect(page.locator('#connection-mode')).toHaveText('局域网 WSS · TLS 1.3');
     assert.deepEqual(errors, []);
-    console.log('Rejected WSS upgrade displayed and exported as transport_error.');
+    console.log('Rejected WSS upgrade displayed and exported as a transport error.');
   });
 } finally {
   await app.close();
