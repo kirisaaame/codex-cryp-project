@@ -341,6 +341,88 @@ test('marker buttons require UUID v4 snapshots and stale send callbacks cannot o
   await expect(page.locator('#chat-text')).toHaveValue('同代失败保留草稿');
 });
 
+test('late same-generation send success keeps newer drafts and rate-limit notices', async ({ page }) => {
+  await mountChat(page);
+  await page.evaluate(() => window.__unlock());
+
+  await page.evaluate(() => {
+    window.__onIntent = intent => { window.__intents.push(intent); return true; };
+  });
+  await page.locator('#chat-text').fill('未改原稿');
+  await page.locator('#chat-send').click();
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  const setupDeferred = async () => page.evaluate(() => {
+    window.__pendingSend = [];
+    window.__onIntent = intent => {
+      window.__intents.push(intent);
+      if (intent.type !== 'send-text') return true;
+      return new Promise(resolve => { window.__pendingSend.push(resolve); });
+    };
+  });
+
+  // 点击发送后编辑新草稿，旧成功回调不能清空新草稿
+  await setupDeferred();
+  await page.locator('#chat-text').fill('点击原稿');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => window.__pendingSend.length)).toBe(1);
+  await page.locator('#chat-text').fill('点击新草稿');
+  await page.evaluate(() => window.__pendingSend.shift()(true));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('点击新草稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  // Enter 提交后编辑新草稿，旧成功回调不能清空新草稿
+  await page.locator('#chat-text').fill('回车原稿');
+  await page.locator('#chat-text').focus();
+  await page.locator('#chat-text').press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__pendingSend.length)).toBe(1);
+  await page.locator('#chat-text').fill('回车新草稿');
+  await page.evaluate(() => window.__pendingSend.shift()(true));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('回车新草稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  // 编辑后再改回相同文本，仍视为新草稿
+  await page.locator('#chat-text').fill('');
+  await page.locator('#chat-text').fill('改回原稿');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => window.__pendingSend.length)).toBe(1);
+  await page.locator('#chat-text').fill('中间草稿');
+  await page.locator('#chat-text').fill('改回原稿');
+  await page.evaluate(() => window.__pendingSend.shift()(true));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('改回原稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  // 第二条被限流后，第一条成功回调不能清草稿或覆盖限流提示
+  await page.evaluate(() => {
+    window.__sendCount = 0;
+    window.__onIntent = intent => {
+      window.__intents.push(intent);
+      if (intent.type !== 'send-text') return true;
+      window.__sendCount += 1;
+      if (window.__sendCount === 1) return new Promise(resolve => { window.__resolveFirstSend = resolve; });
+      window.__chat.notice('LIMIT');
+      return false;
+    };
+  });
+  await page.locator('#chat-text').fill('第一条原稿');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => typeof window.__resolveFirstSend)).toBe('function');
+  const beforeSecond = await page.evaluate(() => window.__intents.filter(i => i.type === 'send-text').length);
+  await page.locator('#chat-text').fill('第二条草稿');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => window.__intents.filter(i => i.type === 'send-text').length)).toBe(beforeSecond + 1);
+  await expect(page.locator('#chat-text')).toHaveValue('第二条草稿');
+  await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
+  await page.evaluate(() => window.__resolveFirstSend(true));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('第二条草稿');
+  await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
+});
+
 test('nine-node tactical trace shows only reported branches and keeps unobserved relay blank', async ({ page }) => {
   await mountChat(page);
   await expect(page.locator('#chat-trace-test .chat-flow-node')).toHaveCount(9);

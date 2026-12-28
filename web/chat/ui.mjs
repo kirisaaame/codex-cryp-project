@@ -99,6 +99,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   let collapsed = false;
   let localError = '';
   let sessionEpoch = 0;
+  let draftRevision = 0;
   let traceRefs = null;
 
   if (traceMount) {
@@ -134,17 +135,19 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     renderError();
   }
 
-  async function dispatch(intent) {
+  async function dispatch(intent, draftAt = null) {
     const atEpoch = sessionEpoch;
     try {
       const result = await onIntent(intent);
       if (atEpoch !== sessionEpoch) return false;
       if (result === false) return false;
+      if (draftAt !== null && draftAt !== draftRevision) return true;
       localError = '';
       renderError();
       return true;
     } catch (error) {
       if (atEpoch !== sessionEpoch) return false;
+      if (draftAt !== null && draftAt !== draftRevision) return false;
       toast(error?.message || '操作未完成。');
       return false;
     }
@@ -294,9 +297,14 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       return;
     }
     const atEpoch = sessionEpoch;
-    void dispatch({ type: 'send-text', text }).then(ok => {
+    const atDraftRevision = draftRevision;
+    void dispatch({ type: 'send-text', text }, atDraftRevision).then(ok => {
       if (atEpoch !== sessionEpoch) return;
-      if (ok && isUnlocked()) { refs.text.value = ''; updateCounter(); }
+      if (ok && isUnlocked() && atDraftRevision === draftRevision) {
+        refs.text.value = '';
+        draftRevision += 1;
+        updateCounter();
+      }
       refs.text.focus();
     });
   }
@@ -316,7 +324,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       void dispatch({ type: 'send-marker', mark: code });
     });
   }
-  refs.text.addEventListener('input', updateCounter);
+  refs.text.addEventListener('input', () => { draftRevision += 1; updateCounter(); });
   refs.text.addEventListener('compositionstart', () => { composing = true; });
   refs.text.addEventListener('compositionend', () => { composing = false; });
   refs.text.addEventListener('keydown', event => {
@@ -338,6 +346,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
 
   function clearSessionUi() {
     sessionEpoch += 1;
+    draftRevision += 1;
     localError = '';
     composing = false;
     refs.text.value = '';
@@ -359,7 +368,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     setEvents(next) { events = sanitizeChatEvents(next); renderTrace(); },
     getEvents() { return events; },
     getState() { return state; },
-    clearDraft() { refs.text.value = ''; localError = ''; updateCounter(); renderError(); },
+    clearDraft() { refs.text.value = ''; draftRevision += 1; localError = ''; updateCounter(); renderError(); },
     notice(code) { localError = code ? chatErrorText(code) : ''; renderError(); },
     focusComposer() { if (isUnlocked()) refs.text.focus(); },
     reset() {
