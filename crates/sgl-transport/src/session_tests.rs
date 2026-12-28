@@ -552,3 +552,77 @@ fn silent_peer_expires_despite_server_keepalive() -> Result<()> {
         lab.shutdown().await
     })
 }
+
+#[tokio::test]
+async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<()> {
+    timeout(Duration::from_secs(6), async {
+        let mut lab = Lab::start(0)?;
+        let mut healthy = lab.connect().await?;
+        let peer = lab.admit(&mut healthy).await?;
+        let hello = lab.connect().await?;
+        let mut stalled = Vec::new();
+        for _ in 0..2 {
+            let mut stream = lab.connect().await?;
+            let slow = lab.admit(&mut stream).await?;
+            // Exceed the 4096-byte QUIC receive window without filling the FIFO.
+            for _ in 0..64 {
+                slow.send(None, busy())?;
+            }
+            slow.send_and_finish(None, busy())?;
+            stalled.push(stream);
+        }
+        let id = Uuid::new_v4();
+        peer.send_and_finish(Some(id), busy())?;
+        let start = tokio::time::Instant::now();
+        let stop = std::mem::replace(&mut lab.stop, oneshot::channel().0);
+        stop.send(()).unwrap();
+        receive(&mut healthy.rx, 2, id, "SERVER_BUSY").await;
+        assert!(frame::read(&mut healthy.rx).await?.is_none());
+        lab.closed(healthy.ctx).await;
+        assert!(start.elapsed() < Duration::from_secs(1));
+        // No new handshake may reach the application during the drain.
+        assert!(
+            timeout(Duration::from_millis(150), lab.connect())
+                .await
+                .is_err()
+        );
+        let mut pending = vec![hello.ctx, stalled[0].ctx, stalled[1].ctx];
+        while !pending.is_empty() {
+            let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
+                panic!("missing disconnect")
+            };
+            let i = pending
+                .iter()
+                .position(|expected| *expected == ctx)
+                .expect("unexpected disconnect");
+            pending.swap_remove(i);
+        }
+        assert!(start.elapsed() >= Duration::from_secs(1));
+        assert!(start.elapsed() < Duration::from_millis(1800));
+        lab.task.await??;
+        assert!(lab.seen.recv().await.is_none());
+        Lab::start(lab.port)?.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn failed_stop_still_finishes_pending_output_and_releases_port() -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        let mut lab = Lab::start(0)?;
+        let mut client = lab.connect().await?;
+        let peer = lab.admit(&mut client).await?;
+        let id = Uuid::new_v4();
+        peer.send_and_finish(Some(id), busy())?;
+        drop(lab.stop); // oneshot receiver returns the original stop error
+        receive(&mut client.rx, 2, id, "SERVER_BUSY").await;
+        assert!(frame::read(&mut client.rx).await?.is_none());
+        let error = lab.task.await?.unwrap_err();
+        assert!(error.is::<oneshot::error::RecvError>());
+        assert!(matches!(lab.seen.recv().await, Some(Event::Closed(c)) if c == client.ctx));
+        assert!(lab.seen.recv().await.is_none());
+        assert_eq!(peer.send(None, busy()), Err(SendError::Closed));
+        Lab::start(lab.port)?.shutdown().await
+    })
+    .await?
+}
