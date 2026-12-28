@@ -4,7 +4,7 @@
 
 ## 当前做到哪一步
 
-截至 2026-12-27，B 的 [#1](https://github.com/kirisaaame/codex-cryp-project/pull/1) 和 [#7](https://github.com/kirisaaame/codex-cryp-project/pull/7)、D 的 [#3](https://github.com/kirisaaame/codex-cryp-project/pull/3)、C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 均已合入 `main`。A 在 [`2663e4f`](https://github.com/kirisaaame/codex-cryp-project/commit/2663e4f73f5177eee7f251339d5c2f978d3546e4) 同步了主线，[草稿 PR #5](https://github.com/kirisaaame/codex-cryp-project/pull/5) 仍待双机验收。各版本的测试范围及限制见[回归记录](11-Web初版适配与验证.md#5-实际验证记录)。
+截至 2026-12-28，B 的 [#1](https://github.com/kirisaaame/codex-cryp-project/pull/1) 和 [#7](https://github.com/kirisaaame/codex-cryp-project/pull/7)、D 的 [#3](https://github.com/kirisaaame/codex-cryp-project/pull/3)、C 的 [#4](https://github.com/kirisaaame/codex-cryp-project/pull/4) 均已合入 `main`。A 在 [`2663e4f`](https://github.com/kirisaaame/codex-cryp-project/commit/2663e4f73f5177eee7f251339d5c2f978d3546e4) 同步了主线，[草稿 PR #5](https://github.com/kirisaaame/codex-cryp-project/pull/5) 仍待双机验收。各版本的测试范围及限制见[回归记录](11-Web初版适配与验证.md#5-实际验证记录)。
 
 | 版本 | 可复验的内容 |
 |---|---|
@@ -13,8 +13,8 @@
 
 ## 接下来做什么
 
-1. **S5 首轮联调。** A 已在 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8116478176) 询问 C 的开发进度、首个可跑 S5-01 的版本和预计交付时间。待 C 提供正式房间处理器、B 接入客户端后，先跑 S5-01，再按[验收表](progress/A-11-S5权威房间联调验收.md)推进其余 15 项。
-2. **A-08 双机验收。** [D 已回复](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8098718832)，15:00 无法参加。若到校验收，首选 12 月 27 日北京时间 20:00–20:40，待双方确认网络和时间。两台实体电脑先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
+1. **S5 复验。** A 用 B 的 `80d24fd` 和 C 的 [#8](https://github.com/kirisaaame/codex-cryp-project/pull/8) 独立联调。[16 项验收](progress/A-11-S5权威房间联调验收.md#4-提交证据与复验)中 13 项本机通过。待复验[固定房间中止后重新占座](https://github.com/kirisaaame/codex-cryp-project/issues/9)、[大厅代数上限关房](https://github.com/kirisaaame/codex-cryp-project/issues/10)和 [Ctrl+C 停服通知](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8140870653)。
+2. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 3. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。

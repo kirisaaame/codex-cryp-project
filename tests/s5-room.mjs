@@ -8,8 +8,9 @@ import { createApp } from '../server/index.mjs';
 
 const reference = process.argv[2] === '--ws-reference';
 const shutdown = process.argv[2] === '--shutdown';
-assert.ok(process.argv.length === (reference || shutdown ? 3 : 2),
-  'Usage: node tests/s5-room.mjs [--ws-reference | --shutdown]');
+const ai = process.argv[2] === '--ai';
+assert.ok(process.argv.length === (reference || shutdown || ai ? 3 : 2),
+  'Usage: node tests/s5-room.mjs [--ws-reference | --shutdown | --ai]');
 const app = reference ? await createApp({ port: 0, lab: false }) : null;
 const close = reference ? () => app.close() : await serveStatic();
 try {
@@ -23,7 +24,8 @@ try {
         console.log('Room joined. Both players ready. Press Ctrl+C in the room server terminal within 60 seconds.');
       });
     }
-    for (const id of shutdown ? ['12-shutdown'] : ['01', '02', '09', '11']) {
+    const cases = shutdown ? ['12-shutdown'] : ai ? ['16'] : ['01', '02', '09', '11'];
+    for (const id of cases) {
       const mode = reference ? 'ws' : 'quic';
       const summary = await page.evaluate(scenario, { mode, id });
       if (!reference) assert.equal(sockets, 0, 'QUIC test opened a WebSocket');
@@ -52,22 +54,31 @@ async function scenario({ mode, id }) {
   const hand = s => s.self_hand.map(c => c.card_instance_id);
 
   async function connect(alias) {
-    const c = { alias, seq: 0, pushes: [] };
+    const c = { alias, seq: 0, pushes: [], handshake: [], traces: new Map() };
     clients.push(c);
     c.session = createSession(openTransport, {
       onActivity() {},
+      onConnectionEvent(event) { c.handshake.push(event); },
+      onTrace(trace) {
+        if (trace.kind === 'command') c.traces.set(trace.attempt_id, trace);
+      },
       onClose() {
         if (c.onShutdown) c.onShutdown();
         else if (!c.closing) failure ??= alias + ' disconnected';
       },
       onError() { failure ??= alias + ' invalid message'; },
       onMessage(m, req) {
+        if (m.type === 'ControlResult' && id === '16') {
+          if (m.message_seq !== undefined || req?.type !== 'QuickStart') failure ??= 'control sequence';
+          return;
+        }
         if (m.message_seq !== ++c.seq) failure ??= alias + ' message_seq';
         if (m.type === 'HelloAck') {
           c.instance = m.server_instance_id;
           c.connection = m.payload.connection_id;
         }
         const p = m.payload, s = p.snapshot;
+        if (id === '16' && !c.player && p.reason === 'battle_started') c.player = s?.viewer_player_id;
         if (p.player_id && !c.player) c.player = p.player_id;
         if (s && (s.viewer_player_id !== c.player || (c.view && c.view.room_id !== s.room_id))) {
           failure ??= alias + ' wrong recipient or room';
@@ -82,6 +93,8 @@ async function scenario({ mode, id }) {
     await c.session.connect();
     check(c.instance && c.instance === clients[0].instance && c.connection
       && clients.every(other => other === c || other.connection !== c.connection), 'Hello identity');
+    check(c.handshake.map(e => e.node).join() === 'connection_start,connection_ready'
+      && c.handshake[0].trace_id === c.handshake[1].trace_id, 'connection events');
     c.command = (type, payload) => c.session.command(type, c.view, payload);
     return c;
   }
@@ -92,6 +105,14 @@ async function scenario({ mode, id }) {
     const verdict = p.code ?? p.status ?? p.reason;
     check(m.command_id === req.command_id && verdict === expected,
       c.alias + ' ' + req.type + ' expected ' + expected + ', received ' + m.type + '/' + verdict);
+    if (mode === 'quic' && req.type === 'PlayCard' && expected === 'applied') {
+      const plays = [...c.traces.values()].filter(t => t.command_id === req.command_id);
+      const [play] = plays;
+      check(plays.length === 1 && play.connection_trace_id === c.handshake[0].trace_id
+        && play.connection_id === c.connection && play.result === 'applied' && play.revision === p.snapshot.revision
+        && play.steps.filter(e => e.node === 'state_commit' && e.producer === 'server').length === 1
+        && play.steps.at(-1)?.node === 'receipt', 'PlayCard trace');
+    }
     if (expected === 'DUPLICATE_COMMAND' && m.type === 'CommandResult') {
       check(p.original.status === 'applied' && p.original.committed_revision === c.view.revision, 'original verdict');
     }
@@ -186,6 +207,35 @@ async function scenario({ mode, id }) {
   }
 
   try {
+    if (id === '16') {
+      const human = await connect('A');
+      const name = '回声 · AI 队友';
+      const control = await send(human, { web_demo_version: 1, type: 'QuickStart',
+        command_id: crypto.randomUUID(), scenario: 'normal', display_name: name });
+      human.view = await push(human);
+      const bot = control.payload.bot_player_id;
+      check(bot && bot !== human.player && human.view.host_player_id === human.player
+        && human.view.players.some(p => p.player_id === bot) && human.view.players.every(p => p.display_name === name),
+        'same-name AI seats');
+      let aiMoves = 0;
+      while (human.view.phase === 'PlayerPhase') {
+        const round = human.view.round;
+        check(round <= 8, 'AI terminal state missing');
+        human.view = (await send(human, attack(human))).payload.snapshot;
+        if (human.view.phase !== 'PlayerPhase') break;
+        human.view = (await send(human, human.command('EndTurn'))).payload.snapshot;
+        while (human.view.phase === 'PlayerPhase' && human.view.round === round) {
+          const next = await push(human);
+          check(next.revision === human.view.revision + 1 && next.public_log.some(
+            e => e.revision === next.revision && e.actor_id === bot), 'AI action');
+          human.view = next;
+          aiMoves++;
+        }
+      }
+      check(aiMoves > 0 && ['Victory', 'Defeat'].includes(human.view.phase), 'AI terminal');
+      await sync(human);
+      return { connections: 1, frames: steps.length, aiMoves, phase: human.view.phase, steps };
+    }
     const [a, b] = await room('A', 'B');
     if (id === '12-shutdown') {
       await start(a, b);
