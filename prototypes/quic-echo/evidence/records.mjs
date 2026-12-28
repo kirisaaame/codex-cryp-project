@@ -13,7 +13,8 @@ const hash = matches(/^[a-f0-9]{64}$/);
 const tls = { tls: oneOf('1.3'), suite: oneOf('TLS_AES_256_GCM_SHA384'), group: oneOf('X25519') };
 const code = oneOf('HelloAck', 'UNSUPPORTED_VERSION', 'UNKNOWN_FIELD', 'MALFORMED_MESSAGE',
   'UNEXPECTED_MESSAGE', 'HELLO_REQUIRED', 'INSTANCE_MISMATCH', 'EXPERIMENT_MISMATCH',
-  'RATE_LIMITED', 'NOT_JOINED', 'SERVER_BUSY');
+  'RATE_LIMITED', 'NOT_JOINED', 'SERVER_BUSY', 'JoinRoomResult', 'LeaveRoomResult',
+  'CommandResult', 'StateUpdate', 'RoomClosed', 'ControlResult', 'CertificateResult');
 const session = { session: positive };
 const connection = { connection_id: uuid };
 const request = { ...connection, command_id: command };
@@ -24,8 +25,9 @@ const observations = {
   incoming: { ...session, port }, server_hello: { ...tls, selected_psk: flag },
   accepted: { ...session, alpn: oneOf('h3') }, stream: { ...session, ...connection, early: oneOf(false) },
   decode: { ...request, result: v => v === 'passed' || code(v) }, handled: request,
-  queued: { ...session, message_seq: positive, command_id: command, code, fatal: flag },
-  written: { ...session, message_seq: positive }, write_timeout: { ...session, message_seq: positive },
+  queued: { ...session, command_id: command, code, fatal: flag },
+  written: session, write_timeout: session, fin: { ...session, write_seq: count },
+  drained: { elapsed_ms: count, cancelled: count }, endpoint_idle: { elapsed_ms: count, timeout: flag },
   disconnected: connection, error: session, timeout: session, closed: session,
   rejected: { ...session, field: oneOf('origin', 'path', 'authority', 'uni', 'datagram', 'second_bi') },
   frame_error: { ...session, kind: oneOf('InvalidData', 'UnexpectedEof', 'TimedOut', 'BrokenPipe', 'Other') },
@@ -52,7 +54,14 @@ function pick(input, shape) {
 function observation(input) {
   const name = input.observation;
   if (typeof name !== 'string' || !Object.hasOwn(observations, name)) throw new Error('Unknown observation');
-  return { observation: name, ...pick(input, observations[name]) };
+  let shape = observations[name];
+  if (['queued', 'written', 'write_timeout'].includes(name)) {
+    // Old B-08 archives called the writer's ordinal message_seq. Preserve their byte projection.
+    const field = Object.hasOwn(input, 'write_seq') ? 'write_seq' : 'message_seq';
+    shape = { ...session, [field]: positive, ...shape };
+  }
+  if (name === 'disconnected' && Object.hasOwn(input, 'session')) shape = session;
+  return { observation: name, ...pick(input, shape) };
 }
 
 export function parseObservation(line) {
@@ -63,7 +72,7 @@ export function parseObservation(line) {
     data[key] = /^\d+$/.test(value) ? Number(value) : value === 'true' ? true : value === 'false' ? false : value;
   }
   data.observation = data.event;
-  data.message_seq = data.seq;
+  data.write_seq = data.seq;
   if (data.event === 'queued') data.command_id = data.id;
   if (data.command_id === 'null') data.command_id = null;
   try { return observation(data); }
