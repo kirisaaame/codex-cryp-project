@@ -12,7 +12,8 @@ if (process.argv.length > (upgradeOnly || socketOnly ? 3 : 2)) {
 }
 const app = await createApp({ port: 0, lab: false });
 
-async function exported(page) {
+async function exported(page, report) {
+  report.step = 'export';
   const pending = page.waitForEvent('download');
   await page.click('#export-events');
   const file = await pending;
@@ -23,7 +24,9 @@ async function exported(page) {
 
 // A successful opening followed by a normal close is not a failed upgrade.
 async function normalClose(page, report) {
+  report.step = 'navigate';
   await page.goto(app.url);
+  report.step = 'normal-close';
   Object.assign(report, await page.evaluate(async () => {
     const { openWebSocket } = await import('/transport/websocket.mjs');
     const result = { opened: false, closed: 0, failures: 0 };
@@ -53,6 +56,7 @@ async function normalClose(page, report) {
 }
 
 async function refusal(page, report) {
+  report.step = 'navigate';
   await page.goto(app.url);
   const original = app.server.listeners('upgrade');
   for (const fn of original) app.server.off('upgrade', fn);
@@ -64,9 +68,10 @@ async function refusal(page, report) {
   }
   app.server.on('upgrade', refused);
   try {
+    report.step = 'refused-upgrade';
     await page.click('#quick-start');
     await page.waitForFunction(() => document.querySelector('#connection-status').textContent.includes('连接失败'));
-    const { connection, traces } = await exported(page);
+    const { connection, traces } = await exported(page, report);
     report.transportError = connection.code === 'transport_error';
     report.unknown = connection.code === 'unknown';
     return report.responses === 1 && report.transportError && !traces.length;
@@ -79,6 +84,7 @@ async function refusal(page, report) {
 async function latePlay(page, report) {
   const requests = [], replies = [];
   const first = Promise.withResolvers();
+  report.step = 'setup';
   await page.routeWebSocket('**/socket', client => {
     const server = client.connectToServer();
     client.onMessage(data => {
@@ -96,9 +102,12 @@ async function latePlay(page, report) {
   });
   const time = Date.now();
   await page.clock.install({ time: new Date(time) });
+  report.step = 'navigate';
   await page.goto(app.url);
+  report.step = 'quick-start';
   await page.click('#quick-start');
   await page.waitForSelector('.card:enabled');
+  report.step = 'play';
   await page.clock.pauseAt(new Date(time + 30000));
   const before = await page.locator('#revision-label').textContent();
   const card = page.locator('.card:enabled').first();
@@ -106,10 +115,14 @@ async function latePlay(page, report) {
   await card.click();
   if (heal) await page.click('#self-target');
   await page.click('#confirm-card');
+  report.step = 'first-receipt';
   let timer;
   try {
-    await Promise.race([first.promise, new Promise((_, reject) => { timer = setTimeout(reject, 8000); })]);
+    await Promise.race([first.promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new DOMException('First receipt', 'TimeoutError')), 8000);
+    })]);
   } finally { clearTimeout(timer); }
+  report.step = 'wait-notice';
   const label = () => page.locator('#trace-status').textContent();
   await page.clock.fastForward(2999);
   report.notEarly = await label() === '等待服务端裁决';
@@ -118,10 +131,11 @@ async function latePlay(page, report) {
   await page.clock.fastForward(4000);
   report.uncertain = await label() === '结果未判定' && await page.locator('#retry-command').isVisible();
   report.sendsBeforeRetry = requests.length;
+  report.step = 'manual-retry';
   await page.click('#retry-command');
   await page.clock.resume();
   await page.waitForFunction(() => document.querySelector('#trace-status').textContent === '操作已确认');
-  const { traces } = await exported(page);
+  const { traces } = await exported(page, report);
   report.identicalRetry = requests.length === 2 && requests[0] === requests[1];
   report.originalThenDuplicate = replies.map(r => JSON.parse(r).payload.status).join() === 'applied,duplicate';
   report.twoAttempts = traces.length === 2 && traces[0].command_id === traces[1].command_id
@@ -133,7 +147,9 @@ async function latePlay(page, report) {
 }
 
 async function playback(page, report, fixture) {
+  report.step = 'navigate';
   await page.goto(app.url);
+  report.step = 'render-fixture';
   await page.evaluate(async ({ connection, commands }) => {
     const panel = await import('/visualization/connection.mjs');
     const player = await import('/visualization/player.mjs');
@@ -154,7 +170,7 @@ async function playback(page, report, fixture) {
       player.applyTrace({ ...record, connection_trace_id: crypto.randomUUID() });
     }
   }, fixture);
-  const { connection, traces } = await exported(page);
+  const { connection, traces } = await exported(page, report);
   report.attempts = traces.length;
   report.linked = traces.filter(t => t.connection_trace_id === connection.trace_id).length;
   const expected = { normal: ['applied'], duplicate_request: ['applied', 'duplicate'],
@@ -177,9 +193,14 @@ try {
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
       const report = { name, ok: false };
-      try { report.ok = Boolean(await fn(page, report)); }
-      catch { report.interrupted = true; }
-      finally { await page.close(); }
+      try {
+        report.ok = Boolean(await fn(page, report));
+        delete report.step;
+      } catch (error) {
+        // Keep the failing stage, never the exception text, URL, request or hand.
+        report.interrupted = true;
+        report.timeout = error?.name === 'TimeoutError';
+      } finally { await page.close(); }
       if (!report.ok) process.exitCode = 1;
       console.log(JSON.stringify(report));
     }
