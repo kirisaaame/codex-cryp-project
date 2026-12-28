@@ -124,6 +124,7 @@ impl Peer {
 }
 
 struct Session {
+    number: u64,
     peer: Peer,
     handler: Arc<dyn Handler>,
 }
@@ -131,6 +132,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.peer.close();
         self.handler.disconnected(self.peer.context);
+        println!("session={} event=disconnected", self.number);
     }
 }
 
@@ -359,6 +361,7 @@ async fn write_loop(
         println!("session={session} event=written seq={seq}");
     }
     timeout(LIMIT, tx.finish()).await??;
+    println!("session={session} event=fin seq={seq}");
     Ok(())
 }
 
@@ -382,7 +385,11 @@ pub(crate) fn run(
         context,
         outbox: Arc::new(Mutex::new(Some(Outbox { output, phase }))),
     };
-    let live = Session { peer, handler };
+    let live = Session {
+        number: session,
+        peer,
+        handler,
+    };
     async move {
         let (tx, mut rx) = timeout_at(deadline, conn.accept_bi()).await??;
         ensure!(!rx.quic_stream().is_0rtt(), "early stream");

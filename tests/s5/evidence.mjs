@@ -118,7 +118,7 @@ export function checkCase(data, run, name) {
   return true;
 }
 
-function revision(cwd) {
+export function revision(cwd) {
   const git = (...args) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true });
   const head = git('rev-parse', 'HEAD');
   const files = git('status', '--porcelain');

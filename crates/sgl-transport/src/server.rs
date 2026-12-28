@@ -17,6 +17,42 @@ use wtransport::{
 };
 
 const MAX_SESSIONS: usize = 16;
+const DRAIN_LIMIT: Duration = Duration::from_secs(1);
+
+// Keep both endpoints alive until the last writers finish or the common
+// deadline expires. Reap cancelled tasks too, so session guards have run.
+async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
+    let start = Instant::now();
+    let deadline = start + DRAIN_LIMIT;
+    let mut result = Ok(());
+    let mut cancelled = 0;
+    while !tasks.is_empty() {
+        let joined = match timeout_at(deadline, tasks.join_next()).await {
+            Ok(joined) => joined,
+            Err(_) => {
+                tasks.abort_all();
+                break;
+            }
+        };
+        if let Some(Err(error)) = joined {
+            result = result.and(Err(error.into()));
+        }
+    }
+    while let Some(joined) = tasks.join_next().await {
+        if let Err(error) = joined {
+            if error.is_cancelled() {
+                cancelled += 1;
+            } else {
+                result = result.and(Err(error.into()));
+            }
+        }
+    }
+    println!(
+        "event=drained elapsed_ms={} cancelled={cancelled}",
+        start.elapsed().as_millis()
+    );
+    result
+}
 
 pub struct Server {
     v4: Endpoint<endpoint_side::Server>,
@@ -117,13 +153,18 @@ impl Server {
         tokio::pin!(stop);
         let result = loop {
             let incoming = tokio::select! {
+                biased;
                 result = &mut stop => break result,
                 Some(result) = tasks.join_next() => {
                     if let Err(err) = result { break Err(err.into()); }
                     continue;
                 }
-                incoming = v4.accept() => incoming,
-                incoming = v6.accept() => incoming,
+                incoming = async {
+                    tokio::select! {
+                        incoming = v4.accept() => incoming,
+                        incoming = v6.accept() => incoming,
+                    }
+                } => incoming,
             };
             if tasks.len() >= MAX_SESSIONS {
                 incoming.refuse();
@@ -147,15 +188,23 @@ impl Server {
                 println!("session={session} event=closed");
             });
         };
+        let result = result.and(drain(&mut tasks).await);
+        let idle_start = Instant::now();
         v4.close(0u32.into(), b"shutdown");
         v6.close(0u32.into(), b"shutdown");
-        tasks.shutdown().await;
-        timeout(Duration::from_secs(2), async {
+        let idle = timeout(Duration::from_secs(2), async {
             tokio::join!(v4.wait_idle(), v6.wait_idle());
         })
-        .await?;
+        .await;
+        println!(
+            "event=endpoint_idle elapsed_ms={} timeout={}",
+            idle_start.elapsed().as_millis(),
+            idle.is_err()
+        );
+        result?;
+        idle?;
         println!("event=stopped");
-        result
+        Ok(())
     }
 }
 
@@ -235,4 +284,44 @@ where
         stats.udp_tx.bytes
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_returns_early_and_never_renews_the_deadline() -> Result<()> {
+        let mut tasks = JoinSet::new();
+        let start = Instant::now();
+        drain(&mut tasks).await?;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        tasks.spawn(tokio::time::sleep(Duration::from_millis(25)));
+        drain(&mut tasks).await?;
+        assert!(start.elapsed() < DRAIN_LIMIT);
+
+        let start = Instant::now();
+        for ms in [200, 600, 950, 1500, 2000] {
+            tasks.spawn(tokio::time::sleep(Duration::from_millis(ms)));
+        }
+        drain(&mut tasks).await?;
+        assert!(tasks.is_empty());
+        assert_eq!(start.elapsed(), DRAIN_LIMIT);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn panic_during_drain_is_reported_after_other_tasks_are_reaped() {
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async { panic!("failed session") });
+        tasks.spawn(std::future::pending());
+        let error = drain(&mut tasks).await.unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<tokio::task::JoinError>()
+                .unwrap()
+                .is_panic()
+        );
+        assert!(tasks.is_empty());
+    }
 }

@@ -7,9 +7,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { beginRun, checkCase } from './evidence.mjs';
 
-test('real mode refuses to run the scripted suite, including mixed arguments', () => {
+test('real mode refuses to run the scripted suite, including mixed arguments', t => {
+  const empty = mkdtempSync(join(tmpdir(), 'b15-no-handler-'));
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
   const runner = fileURLToPath(new URL('../b14/run.mjs', import.meta.url));
-  for (const args of [['--s5-real'], ['.', '--s5-real'], ['.', '--s5', '--s5-real']]) {
+  for (const args of [['--s5-real'], [empty, '--s5-real'], [empty, '--s5', '--s5-real']]) {
     const result = spawnSync(process.execPath, [runner, ...args], { encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 2);
     assert.match(result.stderr, /S5_HANDLER_UNAVAILABLE/);
