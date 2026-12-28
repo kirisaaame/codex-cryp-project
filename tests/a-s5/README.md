@@ -4,12 +4,12 @@
 
 ## 如何复测
 
-在 A 目录运行 [run.mjs](run.mjs)。把另一个检出目录的根路径传给它，该目录须包含正式的 `sgl-room`。测试复用 A 分支中 [B 的回环客户端](../s5/client.rs)、[A 的 Web 控制与限速客户端](wire.rs)和 [A 的固定数据](../fixtures/F-NORMAL.json)。每局由 [rooms.rs](rooms.rs) 在独立的回环端口启动 `RoomService`，通过 WebTransport 发请求。无需手动启动命令行服务。
+在 A 目录运行 [run.mjs](run.mjs)。A 已包含正式房间，可传入当前目录 `.`，也可指定其他检出目录，该目录须包含正式的 `sgl-room`。测试复用 A 分支中 [B 的回环客户端](../s5/client.rs)、[A 的 Web 控制与限速客户端](wire.rs)和 [A 的固定数据](../fixtures/F-NORMAL.json)。每局由 [rooms.rs](rooms.rs) 在独立的回环端口启动 `RoomService`，通过 WebTransport 发请求。无需手动启动命令行服务。
 
 使用仓库的 Rust 工具链、Clippy、Node.js 22 以上和 OpenSSL 3。先按项目说明在房间目录准备依赖和回环证书。如离线缓存缺包，先在该目录执行 `cargo fetch --locked`。测试客户端只信任本次回环 CA。
 
 ```powershell
-$room = (Resolve-Path '../sgl-s5-room').Path
+$room = (Resolve-Path '.').Path
 Push-Location $room
 try {
   npm ci
@@ -21,11 +21,11 @@ node tests/a-s5/run.mjs $room S5-09
 node tests/a-s5/run.mjs $room
 ```
 
-可选参数为 `S5-05` 至 `S5-16` 中的一个编号。未指定时运行全部 23 个场景。测试包以房间目录的锁文件为起点，离线生成独立的 Cargo 工程。每轮保存在 A 目录下的 `artifacts/a-s5/run-*/result.json`。程序只在内存里用原始命令编号匹配队列顺序。结果文件保留版本、场景、匿名顺序、裁决、回收计数和通过状态。测试文件如尚未提交，`checkout` 仅标识本地基线。任一场景失败或观测不完整均返回非零退出码。 对照不同检出目录时，请为各自设置独立的 `CARGO_TARGET_DIR`，避免混用构建产物。
+可选参数为 `S5-05` 至 `S5-16` 中的一个编号。未指定时运行全部 24 个场景。测试包以房间目录的锁文件为起点，离线生成独立的 Cargo 工程。每轮保存在 A 目录下的 `artifacts/a-s5/run-*/result.json`。程序只在内存里用原始命令编号匹配队列顺序。结果文件保留版本、场景、匿名顺序、裁决、回收计数和通过状态。测试文件如尚未提交，`checkout` 仅标识本地基线。任一场景失败或观测不完整均返回非零退出码。对照不同检出目录时，请为各自设置独立的 `CARGO_TARGET_DIR`，避免混用构建产物。
 
 ## 2026-12-28 本机复测
 
-Windows，Rust 1.100.1 GNU，Node.js 24.15.0。A 在 `6893c96` 上补测，使用 C 的 `af1dbb9` 原版和含 B 的 `a02508d` 修订的组合。原版一轮、组合三轮均为 22/23，唯一失败项是 `s5_09_early_restart_max`，退出码为 1。Ctrl+C 停服和 Firefox 测试另计。
+Windows，Rust 1.100.1 GNU，Node.js 24.15.0。用 C 的 `5e9310f` 与包含 B 的 `a02508d` 修订的集成版分别复验，原有 23 项均通过。补上失败终局触顶测试后，集成版 S5-09 为 6/6，S5-15 为 2/2，全量 24/24。旧版 `af1dbb9` 的 [22/23 记录](../../docs/progress/A-12-S5接口联调.md#8-提前重开与停服复验)保留作对照。
 
 | 用例 | 场景和实测 | 结果 |
 |---|---|---|
@@ -50,7 +50,8 @@ Windows，Rust 1.100.1 GNU，Node.js 24.15.0。A 在 `6893c96` 上补测，使�
 | S5-09 终局 | 最大代数下房主获胜后重开，先收到 `INVALID_PHASE`，再向双方发送 `RoomClosed(expired)`、Closed 快照和 FIN。清理后计数归零。 | 通过 |
 | S5-09 非房主 | 同一终局下非房主重开收到 `NOT_HOST`，双方同步不变，保留两个绑定。 | 通过 |
 | S5-09 相邻代数 | 从 4294967293 获胜，重开进入 4294967294。双方准备并开战，房主提前重开被拒，仍能同步、结束回合。 | 通过 |
-| S5-09 最大代数 | 从 4294967294 获胜，重开进入 4294967295。新战斗中房主提前重开被拒后，两端都收到关房和 FIN，REV 10 → 11。 | 未通过，见 [#10](https://github.com/kirisaaame/codex-cryp-project/issues/10#issuecomment-8145676333) |
+| S5-09 最大代数 | 从 4294967294 获胜，重开进入 4294967295。战斗中提前重开返回 `INVALID_PHASE`，REV 保持 10，双方仍能同步并继续行动。 | 通过，见[A 的复验](https://github.com/kirisaaame/codex-cryp-project/issues/10#issuecomment-8147416601) |
+| S5-09 失败终局 | F-LOSE 从最大代数开局，双方结束回合进入 Defeat。房主重开先被拒绝，双方随后收到 `RoomClosed(expired)` 与 FIN，房间、绑定、缓存和 AI 任务归零。 | 通过 |
 | S5-10 | 入房确认前断线，旧句柄返回 `Closed`。替补入座后才执行旧连接清理，替补仍能同步。 | 通过 |
 | S5-11 | 四连接两房并行。第一房中止，第二房的手牌和缓存未变，继续至第 2 回合 REV 8。 | 通过 |
 | S5-12 | 正常离房先得回执再读到 FIN。失联的旧句柄关闭，同端口重启更换实例，旧房号返回 `ROOM_NOT_FOUND`。 | 通过，停服专项另测 |
@@ -61,6 +62,6 @@ Windows，Rust 1.100.1 GNU，Node.js 24.15.0。A 在 `6893c96` 上补测，使�
 
 输出队列检查用受控调度填满真实队列，不能据此推算公网慢读耗时。大厅代数只在内存里设置初值，后续重开、准备和开战均走真实命令。计数与裁决分别判定，测试主动断开后的清理不能替代服务端主动关房。
 
-## 下一轮
+## 快速复验
 
-C 修订后先跑 `S5-09` 和 `S5-15`，再跑全量。预期分别为 5/5、2/2、23/23。S5-01～04、Firefox `--ai` 及 Ctrl+C `--shutdown` 的运行方法见 [A-12](../../docs/progress/A-12-S5接口联调.md#8-提前重开与停服复验)。
+先运行 `node tests/a-s5/run.mjs . S5-09` 和 `node tests/a-s5/run.mjs . S5-15`，再用 `node tests/a-s5/run.mjs .` 跑全部 24 项。S5-01～04、Firefox 和 Ctrl+C 停服另见 [A-12](../../docs/progress/A-12-S5接口联调.md#9-s5-集成验收)。

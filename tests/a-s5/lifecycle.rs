@@ -303,8 +303,8 @@ async fn s5_15_loss() -> Result<()> {
 
 // Only the in-memory starting generation is synthetic. All subsequent changes
 // go through the same battle and lobby commands as an ordinary two-player game.
-fn win_at(generation: u32) -> Result<(RoomConfig, Option<Uuid>)> {
-    let (mut config, id) = fixed("F-WIN.json")?;
+fn fixed_at(name: &str, generation: u32) -> Result<(RoomConfig, Option<Uuid>)> {
+    let (mut config, id) = fixed(name)?;
     config
         .fixture
         .as_mut()
@@ -338,17 +338,34 @@ async fn expired(a: &mut Client, b: &mut Client, prior: u64) -> Result<()> {
 
 #[tokio::test]
 async fn s5_09_generation_limit() -> Result<()> {
-    let (config, id) = win_at(u32::MAX)?;
+    exhausted_restart(true).await
+}
+
+#[tokio::test]
+async fn s5_09_generation_limit_loss() -> Result<()> {
+    exhausted_restart(false).await
+}
+
+async fn exhausted_restart(victory: bool) -> Result<()> {
+    let name = if victory { "F-WIN.json" } else { "F-LOSE.json" };
+    let (config, id) = fixed_at(name, u32::MAX)?;
     serve(config, id, 0, async |lab| {
         let (mut a, mut b) = lab.pair().await?;
-        win(&mut a, &mut b).await?;
+        if victory {
+            win(&mut a, &mut b).await?;
+        } else {
+            action(&mut a, &mut b, Intent::End).await?;
+            action(&mut b, &mut a, Intent::End).await?;
+        }
+        let phase = if victory { "Victory" } else { "Defeat" };
+        ensure!(a.view()?.phase == phase && b.view()?.phase == phase);
         let prior = a.view()?.revision;
         let p = a.prepare(Uuid::new_v4(), Intent::Restart)?;
         unchanged(&mut a, &p, "INVALID_PHASE", Value::Null).await?;
         expired(&mut a, &mut b, prior).await?;
         let m = lab.service.metrics();
         ensure!(m.rooms == 0 && m.bindings == 0 && m.cache_entries == 0 && m.ai_tasks == 0);
-        println!("a_result=host=true phase=Victory limit=true rooms=0 bindings=0");
+        println!("a_result=host=true phase={phase} limit=true rooms=0 bindings=0");
         a.disconnect();
         b.disconnect();
         lab.finish(2, 1, 0).await
@@ -358,7 +375,7 @@ async fn s5_09_generation_limit() -> Result<()> {
 
 #[tokio::test]
 async fn s5_09_guest_restart_max() -> Result<()> {
-    let (config, id) = win_at(u32::MAX)?;
+    let (config, id) = fixed_at("F-WIN.json", u32::MAX)?;
     serve(config, id, 0, async |lab| {
         let (mut a, mut b) = lab.pair().await?;
         win(&mut a, &mut b).await?;
@@ -377,7 +394,7 @@ async fn s5_09_guest_restart_max() -> Result<()> {
 }
 
 async fn premature_restart(generation: u32) -> Result<()> {
-    let (config, id) = win_at(generation - 1)?;
+    let (config, id) = fixed_at("F-WIN.json", generation - 1)?;
     serve(config, id, 0, async |lab| {
         let (mut a, mut b) = lab.pair().await?;
         win(&mut a, &mut b).await?;
