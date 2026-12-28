@@ -4,9 +4,7 @@ import { createLauncher, diagnostic } from '../../server/experiments/launcher.mj
 import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { revision } from '../s5/evidence.mjs';
-import { business } from './business.mjs';
 import { check, released, safe, save } from './check.mjs';
-import { certificate, game, offline, trustRoot } from './page.mjs';
 
 const candidate = revision('.');
 const records = new Map();
@@ -71,6 +69,9 @@ async function transitions() {
 }
 
 async function verify(browser) {
+  // withFirefox selects the project browser cache before Playwright is imported.
+  const { business } = await import('./business.mjs');
+  const { certificate, game, offline, trustRoot } = await import('./page.mjs');
   const env = { candidate, platform: process.platform, node: process.versions.node, firefox: browser.version(), trustRoot };
   const instances = new Set();
   async function start(label, owner, scenario) {
