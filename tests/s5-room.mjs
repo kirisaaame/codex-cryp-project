@@ -7,7 +7,9 @@ import { origin } from '../server/loopback-https.mjs';
 import { createApp } from '../server/index.mjs';
 
 const reference = process.argv[2] === '--ws-reference';
-assert.ok(process.argv.length === (reference ? 3 : 2), 'Usage: node tests/s5-room.mjs [--ws-reference]');
+const shutdown = process.argv[2] === '--shutdown';
+assert.ok(process.argv.length === (reference || shutdown ? 3 : 2),
+  'Usage: node tests/s5-room.mjs [--ws-reference | --shutdown]');
 const app = reference ? await createApp({ port: 0, lab: false }) : null;
 const close = reference ? () => app.close() : await serveStatic();
 try {
@@ -16,7 +18,12 @@ try {
     let sockets = 0;
     page.on('websocket', () => sockets++);
     assert.equal((await page.goto(app?.url ?? origin + '/frames')).status(), 200);
-    for (const id of ['01', '02', '09', '11']) {
+    if (shutdown) {
+      await page.exposeFunction('roomReady', () => {
+        console.log('Room joined. Both players ready. Press Ctrl+C in the room server terminal within 60 seconds.');
+      });
+    }
+    for (const id of shutdown ? ['12-shutdown'] : ['01', '02', '09', '11']) {
       const mode = reference ? 'ws' : 'quic';
       const summary = await page.evaluate(scenario, { mode, id });
       if (!reference) assert.equal(sockets, 0, 'QUIC test opened a WebSocket');
@@ -49,7 +56,10 @@ async function scenario({ mode, id }) {
     clients.push(c);
     c.session = createSession(openTransport, {
       onActivity() {},
-      onClose() { if (!c.closing) failure ??= alias + ' disconnected'; },
+      onClose() {
+        if (c.onShutdown) c.onShutdown();
+        else if (!c.closing) failure ??= alias + ' disconnected';
+      },
       onError() { failure ??= alias + ' invalid message'; },
       onMessage(m, req) {
         if (m.message_seq !== ++c.seq) failure ??= alias + ' message_seq';
@@ -177,6 +187,30 @@ async function scenario({ mode, id }) {
 
   try {
     const [a, b] = await room('A', 'B');
+    if (id === '12-shutdown') {
+      await start(a, b);
+      const closed = clients.map(c => new Promise(resolve => {
+        c.onShutdown = () => {
+          const [m] = c.pushes;
+          const valid = c.pushes.length === 1 && m.type === 'RoomClosed'
+            && m.payload.reason === 'server_shutdown' && canonical(m.payload.snapshot) === canonical(c.view);
+          resolve({ player: c.alias, notified: valid });
+        };
+      }));
+      let timer;
+      try {
+        await window.roomReady();
+        const results = await Promise.race([
+          Promise.all(closed),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('S5-12 shutdown timeout')), 60000);
+          }),
+        ]);
+        check(results.every(r => r.notified), 'expected one RoomClosed(server_shutdown) per player before disconnect '
+          + JSON.stringify(results));
+        return { connections: clients.length, frames: steps.length, steps, results };
+      } finally { clearTimeout(timer); }
+    }
     if (id === '02') {
       await unchanged(a, a.create, 'DUPLICATE_COMMAND');
       await unchanged(a, { ...a.create, payload: { ...a.create.payload, display_name: '改名' } }, 'COMMAND_ID_CONFLICT');
