@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { rules, secondary } from './a-acceptance/cases.mjs';
+import { template, check } from './a-acceptance/check.mjs';
+import { project } from './a-acceptance/trace.mjs';
+
+const commit = 'a'.repeat(40);
+const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+function sample(stage) {
+  const report = template(stage, commit);
+  for (const [id, row] of Object.entries(report.cases)) {
+    for (const key of Object.keys(row.links)) row.links[key] = [id === 'S7-02' ? 2 : id === 'S7-03' ? 3 : 1, Number(id.slice(-2))];
+    for (const [key, expected] of Object.entries(rules[id])) {
+      row.observed[key] = typeof expected === 'function' ? 3000 : structuredClone(expected);
+    }
+  }
+  return report;
+}
+
+for (const [stage, file, count] of [['S6', '页面专项验收', 16], ['S7', '实验验收', 18]]) {
+  test(stage + ' rule inventory matches the reviewed table, blank inputs are not results', () => {
+    const doc = read('../docs/progress/A-13-' + stage + file + '.md');
+    const inventory = [...doc.matchAll(/^\| (S[67]-\d{2}) · (P[01]) \|/gm)].map(m => m.slice(1, 3));
+    const blank = check(template(stage, commit));
+    assert.deepEqual(blank.rows.map(r => [r.id, r.priority]), inventory);
+    assert.equal(blank.totals.pending, count);
+    assert.equal(blank.p0Matched, false);
+    assert.equal(check(sample(stage)).totals.matched, count);
+    const onlyP0 = sample(stage);
+    for (const id of secondary) delete onlyP0.cases[id];
+    assert.ok(check(onlyP0).p0Matched);
+  });
+  test(stage + ' a single missing source or changed run blocks the relevant P0', () => {
+    const report = sample(stage);
+    const row = report.cases[stage + '-01'];
+    delete row.links.room;
+    assert.equal(check(report).totals.incomplete, 1);
+    row.links.room = [2, 1];
+    assert.deepEqual(check(report).rows[0].failed, ['correlation']);
+    assert.equal(check(report).p0Matched, false);
+  });
+}
+
+test('WS fallback, pre-Hello join, early timeout, duplicate play, late exit and replay fail', () => {
+  const r = sample('S6');
+  const change = (n, fields) => Object.assign(r.cases['S6-' + n].observed, fields);
+  change('01', { sockets: 1, transport: 'wss' });
+  change('02', { earlyJoins: 1 });
+  change('08', { waitingMs: 2999, autoResends: 1 });
+  change('11', { exitMs: 3001, closesPerPeer: [1, 0] });
+  change('13', { animations: 3 });
+  change('14', { replaySends: 1 });
+  assert.equal(check(r).totals.failed, 6);
+});
+test('timeout, swapped SAN, early Hello, replay commit, missing sync and residue do not pass S7', () => {
+  const r = sample('S7');
+  const change = (n, fields) => Object.assign(r.cases['S7-' + n].observed, fields);
+  change('02', { diagnosis: 'timeout', hello: 1 });
+  change('03', { diagnosis: 'cert_untrusted' });
+  change('07', { commits: [0, 1, 2], enemyHp: [60, 54, 48] });
+  change('09', { originalRetained: false });
+  for (const n of ['11', '12', '13']) change(n, { synced: false, decisions: 1 });
+  change('17', { bindings: 1 });
+  change('18', { keyLogDisabled: false });
+  assert.equal(check(r).totals.failed, 9);
+  change('07', { commits: [0, 1] });
+  assert.throws(() => check(r));
+});
+test('unexpected fields, nested values and non-allowlisted strings never enter reports', () => {
+  for (const fields of [
+    { private_key: 'canary' }, { scenario: 'user@example.org' }, { status: ['canary'] },
+    { commits: '1' }, { transport: 'https://localhost:3000/?room=canary' },
+  ]) {
+    const r = sample('S7');
+    Object.assign(r.cases['S7-01'].observed, fields);
+    assert.throws(() => check(r), /^Error: Unexpected evidence/);
+  }
+  assert.throws(() => template('S7', 'bad'));
+  const script = fileURLToPath(new URL('./a-acceptance/check.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, 'check', 'canary-not-found'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.doesNotMatch(result.stdout + result.stderr, /canary/);
+});
+
+// Restore local identities for the real four-path WS regression fixture, not S7 inputs.
+const baseline = JSON.parse(read('./baseline/web-traces.json'));
+function exported(record) {
+  const { scenario, traces } = structuredClone(record);
+  for (const t of traces) {
+    t.command_id = 'local-secret-' + t.command;
+    t.attempt_id = 'private-' + t.attempt;
+    for (const e of t.events) Object.assign(e, {
+      command_id: t.command_id, trace_id: t.command_id, raw: 'private-frame',
+    });
+  }
+  return { transport: 'ws_unencrypted', scenario, traces, room_id: 'secret', private_key: 'do-not-export' };
+}
+test('four real WS baseline shapes stay diagnostic and lose identifiers, frames and private values', () => {
+  assert.equal(baseline.length, 4);
+  for (const raw of baseline) {
+    const output = project(exported(raw));
+    assert.ok(output.diagnosticOnly);
+    assert.equal(output.sensitiveFindings, 1);
+    assert.doesNotMatch(JSON.stringify(output), /local-secret|private|frame|room_id|do-not-export/);
+    if (raw.scenario === 'duplicate_request') {
+      assert.deepEqual(output.rows.map(x => [x.command, x.attempt, x.commits]), [[1, 1, 1], [1, 2, 0]]);
+    }
+  }
+});
+test('wrong command, reused attempt, instructional dedup and forged state commit are rejected', () => {
+  const duplicate = exported(baseline.find(x => x.scenario === 'duplicate_request'));
+  for (const change of [
+    (a, b) => { b.events[0].command_id = 'stray'; },
+    (a, b) => { b.attempt_id = a.attempt_id; },
+    (a, b) => { b.events.find(e => e.node === 'dedup').source = 'teaching_model'; },
+    (a, b) => { b.events.push(a.events.find(e => e.node === 'state_commit')); },
+  ]) {
+    const copy = structuredClone(duplicate);
+    change(...copy.traces);
+    assert.throws(() => project(copy));
+  }
+  const forged = exported(baseline.find(x => x.scenario === 'forged_value'));
+  forged.traces[0].events.push({ ...forged.traces[0].events[0], node: 'state_commit' });
+  assert.throws(() => project(forged));
+});
+
+test('the scan counts nested secrets without echoing their locations or contents', () => {
+  const raw = exported(baseline[0]);
+  delete raw.private_key;
+  assert.equal(project(raw).sensitiveFindings, 0);
+  raw.traces[0].events[0].unknown = [{ self_hand: [1], privateKey: 'canary' },
+    'https://localhost/?room=canary', '-----BEGIN PRIVATE KEY-----'];
+  assert.equal(project(raw).sensitiveFindings, 4);
+  assert.doesNotMatch(JSON.stringify(project(raw)), /canary|self_hand|localhost|PRIVATE KEY/);
+  raw.scenario = 'cert_hostname';
+  assert.throws(() => project(raw));
+});
+
+test('wrong SAN cannot reuse the CA trial, unknown fields need separate observations in one room', () => {
+  const r = sample('S7');
+  for (const key of ['page', 'transport', 'room']) {
+    r.cases['S7-03'].links[key] = [2, 3];
+    r.cases['S7-12'].links[key] = [1, 11];
+    r.cases['S7-14'].links[key] = [9, 14];
+  }
+  assert.deepEqual(check(r).rows.filter(x => x.failed.includes('isolation')).map(x => x.id),
+    ['S7-03', 'S7-12', 'S7-14']);
+});
