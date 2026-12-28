@@ -572,6 +572,90 @@ async fn fixed_scenario_projection_and_actions() {
     push(&mut alpha_rx, "round_advanced").await;
 }
 
+/// 拒绝不改版本、不广播，随后合法动作仍推进；双方公开视图逐字段一致。
+#[tokio::test]
+async fn rejected_play_keeps_revision_and_legal_play_recovers() {
+    let service = RoomService::spawn(fixed_config());
+    let room = fixture_room();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    join(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    join(
+        &service,
+        &beta,
+        &mut beta_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "旅人",
+    )
+    .await;
+    push(&mut alpha_rx, "joined").await;
+
+    let battle = Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap();
+    let card = Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap();
+    let enemy = Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap();
+    let play = |id: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        )
+    };
+
+    let applied = Uuid::new_v4();
+    service.test_submit(&alpha, play(applied));
+    let played = reply(&mut alpha_rx, applied).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["revision"], 6);
+    let seen = push(&mut beta_rx, "card_played").await;
+    assert_eq!(payload(&seen)["snapshot"]["revision"], 6);
+    assert_eq!(
+        public(&payload(&played)["snapshot"]),
+        public(&payload(&seen)["snapshot"]),
+        "拒绝前双方公开视图必须一致"
+    );
+
+    // 同一张牌已离手，再出是真实拒绝：版本不动，也不向对手广播。
+    let refused_id = Uuid::new_v4();
+    service.test_submit(&alpha, play(refused_id));
+    let refused = reply(&mut alpha_rx, refused_id).await;
+    assert_eq!(status(&refused), "rejected");
+    assert_eq!(code(&refused), "CARD_NOT_OWNED");
+    assert!(beta_rx.try_recv().is_err(), "拒绝不得产生推送");
+
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(end, Some(room), Some(battle), Some(1), Action::EndTurn {}),
+    );
+    let turned = reply(&mut alpha_rx, end).await;
+    assert_eq!(status(&turned), "applied");
+    assert_eq!(payload(&turned)["snapshot"]["revision"], 7);
+    let advanced = push(&mut beta_rx, "turn_ended").await;
+    assert_eq!(payload(&advanced)["snapshot"]["revision"], 7);
+    assert_eq!(
+        public(&payload(&turned)["snapshot"]),
+        public(&payload(&advanced)["snapshot"]),
+        "拒绝后的合法动作仍须双方一致"
+    );
+}
+
 #[tokio::test]
 async fn budget_exhaustion_keeps_sync() {
     let service = RoomService::spawn(
