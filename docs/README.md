@@ -13,10 +13,11 @@
 
 ## 接下来做什么
 
-1. **S6 页面联调。** D 按 [#11](https://github.com/kirisaaame/codex-cryp-project/issues/11) 先验证连接、出牌、等待与重播。真实直连使用 A 分支的 [`bc9041e`](https://github.com/kirisaaame/codex-cryp-project/commit/bc9041e484e628e3926780f41c06f25641d2dbbc)，关闭旧游戏入口，分别验证 QUIC 双窗口和人机对局。
-2. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
-3. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
-4. **复测 S5。** 在 A 分支按[房间交接](19-S5房间服务实现与交接.md)准备环境，运行[真实客户端、23 个场景和停服专项](progress/A-12-S5接口联调.md#9-s5-集成验收)。正式房间暂未进入主线。
+1. **S6 页面联调。** 以 A 分支的 [`bf88dd5`](https://github.com/kirisaaame/codex-cryp-project/commit/bf88dd5f75090c1321e6a4f6207d9fd08cd22632) 为开发基线。D 在离线适配 [#11](https://github.com/kirisaaame/codex-cryp-project/issues/11) 的基础上按 [#13](https://github.com/kirisaaame/codex-cryp-project/issues/13) 接入正式页面。B 按 [#14](https://github.com/kirisaaame/codex-cryp-project/issues/14) 提供 QUIC 记录，C 按 [#15](https://github.com/kirisaaame/codex-cryp-project/issues/15) 提供房间双视角。A 用[页面专项 16 项](progress/A-13-S6页面专项验收.md)验证双窗口、AI、异常处理和右栏交互。
+2. **S7 实验准备。** B、C 可并行对接隔离启动器与正式房间。页面通过后，A 按[实验标准 18 项](progress/A-13-S7实验验收.md)复验证书异常、重复请求与伪造数值。S6、S7 目前均待测。
+3. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
+4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
+5. **复测 S5。** 在 A 分支按[房间交接](19-S5房间服务实现与交接.md)准备环境，运行[真实客户端、24 个场景和停服专项](progress/A-12-S5接口联调.md#9-s5-集成验收)。正式房间暂未进入主线。
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
