@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createEvidence, exportEvidence } from '../prototypes/quic-echo/evidence/store.mjs';
-import { parseObservation } from '../prototypes/quic-echo/evidence/records.mjs';
+import { parseObservation, projectRecord } from '../prototypes/quic-echo/evidence/records.mjs';
+import { traceIndex } from '../prototypes/quic-echo/evidence/trace-index.mjs';
 
 const sentinel = 'PRIVATE_TEST_SENTINEL';
 const connection = randomUUID(), command = randomUUID(), instance = randomUUID();
@@ -149,4 +150,50 @@ test('losing raw rows before finalization prevents publishing the index', t => {
   assert.equal(writer.finish().coverage, 'incomplete');
   assert.ok(warnings.length);
   assert.ok(!readdirSync(dir).includes('index.json'));
+});
+
+const quick = randomUUID();
+const mixed = [
+  ...lines.slice(0, 7),
+  lines[4].replace(command, quick),
+  'session=1 event=queued seq=2 code=ControlResult fatal=false id=' + quick,
+  'session=1 event=written seq=2',
+  'session=1 event=queued seq=3 code=StateUpdate fatal=false id=null',
+  'session=1 event=written seq=3',
+  'session=1 event=queued seq=4 code=RoomClosed fatal=false id=null',
+  'session=1 event=written seq=4',
+  'session=1 event=fin seq=4', 'session=1 event=disconnected', ...lines.slice(7),
+];
+
+test('Web controls consume a write slot only, pushes are independent of requests', t => {
+  const root = setup(t);
+  const run = sample(root, mixed);
+  assert.equal(run.coverage, 'complete');
+  const { index, records } = JSON.parse(readFileSync(exportEvidence(run.run_id, root)));
+  const [c] = index.connections;
+  assert.deepEqual(c.requests.map(r => [r.write_seq, r.message_seq]), [[1, 1], [2, null]]);
+  assert.deepEqual(c.pushes.map(r => [r.write_seq, r.message_seq]), [[3, 2], [4, 3]]);
+  assert.equal(records[c.fin - 1].write_seq, 4);
+  assert.ok(c.fin < c.disconnected && c.disconnected < c.closed);
+  assert.equal(sample(root, mixed.filter(l => !l.endsWith('written seq=3'))).coverage, 'incomplete');
+  assert.equal(sample(root, mixed.map(l => l.replace('fin seq=4','fin seq=3'))).coverage, 'incomplete');
+  assert.equal(sample(root, [...lines.slice(0, 5), lines[4], ...lines.slice(5)]).coverage, 'incomplete');
+});
+
+test('legacy B-08 records keep their original field names and index projection', () => {
+  const run_id = randomUUID(), index = traceIndex(run_id);
+  const add = row => index.add({ run_id, pid: 1, elapsed_us: 0, ...row });
+  add({ event: 'running', udpPort: 50301 });
+  add({ event: 'rust', observation: 'instance', server_instance_id: instance });
+  for (const line of lines) {
+    const row = parseObservation(line);
+    if (row.write_seq) { row.message_seq = row.write_seq; delete row.write_seq; }
+    add(projectRecord({ event: 'rust', pid: 1, run_id, at: new Date().toISOString(), elapsed_us: 0, ...row }));
+  }
+  add({ event: 'closed', expected: true });
+  const summary = index.finish();
+  assert.equal(summary.coverage, 'complete');
+  assert.deepEqual(summary.connections[0].requests[0], {
+    command_id: command, result: 'passed', decode: 7, queued: 8, written: 9, message_seq: 1, code: 'HelloAck',
+  });
 });

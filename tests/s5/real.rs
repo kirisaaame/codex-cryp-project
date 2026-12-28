@@ -168,6 +168,11 @@ async fn commit(
     let events = result["events"].as_array().context("missing events")?;
     ensure!(
         events.last().is_some_and(|e| e["node"] == "state_commit")
+            && events
+                .iter()
+                .filter(|e| e["node"] == "state_commit")
+                .count()
+                == 1
             && events.iter().all(|e| e["command_id"] == json!(id)),
         "commit event binding"
     );
@@ -470,15 +475,72 @@ async fn same_id(a: &mut Client, b: &mut Client) -> Result<()> {
 // as the room CLI, then reuse the port and attempt to join the old room.
 #[tokio::test]
 async fn shutdown_restart() -> Result<()> {
+    restart(false).await
+}
+
+#[tokio::test]
+async fn s6_evidence() -> Result<()> {
+    restart(true).await
+}
+
+async fn shutdown_notice(client: &mut Client) -> Result<()> {
+    let view = serde_json::to_value(client.view()?)?;
+    let notice = client.read("RoomClosed", None).await?;
+    ensure!(
+        notice["reason"] == "server_shutdown" && notice["snapshot"] == view,
+        "invalid shutdown view"
+    );
+    client.expect_fin().await
+}
+
+// A five-card opening always has at least three one-cost attacks or guards.
+// Choose from the delivered view only. No fixed deck or modified room config.
+async fn two_plays(a: &mut Client, b: &mut Client) -> Result<()> {
+    let battle = a.view()?.battle_id.context("no active battle")?;
+    for _ in 0..2 {
+        let view = a.view()?;
+        let card = view
+            .self_hand
+            .iter()
+            .find(|k| matches!(k.definition_id.as_str(), "spark_strike" | "iron_guard"))
+            .context("missing playable card")?;
+        let (kind, target) = if card.definition_id == "iron_guard" {
+            ("self", view.viewer_player_id)
+        } else {
+            ("enemy", view.enemy.as_ref().context("no enemy")?.entity_id)
+        };
+        let card = card.card_instance_id;
+        act(a, b, Intent::Play { card, kind, target }).await?;
+        ensure!(
+            a.view()?.battle_id == Some(battle)
+                && !a
+                    .view()?
+                    .self_hand
+                    .iter()
+                    .any(|k| k.card_instance_id == card),
+            "battle changed or card retained"
+        );
+    }
+    Ok(())
+}
+
+async fn restart(capture: bool) -> Result<()> {
     timeout(Duration::from_secs(20), async {
         let certs = Path::new(env!("B14_CERTS"));
         let mut port = 0;
         let mut previous = None;
         for generation in 0..2 {
             let clients = Clients::new(certs)?;
+            if capture {
+                println!("b16_generation={generation} run={}", std::env::var("B16_RUN")?);
+                clients.trace.stream();
+            }
             let server = Server::bind(port, certs, Duration::from_secs(30))?;
             port = server.port();
             let service = RoomService::spawn(RoomConfig::default());
+            if capture {
+                metrics("initial", service.metrics());
+            }
             let observer = Observed(service.clone(), clients.trace.clone());
             let shutdown = service.clone();
             let (stop, stopped) = oneshot::channel();
@@ -497,15 +559,21 @@ async fn shutdown_restart() -> Result<()> {
                     && reply["snapshot"].is_null(), "old room restored");
                 admit(&mut a, None).await?;
                 ensure!(a.view()?.room_id != old_room, "old room reused");
-                a.disconnect();
-                timeout(Duration::from_secs(5), async {
-                    while service.metrics().cleaned != 1 {
-                        sleep(Duration::from_millis(10)).await;
-                    }
-                }).await.context("lost peer cleanup")?;
-                ensure!(service.metrics().bindings == 0 && service.metrics().rooms == 0,
-                    "disconnect left resources");
-                stop.send(()).expect("running service");
+                if capture {
+                    metrics("active", service.metrics());
+                    stop.send(()).expect("running service");
+                    shutdown_notice(&mut a).await?;
+                } else {
+                    a.disconnect();
+                    timeout(Duration::from_secs(5), async {
+                        while service.metrics().cleaned != 1 {
+                            sleep(Duration::from_millis(10)).await;
+                        }
+                    }).await.context("lost peer cleanup")?;
+                    ensure!(service.metrics().bindings == 0 && service.metrics().rooms == 0,
+                        "disconnect left resources");
+                    stop.send(()).expect("running service");
+                }
                 1
             } else {
                 admit(&mut a, None).await?;
@@ -516,16 +584,16 @@ async fn shutdown_restart() -> Result<()> {
                 act(&mut a, &mut b, Intent::Ready(true)).await?;
                 act(&mut b, &mut a, Intent::Ready(true)).await?;
                 act(&mut a, &mut b, Intent::Start).await?;
+                if capture {
+                    two_plays(&mut a, &mut b).await?;
+                    metrics("active", service.metrics());
+                }
                 let m = service.metrics();
                 ensure!(m.rooms == 1 && m.bindings == 2 && m.cache_entries > 0, "inactive battle");
                 previous = Some((instance, room));
                 stop.send(()).expect("running service");
                 for client in [&mut a, &mut b] {
-                    let view = serde_json::to_value(client.view()?)?;
-                    let notice = client.read("RoomClosed", None).await?;
-                    ensure!(notice["reason"] == "server_shutdown" && notice["snapshot"] == view,
-                        "invalid shutdown view");
-                    client.expect_fin().await?;
+                    shutdown_notice(client).await?;
                 }
                 2
             };
@@ -540,6 +608,10 @@ async fn shutdown_restart() -> Result<()> {
                 ensure!(callbacks.iter().any(|row| row["connection"] == alias), "missing callback");
             }
             let m = service.metrics();
+            if capture {
+                metrics("final", m);
+                clients.trace.pipe_links();
+            }
             ensure!(m.rooms == 0 && m.bindings == 0 && m.ai_tasks == 0 && m.cache_entries == 0,
                 "resources after shutdown");
             println!("b15_shutdown generation={generation} callbacks={} rooms={} bindings={} ai_tasks={} cache_entries={}",

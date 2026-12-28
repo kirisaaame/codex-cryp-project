@@ -25,7 +25,7 @@ function fileDigest(path) {
 }
 
 function environment(config, firefox) {
-  const files = ['records.mjs', 'trace-index.mjs', 'store.mjs', '../isolation.mjs', '../src/main.rs',
+  const files = ['records.mjs', 'trace-index.mjs', 'store.mjs', '../isolation.mjs', '../startup.mjs', '../src/main.rs',
     '../src/observation.rs', '../src/session.rs', '../../../crates/sgl-transport/src/server.rs',
     '../../../crates/sgl-transport/src/session.rs'];
   const lock = source('../../../package-lock.json');

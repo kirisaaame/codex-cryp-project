@@ -333,9 +333,10 @@ async fn write_loop(
     mut output: mpsc::Receiver<Outgoing>,
     instance: Uuid,
     session: u64,
-) -> Result<()> {
+) -> Result<bool> {
     let mut seq = 0;
     let mut game_seq = 0;
+    let mut room_closed = false;
     loop {
         // STOP_SENDING must end even a joined session with no pending writes.
         let next = tokio::select! {
@@ -378,6 +379,7 @@ async fn write_loop(
             }
         };
         let text = text.ok_or_else(|| anyhow::anyhow!("invalid reply"))?;
+        room_closed = code == "RoomClosed";
         println!(
             "session={session} event=queued seq={seq} code={code} fatal={fatal} id={}",
             command_id.map_or_else(|| "null".into(), |id| id.to_string())
@@ -393,7 +395,7 @@ async fn write_loop(
     }
     timeout(LIMIT, tx.finish()).await??;
     println!("session={session} event=fin seq={seq}");
-    Ok(())
+    Ok(room_closed)
 }
 
 // Construct the guard before polling so even a forbidden uni/datagram racing
@@ -431,18 +433,26 @@ pub(crate) fn run(
         let (send, input) = mpsc::channel(frame::INPUT);
         // Retain rx until the writer has acknowledged FIN. Dropping it while
         // draining a fatal reply sends STOP_SENDING too early for Firefox.
-        let process = async {
-            let dispatch = live.process(input, state, join_limit);
-            tokio::pin!(dispatch);
-            tokio::select! {
-                result = read_loop(&mut rx, send, session) => { result?; dispatch.await? }
-                result = &mut dispatch => result?,
-            }
-            live.peer.close();
-            Ok::<_, anyhow::Error>(())
-        };
         let exchange = async {
-            tokio::try_join!(process, write_loop(tx, recv, instance, session))?;
+            let process = async {
+                let dispatch = live.process(input, state, join_limit);
+                tokio::pin!(dispatch);
+                tokio::select! {
+                    result = read_loop(&mut rx, send, session) => { result?; dispatch.await? }
+                    result = &mut dispatch => result?,
+                }
+                live.peer.close();
+                Ok::<_, anyhow::Error>(())
+            };
+            let (_, room_closed) =
+                tokio::try_join!(process, write_loop(tx, recv, instance, session))?;
+            if room_closed {
+                // Acknowledging QUIC FIN does not mean Firefox has read it.
+                // Keep rx alive until the client closes its writer. Otherwise
+                // STOP_SENDING/connection close can race the last reader.read().
+                // Never dispatch more commands or extend the server drain limit.
+                let _ = timeout(Duration::from_millis(250), rx.read(&mut [0])).await;
+            }
             Ok(())
         };
         tokio::select! {

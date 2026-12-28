@@ -1,0 +1,82 @@
+{
+  "run": "B16-4006e96875c98a86d284",
+  "instance": "I1",
+  "room": "R1",
+  "battle": "B1",
+  "actor": "C1",
+  "peer": "C2",
+  "actions": [
+    {
+      "type": "CommandResult",
+      "command": "Q8",
+      "write_seq": 7,
+      "message_seq": 7,
+      "queued": 42,
+      "written": 43,
+      "received": 46,
+      "revision": 6,
+      "battle": "B1",
+      "decode": 39,
+      "action": "PlayCard",
+      "attempt": 1,
+      "send_seq": 5,
+      "sent": 41,
+      "enqueued": 43,
+      "dequeued": 44,
+      "decided": 45,
+      "status": "applied",
+      "commits": 1
+    },
+    {
+      "type": "CommandResult",
+      "command": "Q9",
+      "write_seq": 8,
+      "message_seq": 8,
+      "queued": 45,
+      "written": 46,
+      "received": 54,
+      "revision": 7,
+      "battle": "B1",
+      "decode": 44,
+      "action": "PlayCard",
+      "attempt": 1,
+      "send_seq": 6,
+      "sent": 49,
+      "enqueued": 51,
+      "dequeued": 52,
+      "decided": 53,
+      "status": "applied",
+      "commits": 1
+    }
+  ],
+  "updates": [
+    {
+      "type": "StateUpdate",
+      "command": null,
+      "write_seq": 6,
+      "message_seq": 6,
+      "queued": 40,
+      "written": 41,
+      "received": 47,
+      "revision": 6,
+      "battle": "B1",
+      "reason": "card_played"
+    },
+    {
+      "type": "StateUpdate",
+      "command": null,
+      "write_seq": 7,
+      "message_seq": 7,
+      "queued": 47,
+      "written": 48,
+      "received": 55,
+      "revision": 7,
+      "battle": "B1",
+      "reason": "card_played"
+    }
+  ],
+  "checks": {
+    "public_views_equal": true,
+    "private_hands_isolated": true
+  }
+}

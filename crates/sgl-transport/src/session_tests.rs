@@ -373,6 +373,42 @@ async fn refresh_reconnect_stop_and_rebind() -> Result<()> {
 }
 
 #[tokio::test]
+async fn room_closed_keeps_reader_until_peer_fin_but_bounds_silent_peer() -> Result<()> {
+    let mut examples: Value =
+        serde_json::from_str(include_str!("../../../protocol/server-examples.json"))?;
+    let payload = &mut examples["examples"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["name"] == "room_closed")
+        .unwrap()["message"]["payload"];
+    payload["reason"] = json!("server_shutdown");
+    let mut lab = Lab::start(0)?;
+    for reply in [true, false] {
+        let mut client = lab.connect().await?;
+        let peer = lab.admit(&mut client).await?;
+        peer.send_and_finish(
+            None,
+            Body::RoomClosed(serde_json::from_value(payload.clone())?),
+        )?;
+        let last = frame::read(&mut client.rx).await?.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&last)?["type"], "RoomClosed");
+        assert!(frame::read(&mut client.rx).await?.is_none());
+        // The transport ACK alone must not tear down Firefox's writer.
+        assert!(
+            timeout(Duration::from_millis(40), lab.seen.recv())
+                .await
+                .is_err()
+        );
+        if reply {
+            client.tx.finish().await?;
+        }
+        timeout(Duration::from_secs(1), lab.closed(client.ctx)).await?;
+    }
+    lab.shutdown().await
+}
+
+#[tokio::test]
 async fn leave_drains_one_last_reply_and_fin() -> Result<()> {
     timeout(Duration::from_secs(4), async {
         let mut lab = Lab::start(0)?;
