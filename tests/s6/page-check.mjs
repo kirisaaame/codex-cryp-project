@@ -23,7 +23,7 @@ function summary(client, run, status) {
   one(connection.events, e => e.node === (status === 'failed' ? 'connection_failed' : 'connection_ready'), 'summary outcome');
 }
 
-function paired(pair, revision) {
+export function paired(pair, revision) {
   const [a, b] = pair;
   function visible({ viewer_player_id, self_hand, ...rest }) { return rest; }
   check(a.revision === revision && a.phase === 'PlayerPhase' && uuid(a.room_id) && uuid(a.battle_id) &&
@@ -58,7 +58,7 @@ function transport(wire, clients, start) {
 
 // Numeric references are local to the named server table or client row list.
 // Only fixed names and validated numbers leave the collector.
-function session(client, wire, alias) {
+export function session(client, wire, alias) {
   const c = binding(client, wire);
   const decoded = events(client, 'decoded'), delivered = events(client, 'delivered');
   const sent = events(client, 'sent');
@@ -94,7 +94,7 @@ function session(client, wire, alias) {
     udp: { order: c.udp, rx, tx, rx_bytes, tx_bytes }, closed: c.closed };
 }
 
-function shutdown(client, last, end, table) {
+export function shutdown(client, last, end, table) {
   const notice = one(frames(client), m => m.type === 'RoomClosed', 'notice');
   const fin = single(client, 'fin'), callback = single(client, 'callback');
   const final = table.messages.at(-1);
@@ -108,15 +108,15 @@ function shutdown(client, last, end, table) {
     callback: order(client, callback), personal_view_match: true };
 }
 
-function plays(d, wire, tables) {
+export function plays(d, wire, tables, expected = 2) {
   const [host, peer] = d.clients;
   const { traces } = host.summary;
   const sends = events(host, 'sent').filter(r => r.data.type === 'PlayCard');
   const animations = events(host, 'animation');
   const pushes = frames(peer).filter(m => m.type === 'StateUpdate' && m.payload.reason === 'card_played');
   const connection = binding(host, wire).connection_id;
-  check([traces, sends, animations, pushes, events(host, 'insert')].every(l => l.length === 2) &&
-    new Set(traces.map(t => t.attempt_id)).size === 2 && !events(peer, 'animation').length, 'play count');
+  check([traces, sends, animations, pushes, events(host, 'insert')].every(l => l.length === expected) &&
+    new Set(traces.map(t => t.attempt_id)).size === expected && !events(peer, 'animation').length, 'play count');
   return sends.map(({ data: cmd }, i) => {
     const id = cmd.command_id, t = traces[i], next = d.views[i + 1];
     const reply = one(frames(host), m => m.command_id === id, 'play receipt');

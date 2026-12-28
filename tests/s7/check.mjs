@@ -1,0 +1,74 @@
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { readFile, writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { verifyCodes } from '../../prototypes/quic-echo/certificate-evidence.mjs';
+import { indexTransport } from '../s6/correlate.mjs';
+
+export function check(ok, label) {
+  if (!ok) throw new Error('S7: ' + label);
+}
+
+export async function released({ tcpPort, udpPort }) {
+  for (const host of ['127.0.0.1', '::1']) {
+    for (const [tcp, port] of [[true, tcpPort], [false, udpPort]]) {
+      if (!port) continue;
+      const socket = tcp ? createServer() : createSocket(host === '::1' ? 'udp6' : 'udp4');
+      try {
+        if (tcp) socket.listen(port, host);
+        else socket.bind(port, host);
+        await once(socket, 'listening');
+      } finally { socket.close(); }
+    }
+  }
+}
+
+export function wireFor(run, lines) {
+  const selected = lines.filter(l => l.startsWith('event=cert_selected '));
+  const wire = indexTransport(lines.filter(l => !l.startsWith('event=cert_selected ')), run.pid, run.run_id);
+  check(wire.id === run.instance && wire.port === run.udpPort && selected.length === wire.connections.length &&
+    selected.every(l => l === 'event=cert_selected sha256=' + run.fingerprint), 'certificate binding');
+  for (const c of wire.connections) {
+    const [hello, join] = c.requests;
+    check(c.accepted < c.stream && wire.rows[c.stream - 1].early === false &&
+      hello.code === 'HelloAck' && hello.message_seq === 1 && hello.written < join.decode &&
+      join.code === 'JoinRoomResult' && join.message_seq === 2, 'hello before business');
+  }
+  return wire;
+}
+
+export function verifyFailure(run, lines, outcome, diagnostic) {
+  const { fixture, fingerprint, udpPort } = run;
+  check(outcome === 'WebTransportError' && diagnostic.code > 0 && diagnostic.code === verifyCodes[fixture] &&
+    diagnostic.fingerprint === fingerprint && /^[0-9a-f]{64}$/.test(fingerprint), 'leaf diagnostic');
+  const events = lines.slice(8);
+  check(lines[7] === 'event=ready url=https://localhost:' + udpPort + '/game' &&
+    lines[2] === 'event=room_init rooms=0' &&
+    events[0]?.startsWith('session=1 event=incoming port=' + udpPort + ' peer=') &&
+    events[1] === 'event=cert_selected sha256=' + fingerprint &&
+    events[2] === 'session=1 event=error' && events[3] === 'session=1 event=closed' &&
+    events[4] === 'event=room_shutdown rooms=0 connections=0' &&
+    events.slice(4, -3).every(l => l === events[4]) &&
+    /^event=drained elapsed_ms=\d+ cancelled=0$/.test(events.at(-3)) &&
+    /^event=endpoint_idle elapsed_ms=\d+ timeout=false$/.test(events.at(-2)) &&
+    events.at(-1) === 'event=stopped', 'single failed handshake, no application');
+  return { stage: 'handshake_failure', browser: outcome, browserCause: 'undetermined',
+    ready: true, selectedLeaf: fingerprint, incoming: 1, accepted: 0,
+    openssl: diagnostic.code, hello: 0, join: 0, newRooms: 0 };
+}
+
+export function safe(data) {
+  const json = JSON.stringify(data, null, 2) + '\n';
+  check(!/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|PRIVATE KEY|CLIENT_RANDOM|TRAFFIC_SECRET|self_hand|card_instance|payload|seed|peer=|https?:|\w+_id"\s*:|raw|invite|keylog/i.test(json),
+    'sensitive report');
+  return json;
+}
+
+export async function save(alias, data) {
+  check(/^B17-[0-9a-f]{20}$/.test(alias), 'alias');
+  const path = 'artifacts/b17/' + alias + '/result.json';
+  const json = safe({ alias, ...data });
+  await writeFile(path, json, { flag: 'wx' });
+  check(isDeepStrictEqual(JSON.parse(await readFile(path, 'utf8')), JSON.parse(json)), 'readback');
+}
