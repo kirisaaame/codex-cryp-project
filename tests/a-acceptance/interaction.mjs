@@ -113,6 +113,36 @@ async function layout(page, row, scale) {
   return row.scaleSaved;
 }
 
+// Firefox may still be scrolling the previous target into view after Tab.
+// Decide whether to use PageUp/PageDown and check focus on the same stable frame.
+async function settledFocus(page, selector) {
+  return page.evaluate(async css => {
+    const el = document.activeElement;
+    const start = performance.now();
+    let last, stableSince = start;
+    while (performance.now() - start < 1800) {
+      await new Promise(requestAnimationFrame);
+      if (el !== document.activeElement || !el?.matches(css)) return null;
+      const rect = el.getBoundingClientRect();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      if (!last || x !== last.x || y !== last.y) {
+        last = { x, y };
+        stableSince = performance.now();
+        continue;
+      }
+      if (performance.now() - stableSince < 100) continue;
+      const style = getComputedStyle(el);
+      const hit = document.elementFromPoint(x, y);
+      return {
+        edge: y >= innerHeight ? 'PageDown' : y < 0 ? 'PageUp' : null,
+        visible: el.matches(':focus-visible') && (parseFloat(style.outlineWidth) > 0 || style.boxShadow !== 'none')
+          && !!hit && el.contains(hit),
+      };
+    }
+    throw new Error('Focused control did not settle');
+  }, selector);
+}
+
 async function keyboard(page, row) {
   // Only Tab and keyboard activation after entering the game. No programmatic focus.
   row.step = 'offline';
@@ -130,35 +160,14 @@ async function keyboard(page, row) {
     for (let i = 0; i < 100; i++) {
       await page.keyboard.press(reverse ? 'Shift+Tab' : 'Tab');
       if (!await page.evaluate(css => document.activeElement?.matches(css), selector)) continue;
-      // Firefox can scroll a focused card into view asynchronously.
-      await page.waitForFunction(() => {
-        const el = document.activeElement, box = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-      }, null, {timeout: 800}).catch(() => {});
-      const edge = await page.evaluate(() => {
-        const rect = document.activeElement.getBoundingClientRect();
-        const mid = rect.y + rect.height / 2;
-        return mid >= innerHeight ? 'PageDown' : mid < 0 ? 'PageUp' : null;
-      });
-      if (edge) {
+      let focus = await settledFocus(page, selector);
+      if (focus?.edge) {
         row.keyboardScroll = true;
-        await page.keyboard.press(edge);
-        await page.waitForFunction(() => {
-          const el = document.activeElement, box = el.getBoundingClientRect();
-          return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-        }, null, { timeout: 1000 }).catch(() => {});
+        await page.keyboard.press(focus.edge);
+        focus = await settledFocus(page, selector);
       }
-      const focus = await page.evaluate(css => {
-        const el = document.activeElement;
-        if (!el?.matches(css)) return null;
-        const s = getComputedStyle(el);
-        const rect = el.getBoundingClientRect();
-        const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        return el.matches(':focus-visible') && (parseFloat(s.outlineWidth) > 0 || s.boxShadow !== 'none')
-          && !!top && el.contains(top);
-      }, selector);
       if (focus === null) continue;
-      if (!focus) {
+      if (!focus.visible) {
         row.focusVisible = false;
         row.missingFocus = selector;
       }
