@@ -465,3 +465,86 @@ async fn same_id(a: &mut Client, b: &mut Client) -> Result<()> {
     );
     Ok(())
 }
+
+// S5-12 companion to the browser Ctrl+C tests. Use the same shutdown order
+// as the room CLI, then reuse the port and attempt to join the old room.
+#[tokio::test]
+async fn shutdown_restart() -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        let certs = Path::new(env!("B14_CERTS"));
+        let mut port = 0;
+        let mut previous = None;
+        for generation in 0..2 {
+            let clients = Clients::new(certs)?;
+            let server = Server::bind(port, certs, Duration::from_secs(30))?;
+            port = server.port();
+            let service = RoomService::spawn(RoomConfig::default());
+            let observer = Observed(service.clone(), clients.trace.clone());
+            let shutdown = service.clone();
+            let (stop, stopped) = oneshot::channel();
+            let task = tokio::spawn(server.serve(observer, async move {
+                stopped.await?;
+                shutdown.shutdown().await;
+                Ok(())
+            }));
+            let mut a = clients.connect(port).await?;
+            let instance = a.context().server_instance_id;
+            let expected = if let Some((old_instance, old_room)) = previous {
+                ensure!(instance != old_instance, "instance reused");
+                let request = join(&a, Some(old_room))?;
+                let reply = exchange(&mut a, &request, "JoinRoomResult").await?;
+                ensure!(reply["status"] == "rejected" && reply["code"] == "ROOM_NOT_FOUND"
+                    && reply["snapshot"].is_null(), "old room restored");
+                admit(&mut a, None).await?;
+                ensure!(a.view()?.room_id != old_room, "old room reused");
+                a.disconnect();
+                timeout(Duration::from_secs(5), async {
+                    while service.metrics().cleaned != 1 {
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.context("lost peer cleanup")?;
+                ensure!(service.metrics().bindings == 0 && service.metrics().rooms == 0,
+                    "disconnect left resources");
+                stop.send(()).expect("running service");
+                1
+            } else {
+                admit(&mut a, None).await?;
+                let room = a.view()?.room_id;
+                let mut b = clients.connect(port).await?;
+                admit(&mut b, Some(room)).await?;
+                a.read("StateUpdate", None).await?;
+                act(&mut a, &mut b, Intent::Ready(true)).await?;
+                act(&mut b, &mut a, Intent::Ready(true)).await?;
+                act(&mut a, &mut b, Intent::Start).await?;
+                let m = service.metrics();
+                ensure!(m.rooms == 1 && m.bindings == 2 && m.cache_entries > 0, "inactive battle");
+                previous = Some((instance, room));
+                stop.send(()).expect("running service");
+                for client in [&mut a, &mut b] {
+                    let view = serde_json::to_value(client.view()?)?;
+                    let notice = client.read("RoomClosed", None).await?;
+                    ensure!(notice["reason"] == "server_shutdown" && notice["snapshot"] == view,
+                        "invalid shutdown view");
+                    client.expect_fin().await?;
+                }
+                2
+            };
+            task.await??;
+            service.shutdown().await;
+            let report = clients.trace.report();
+            let rows = report["observations"].as_array().unwrap();
+            let callbacks: Vec<_> = rows.iter().filter(|row| row["event"] == "Disconnected").collect();
+            ensure!(callbacks.len() == expected, "unexpected callback count");
+            for i in 1..=expected {
+                let alias = format!("C{i}");
+                ensure!(callbacks.iter().any(|row| row["connection"] == alias), "missing callback");
+            }
+            let m = service.metrics();
+            ensure!(m.rooms == 0 && m.bindings == 0 && m.ai_tasks == 0 && m.cache_entries == 0,
+                "resources after shutdown");
+            println!("b15_shutdown generation={generation} callbacks={} rooms={} bindings={} ai_tasks={} cache_entries={}",
+                callbacks.len(), m.rooms, m.bindings, m.ai_tasks, m.cache_entries);
+        }
+        Ok(())
+    }).await?
+}

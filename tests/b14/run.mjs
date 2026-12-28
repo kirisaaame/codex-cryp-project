@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beginRun } from '../s5/evidence.mjs';
+import { beginRun, revision } from '../s5/evidence.mjs';
 import { beginRealRun, realCases } from '../s5/real-evidence.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -15,16 +15,18 @@ const certs = join(root, 'local-data/certs/quic');
 const checkout = createHash('sha256').update(integration).digest('hex').slice(0, 12);
 const target = join(resolve(process.env.CARGO_TARGET_DIR || join(root, 'target')), 'b15-' + checkout);
 const args = process.argv.slice(2);
+const shutdown = args[1] === '--s5-shutdown';
 const real = args[1] === '--s5-real';
-const scratch = join(root, 'artifacts/b14', real ? checkout + '-real' : checkout);
-if (args.includes('--s5-real') && (!real || !existsSync(join(integration, 'crates/sgl-room/Cargo.toml')))) {
+const room = real || shutdown;
+const scratch = join(root, 'artifacts/b14', room ? checkout + '-real' : checkout);
+if ((args.includes('--s5-shutdown') || args.includes('--s5-real')) && (!room || !existsSync(join(integration, 'crates/sgl-room/Cargo.toml')))) {
   console.error('S5_HANDLER_UNAVAILABLE: use a checkout containing sgl-room. No tools fallback.');
   process.exit(2);
 }
 const s5 = args[1] === '--s5';
 const single = real && args.length === 4 && args[2] === '--case' && realCases.includes(args[3]);
-if (args[0]?.startsWith('-') || (args.length > 1 && !(args.length === 2 && (real || s5)) && !single)) {
-  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-real [--case S5-01..S5-04]]');
+if (args[0]?.startsWith('-') || (args.length > 1 && !(args.length === 2 && (room || s5)) && !single)) {
+  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-shutdown | --s5-real [--case S5-01..S5-04]]');
 }
 for (const path of ['crates/sgl-domain/Cargo.toml', 'crates/sgl-protocol/src/replies.rs',
   'crates/sgl-transport/Cargo.toml', 'tests/fixtures/F-NORMAL.json']) {
@@ -69,7 +71,7 @@ path = ${path(root, 'tests/b14/handoff.rs')}
 [[test]]
 name = "tools"
 path = ${path(root, 'tests/s5/tools.rs')}
-${real ? `[[test]]
+${room ? `[[test]]
 name = "real"
 path = ${path(root, 'tests/s5/real.rs')}` : ''}
 [dependencies]
@@ -82,11 +84,11 @@ sgl-protocol = { path = ${path(integration, 'crates/sgl-protocol')} }
 sgl-transport = { path = ${path(integration, 'crates/sgl-transport')} }
 [dev-dependencies]
 sgl-domain = { path = ${path(integration, 'crates/sgl-domain')} }
-${real ? `sgl-room = { path = ${path(integration, 'crates/sgl-room')} }` : ''}
+${room ? `sgl-room = { path = ${path(integration, 'crates/sgl-room')} }` : ''}
 `);
   const lock = join(integration, 'Cargo.lock');
   cargo(integration, 'check', '--locked', '-p', 'sgl-transport', '-p', 'sgl-domain',
-    ...(real ? ['-p', 'sgl-room'] : []));
+    ...(room ? ['-p', 'sgl-room'] : []));
   copyFileSync(lock, join(scratch, 'Cargo.lock'));
   cargo(scratch, 'check', '--offline', '--tests');
   const source = readFileSync(lock, 'utf8');
@@ -94,18 +96,37 @@ ${real ? `sgl-room = { path = ${path(integration, 'crates/sgl-room')} }` : ''}
     if (!source.includes(hash)) throw new Error('Unexpected dependency outside integration lock');
   }
   cargo(scratch, 'clippy', '--frozen', '--tests', '--', '-D', 'warnings');
-  if (real) {
+  if (room) {
     const output = cargo(scratch, 'test', '--frozen', '--test', 'real', '--no-run',
       '--message-format=json-render-diagnostics');
     const binary = output.trim().split(/\r?\n/).map(line => JSON.parse(line))
       .find(item => item.target?.name === 'real' && item.executable)?.executable;
     if (!binary) throw new Error('Missing RoomService test executable');
-    for (const id of selected) {
-      const result = spawnSync(binary, ['--exact', id.toLowerCase().replace('-', '_'), '--nocapture'],
+    function execute(name) {
+      const result = spawnSync(binary, ['--exact', name, '--nocapture'],
         { cwd: scratch, encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
       if (result.error) throw result.error;
-      evidence.record(id, result);
+      return result;
     }
+    if (shutdown) {
+      const result = execute('shutdown_restart');
+      const rows = result.stdout.split(/\r?\n/).filter(line => line.startsWith('b15_shutdown '));
+      const passed = result.status === 0 && result.stdout.includes('test result: ok. 1 passed') &&
+        rows.length === 2 && rows.every((row, i) =>
+          row === 'b15_shutdown generation=' + i + ' callbacks=' + (2 - i) +
+            ' rooms=0 bindings=0 ai_tasks=0 cache_entries=0');
+      const dir = join(root, 'artifacts/b15-shutdown');
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, 'restart-' + Date.now() + '.json');
+      writeFileSync(file, JSON.stringify({ client: revision(root), integration: revision(integration),
+        result: passed ? 'passed' : 'failed', formal: 'pending', generations: passed ? rows : [] },
+        null, 2) + '\n', { flag: 'wx' });
+      console.log('S5-12 shutdown and restart evidence:', file);
+      if (!passed) throw new Error('Shutdown/restart failed, verified generations: ' + rows.length);
+      console.log('Two personal notifications, FIN, restart, old room rejection and cleanup verified');
+      return;
+    }
+    for (const id of selected) evidence.record(id, execute(id.toLowerCase().replace('-', '_')));
     return;
   }
   cargo(scratch, 'test', '--frozen', '--test', 'handoff');
