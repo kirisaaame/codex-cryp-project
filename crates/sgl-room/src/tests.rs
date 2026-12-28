@@ -185,15 +185,31 @@ fn seat(value: &Value) -> u8 {
         .expect("座位") as u8
 }
 
-fn fixture() -> GameState {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/F-NORMAL.json"
+fn fixture_doc(name: &str) -> Value {
+    let path = format!(
+        "{}/../../tests/fixtures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
     );
-    let document: Value =
-        serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读"))
-            .expect("固定数据");
-    serde_json::from_value(document["state"].clone()).expect("固定状态")
+    serde_json::from_str(&std::fs::read_to_string(path).expect("固定数据可读")).expect("固定数据")
+}
+
+fn fixture_named(name: &str) -> GameState {
+    serde_json::from_value(fixture_doc(name)["state"].clone()).expect("固定状态")
+}
+
+fn fixture() -> GameState {
+    fixture_named("F-NORMAL")
+}
+
+/// 三份摘要共用的投影字段：版本、回合、敌人生命、本人能量与手牌张数。
+fn summary(snapshot: &Value) -> Value {
+    serde_json::json!({
+        "revision": snapshot["revision"],
+        "round": snapshot["round"],
+        "enemy_hp": snapshot["enemy"]["hp"],
+        "energy": snapshot["players"][0]["energy"],
+        "hand": snapshot["players"][0]["hand_count"],
+    })
 }
 
 fn fixture_room() -> Uuid {
@@ -867,6 +883,202 @@ async fn experiment_run_binds_before_seating() {
     assert_eq!(status(&reply(&mut guest_rx, id).await), "applied");
     push(&mut host_rx, "joined").await;
     assert_eq!(service.metrics().bindings, 2);
+}
+
+#[tokio::test]
+async fn experiment_duplicate_request_three_summaries() {
+    let doc = fixture_doc("F-DUP");
+    let state: GameState = serde_json::from_value(doc["state"].clone()).expect("固定状态");
+    let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+    let run = Uuid::parse_str(state.experiment_run_id.as_deref().expect("固定编号")).expect("编号");
+    let battle = Uuid::parse_str(doc["state"]["battle_id"].as_str().unwrap()).unwrap();
+    let card = Uuid::parse_str(
+        doc["state"]["players"][0]["hand"][0]["card_instance_id"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let enemy = Uuid::parse_str(doc["state"]["enemy"]["entity_id"].as_str().unwrap()).unwrap();
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_millis(20),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(state),
+    );
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    let opened = reply(&mut alpha_rx, id).await;
+    assert_eq!(status(&opened), "applied");
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    assert_eq!(status(&reply(&mut beta_rx, id).await), "applied");
+    push(&mut alpha_rx, "joined").await;
+
+    // 首次提交前。
+    let before = summary(&payload(&opened)["snapshot"]);
+    assert_eq!(before["revision"], 5);
+    assert_eq!(before["enemy_hp"], 60);
+    assert_eq!(before["energy"], 3);
+
+    let play_id = Uuid::new_v4();
+    let play = |id: Uuid, kind: &str, entity: Uuid| {
+        cmd(
+            id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: kind.to_string(),
+                    entity_id: entity,
+                },
+            },
+        )
+    };
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    push(&mut beta_rx, "card_played").await;
+
+    // 首次提交后。
+    let after = summary(&payload(&played)["snapshot"]);
+    assert_eq!(after["revision"], 6);
+    assert_eq!(after["enemy_hp"], 54);
+    assert_eq!(after["energy"], 2);
+    assert_eq!(after["hand"], 4);
+
+    // 同一编号、同一内容重发。
+    service.test_submit(&alpha, play(play_id, "enemy", enemy));
+    let duplicate = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&duplicate), "duplicate");
+    assert_eq!(code(&duplicate), "DUPLICATE_COMMAND");
+    assert_eq!(payload(&duplicate)["original"]["status"], "applied");
+    assert_eq!(payload(&duplicate)["original"]["committed_revision"], 6);
+    let resent = summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
+    assert_eq!(resent, after);
+    // 重发同样走到裁决（decided 计 2），但没有第二次提交：revision 仍是 6。
+    assert_eq!(service.metrics().decided, 2);
+}
+
+#[tokio::test]
+async fn experiment_forged_value_stops_at_decode() {
+    let doc = fixture_doc("F-FORGED");
+    let state: GameState = serde_json::from_value(doc["state"].clone()).expect("固定状态");
+    let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+    let run = Uuid::parse_str(state.experiment_run_id.as_deref().expect("固定编号")).expect("编号");
+    let battle = doc["state"]["battle_id"].as_str().unwrap();
+    let card = doc["state"]["players"][0]["hand"][0]["card_instance_id"]
+        .as_str()
+        .unwrap();
+    let enemy = doc["state"]["enemy"]["entity_id"].as_str().unwrap();
+    let battle = Uuid::parse_str(battle).unwrap();
+    let card = Uuid::parse_str(card).unwrap();
+    let enemy = Uuid::parse_str(enemy).unwrap();
+    let service = RoomService::spawn(
+        RoomConfig {
+            abort_grace: Duration::from_millis(20),
+            bot_delay: Duration::from_millis(5),
+            ..RoomConfig::default()
+        }
+        .fixed(state),
+    );
+
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    let opened = reply(&mut alpha_rx, id).await;
+    assert_eq!(status(&opened), "applied");
+    let id = Uuid::new_v4();
+    service.test_submit(
+        &beta,
+        cmd(
+            id,
+            None,
+            None,
+            None,
+            join_run(Some(room), "旅人", Some(run)),
+        ),
+    );
+    assert_eq!(status(&reply(&mut beta_rx, id).await), "applied");
+    push(&mut alpha_rx, "joined").await;
+    let before = summary(&payload(&opened)["snapshot"]);
+
+    // 伪造数值在解码层被拒，没有进入裁决。
+    let forged = serde_json::json!({
+        "protocol_version": 1,
+        "command_id": Uuid::new_v4().to_string(),
+        "room_id": room.to_string(),
+        "battle_id": battle.to_string(),
+        "round": 1,
+        "type": "PlayCard",
+        "payload": {
+            "card_instance_id": card.to_string(),
+            "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+        }
+    });
+    let fault = protocol::decode(&forged.to_string()).expect_err("未知字段必须被拒");
+    assert_eq!(fault.code, "UNKNOWN_FIELD");
+    assert_eq!(service.metrics().decided, 0);
+    let unchanged =
+        summary(&payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]);
+    assert_eq!(unchanged, before);
+
+    // 合法对照：火花突击按规则结算 6 点伤害。
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            play_id,
+            Some(room),
+            Some(battle),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: card,
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: enemy,
+                },
+            },
+        ),
+    );
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied");
+    assert_eq!(payload(&played)["snapshot"]["enemy"]["hp"], 54);
+    assert_eq!(service.metrics().decided, 1);
 }
 
 #[tokio::test]
