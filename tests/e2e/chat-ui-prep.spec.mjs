@@ -23,22 +23,25 @@ async function mountChat(page, { available = true } = {}) {
     window.__intents = [];
     window.__xss = 0;
     window.__snapshot = { battle_id: battle, round: 3 };
+    window.__onIntent = intent => { window.__intents.push(intent); };
     window.__chat = ui.createTacticsChat({
       mount, traceMount: trace, available,
       getSnapshot: () => window.__snapshot,
-      onIntent: intent => { window.__intents.push(intent); },
+      onIntent: intent => window.__onIntent(intent),
     });
     window.__model = model;
     window.__state = model.createChatState();
     window.__apply = next => { window.__state = next; window.__chat.setState(next); };
-    window.__unlock = () => {
-      let s = model.bindChat(model.createChatState(), { generation: 7, role: 'initiator' });
+    window.__unlockGen = generation => {
+      let s = model.bindChat(model.createChatState(), { generation, role: 'initiator' });
       s = model.setFingerprint(s, window.__FP);
       s = model.verifyLocalFingerprint(s, window.__FP).state;
       s = model.markConfirmSent(s);
-      const got = model.receiveChatContent(s, { v: 1, generation: 7, direction: 'r2i', seq: 1, kind: 'confirm' }, window.__snapshot);
+      const got = model.receiveChatContent(s, { v: 1, generation, direction: 'r2i', seq: 1, kind: 'confirm' }, window.__snapshot);
       window.__apply(got.state);
+      return got.state;
     };
+    window.__unlock = () => window.__unlockGen(7);
     window.__chat.setState(window.__state);
   }, { available, fp: FP, battle: BATTLE });
 }
@@ -189,6 +192,153 @@ test('text, Chinese IME, markers, byte limits and plain-text history stay inside
   });
   await expect(page.locator('#chat-messages .chat-message')).toHaveCount(2);
   await expect(page.locator('#chat-error')).toContainText('标记已过期');
+});
+
+test('session end, auth failure and generation changes clear drafts, verify input and old display', async ({ page }) => {
+  await mountChat(page);
+  await page.evaluate(() => {
+    let s = window.__model.bindChat(window.__model.createChatState(), { generation: 7, role: 'initiator' });
+    s = window.__model.setFingerprint(s, window.__FP);
+    window.__apply(s);
+  });
+  await expect(page.locator('#chat-status')).toHaveText('待核对身份');
+  await page.locator('#chat-fingerprint-input').fill('wrong-fingerprint');
+  await page.evaluate(() => {
+    const failed = window.__model.verifyLocalFingerprint(window.__state, 'wrong-fingerprint');
+    window.__apply(failed.state);
+  });
+  await expect(page.locator('#chat-error')).toContainText('身份认证失败');
+  await expect(page.locator('#chat-fingerprint-input')).toHaveValue('');
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(page.locator('#chat-identity')).toBeHidden();
+
+  await page.evaluate(() => {
+    window.__unlockGen(7);
+    const got = window.__model.receiveChatContent(window.__state, {
+      v: 1, generation: 7, direction: 'r2i', seq: 2, kind: 'text', text: '第7代旧消息',
+    }, window.__snapshot);
+    window.__apply(got.state);
+    window.__chat.setEvents([window.__model.chatEvent({
+      alias: 'C1', node: 'deliver', source: 'receiver', result: 'delivered', direction: 'r2i', seq: 2,
+    })]);
+  });
+  await page.locator('#chat-text').fill('第7代未发送草稿');
+  await expect(page.locator('#chat-messages .chat-message')).toHaveCount(1);
+  await expect(page.locator('[data-chat-node="deliver"] .node-state')).toHaveText('已交付');
+
+  await page.evaluate(() => {
+    const got = window.__model.receiveChatContent(window.__state, {
+      v: 1, generation: 7, direction: 'r2i', seq: 3, kind: 'text', text: '第7代第二条',
+    }, window.__snapshot);
+    window.__apply(got.state);
+  });
+  await expect(page.locator('#chat-text')).toHaveValue('第7代未发送草稿');
+
+  await page.evaluate(() => window.__apply(window.__model.endChat(window.__state, 'AUTH_FAILED')));
+  await expect(page.locator('#chat-status')).toHaveText('已停止');
+  await expect(page.locator('#chat-error')).toContainText('身份认证失败');
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(page.locator('#chat-counter')).toHaveText('0 / 512 字节');
+  await expect(page.locator('#chat-fingerprint-input')).toHaveValue('');
+  await expect(page.locator('#chat-identity')).toBeHidden();
+  await expect(page.locator('#chat-messages .chat-message')).toHaveCount(0);
+  await expect(page.locator('[data-chat-node="deliver"] .node-state')).toHaveText('未发生');
+  await expect(page.locator('#chat-send')).toBeDisabled();
+
+  await page.evaluate(() => window.__unlockGen(8));
+  await expect(page.locator('#chat-status')).toHaveText('已核验，可发送');
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(page.locator('#chat-send')).toBeDisabled();
+  await expect(page.locator('#chat-messages .chat-message')).toHaveCount(0);
+  const before = await page.evaluate(() => window.__intents.length);
+  await page.evaluate(() => {
+    const ta = document.querySelector('#chat-text');
+    ta.focus();
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(50);
+  expect(await page.evaluate(() => window.__intents.length)).toBe(before);
+});
+
+test('marker buttons require UUID v4 snapshots and stale send callbacks cannot overwrite new drafts', async ({ page }) => {
+  await mountChat(page);
+  await page.evaluate(() => window.__unlock());
+  await expect(page.locator('#chat-mark-focus')).toBeEnabled();
+  await page.evaluate(() => {
+    window.__snapshot = { battle_id: 'invalid-id', round: 3 };
+    window.__apply({ ...window.__state });
+  });
+  await expect(page.locator('#chat-mark-focus')).toBeDisabled();
+  await expect(page.locator('#chat-mark-heal')).toBeDisabled();
+  const markerIntents = await page.evaluate(() => window.__intents.length);
+  await page.locator('#chat-mark-focus').evaluate(el => el.click());
+  expect(await page.evaluate(() => window.__intents.length)).toBe(markerIntents);
+
+  await page.evaluate(() => {
+    const got = window.__model.receiveChatContent(window.__state, {
+      v: 1, generation: 7, direction: 'r2i', seq: 2, kind: 'marker', battle_id: 'invalid-id', round: 3, mark: 'focus',
+    }, window.__snapshot);
+    window.__apply(got.state);
+    window.__chat.notice(got.code);
+  });
+  await expect(page.locator('#chat-error')).toContainText('内容不符合要求');
+  await expect(page.locator('#chat-status')).toHaveText('已停止');
+  await expect(page.locator('#chat-messages .chat-message')).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.__snapshot = { battle_id: '11111111-1111-4111-8111-111111111111', round: 3 };
+    window.__unlockGen(8);
+  });
+  await expect(page.locator('#chat-mark-focus')).toBeEnabled();
+  await page.locator('#chat-mark-focus').click();
+  await expect.poll(() => page.evaluate(() => window.__intents.at(-1))).toEqual({ type: 'send-marker', mark: 'focus' });
+
+  await page.evaluate(() => {
+    window.__onIntent = intent => {
+      window.__intents.push(intent);
+      if (intent.type === 'send-text') return new Promise((resolve, reject) => { window.__resolveOldSend = resolve; window.__rejectOldSend = reject; });
+    };
+  });
+  await page.locator('#chat-text').fill('第8代待发');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => typeof window.__resolveOldSend)).toBe('function');
+  await page.evaluate(() => window.__unlockGen(9));
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await page.locator('#chat-text').fill('第9代新草稿');
+  await page.evaluate(() => window.__resolveOldSend(true));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('第9代新草稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => typeof window.__rejectOldSend)).toBe('function');
+  await page.evaluate(() => window.__unlockGen(10));
+  await page.locator('#chat-text').fill('第10代新草稿');
+  await page.evaluate(() => window.__rejectOldSend(new Error('旧代发送失败')));
+  await page.waitForTimeout(50);
+  await expect(page.locator('#chat-text')).toHaveValue('第10代新草稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+
+  await page.evaluate(() => {
+    window.__onIntent = intent => { window.__intents.push(intent); return false; };
+  });
+  await page.locator('#chat-text').fill('同代失败保留草稿');
+  await page.locator('#chat-send').click();
+  await expect.poll(() => page.evaluate(() => window.__intents.at(-1))).toEqual({ type: 'send-text', text: '同代失败保留草稿' });
+  await expect(page.locator('#chat-text')).toHaveValue('同代失败保留草稿');
+  await expect(page.locator('#chat-send')).toBeEnabled();
+
+  await page.evaluate(() => {
+    window.__onIntent = intent => { window.__intents.push(intent); return Promise.reject(new Error('超出频率或队列限制')); };
+  });
+  await page.locator('#chat-send').click();
+  await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
+  await expect(page.locator('#chat-text')).toHaveValue('同代失败保留草稿');
+  await expect(page.locator('#chat-send')).toBeEnabled();
+
+  await page.evaluate(() => window.__chat.notice('LIMIT'));
+  await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
+  await expect(page.locator('#chat-text')).toHaveValue('同代失败保留草稿');
 });
 
 test('nine-node tactical trace shows only reported branches and keeps unobserved relay blank', async ({ page }) => {

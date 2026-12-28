@@ -1,8 +1,8 @@
 import { icon } from '/ui.mjs';
 import {
   CHAT_MARKS, CHAT_MARK_CODES, CHAT_NODES, CHAT_NODE_IDS, CHAT_TEXT_MAX_BYTES,
-  canSendChat, chatErrorText, chatStatus, createChatState, fingerprintDisplay, sanitizeChatEvents,
-  utf8ByteLength, validateChatText,
+  canSendChat, chatErrorText, chatStatus, createChatState, fingerprintDisplay, isBattleIdV4,
+  sanitizeChatEvents, utf8ByteLength, validateChatText,
 } from './model.mjs';
 
 const BLOCK_LABEL = {
@@ -35,7 +35,7 @@ const HINT_TEXT = {
 };
 
 function validSnapshot(snapshot) {
-  return Boolean(snapshot && typeof snapshot.battle_id === 'string' && Number.isInteger(snapshot.round) && snapshot.round >= 1 && snapshot.round <= 1000000);
+  return Boolean(snapshot && isBattleIdV4(snapshot.battle_id) && Number.isInteger(snapshot.round) && snapshot.round >= 1 && snapshot.round <= 1000000);
 }
 
 export function createTacticsChat({ mount, traceMount = null, available = false, getSnapshot = () => null, onIntent = () => {} } = {}) {
@@ -98,6 +98,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   let composing = false;
   let collapsed = false;
   let localError = '';
+  let sessionEpoch = 0;
   let traceRefs = null;
 
   if (traceMount) {
@@ -134,13 +135,16 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   }
 
   async function dispatch(intent) {
+    const atEpoch = sessionEpoch;
     try {
       const result = await onIntent(intent);
+      if (atEpoch !== sessionEpoch) return false;
       if (result === false) return false;
       localError = '';
       renderError();
       return true;
     } catch (error) {
+      if (atEpoch !== sessionEpoch) return false;
       toast(error?.message || '操作未完成。');
       return false;
     }
@@ -289,8 +293,10 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       renderError();
       return;
     }
+    const atEpoch = sessionEpoch;
     void dispatch({ type: 'send-text', text }).then(ok => {
-      if (ok) { refs.text.value = ''; updateCounter(); }
+      if (atEpoch !== sessionEpoch) return;
+      if (ok && isUnlocked()) { refs.text.value = ''; updateCounter(); }
       refs.text.focus();
     });
   }
@@ -330,14 +336,37 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   renderState();
   renderTrace();
 
+  function clearSessionUi() {
+    sessionEpoch += 1;
+    localError = '';
+    composing = false;
+    refs.text.value = '';
+    refs.fpInput.value = '';
+    events = [];
+    selectedNode = null;
+  }
+
   return {
-    setState(next) { state = { ...createChatState(), ...next, available: next?.available ?? available }; renderState(); },
+    setState(next) {
+      const normalized = { ...createChatState(), ...next, available: next?.available ?? available };
+      const generationChanged = (normalized.generation ?? 0) !== (state.generation ?? 0);
+      const endedNow = Boolean(normalized.ended) && !state.ended;
+      if (generationChanged || endedNow) clearSessionUi();
+      state = normalized;
+      renderState();
+      if (generationChanged || endedNow) renderTrace();
+    },
     setEvents(next) { events = sanitizeChatEvents(next); renderTrace(); },
     getEvents() { return events; },
     getState() { return state; },
     clearDraft() { refs.text.value = ''; localError = ''; updateCounter(); renderError(); },
     notice(code) { localError = code ? chatErrorText(code) : ''; renderError(); },
     focusComposer() { if (isUnlocked()) refs.text.focus(); },
-    reset() { state = { ...createChatState(), available: Boolean(available) }; events = []; selectedNode = null; localError = ''; refs.text.value = ''; renderState(); renderTrace(); },
+    reset() {
+      clearSessionUi();
+      state = { ...createChatState(), available: Boolean(available) };
+      renderState();
+      renderTrace();
+    },
   };
 }

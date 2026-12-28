@@ -104,6 +104,48 @@ test('prepared text and marker plaintexts satisfy A schema and preserve seq', ()
   assert.equal(validatePlaintext(reply.plaintext), true);
 });
 
+test('marker battle ids require lowercase UUID v4 on send and receive', () => {
+  const s = unlocked();
+  const badIds = [
+    'invalid-id',
+    '11111111-1111-1111-8111-111111111111',
+    '11111111-1111-4111-C111-111111111111',
+    '11111111-1111-4111-8111-11111111111G',
+    '11111111-1111-4111-8111-111111111111 ',
+  ];
+  for (const battleId of badIds) {
+    const sent = prepareUserMessage(s, { kind: 'marker', mark: 'focus' }, { battle_id: battleId, round: 3 });
+    assert.equal(sent.ok, false, battleId);
+    assert.equal(sent.code, 'INVALID_CONTENT', battleId);
+    assert.equal(sent.state.outgoingSeq, s.outgoingSeq, 'invalid snapshot never consumes seq');
+    assert.equal(validatePlaintext({
+      v: 1, generation: 7, direction: 'i2r', seq: 2, kind: 'marker', battle_id: battleId, round: 3, mark: 'focus',
+    }), false);
+  }
+  const valid = prepareUserMessage(s, { kind: 'marker', mark: 'focus' }, SNAP);
+  assert.equal(valid.ok, true);
+  assert.equal(validatePlaintext(valid.plaintext), true);
+
+  const invalidIncoming = receiveChatContent(s, {
+    v: 1, generation: 7, direction: 'r2i', seq: 2, kind: 'marker', battle_id: 'invalid-id', round: 3, mark: 'focus',
+  }, SNAP);
+  assert.equal(invalidIncoming.ok, false);
+  assert.equal(invalidIncoming.code, 'INVALID_CONTENT');
+  assert.equal(invalidIncoming.state.error, 'INVALID_CONTENT');
+  assert.equal(invalidIncoming.state.history.length, 0);
+  assert.equal(invalidIncoming.state.nextIncoming, 1, 'invalid inner payload does not advance receive seq');
+
+  const expired = receiveChatContent(s, {
+    v: 1, generation: 7, direction: 'r2i', seq: 2, kind: 'marker', battle_id: BATTLE, round: 2, mark: 'focus',
+  }, SNAP);
+  assert.equal(expired.ok, true);
+  assert.equal(expired.shown, false);
+  assert.equal(expired.code, 'EXPIRED');
+  assert.equal(expired.state.error, null);
+  assert.equal(expired.state.history.length, 0);
+  assert.equal(expired.state.nextIncoming, 3);
+});
+
 test('incoming content rejects wrong order, gaps, duplicates, stale generations and expired markers', () => {
   let s = unlocked();
   assert.equal(receiveChatContent(s, { v: 1, generation: 7, direction: 'r2i', seq: 1, kind: 'text', text: 'x' }, SNAP).code, 'BAD_ORDER');

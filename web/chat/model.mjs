@@ -6,6 +6,11 @@ export const CHAT_HISTORY_LIMIT = 50;
 export const CHAT_MARKS = Object.freeze({ focus: '集火', heal: '求治疗' });
 export const CHAT_MARK_CODES = Object.freeze(Object.keys(CHAT_MARKS));
 export const CHAT_NODE_IDS = Object.freeze(['select', 'handshake', 'derive', 'verify', 'encrypt', 'relay', 'authenticate', 'deliver', 'block']);
+const BATTLE_ID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function isBattleIdV4(value) {
+  return typeof value === 'string' && BATTLE_ID_V4.test(value);
+}
 export const CHAT_NODES = Object.freeze([
   { id: 'select', title: '信道选择', source: '客户端', glyph: 'layers', description: '玩家选择出牌或打开聊天时，标明当前走游戏裁决还是战术通讯；只保留客户端记录。' },
   { id: 'handshake', title: '临时密钥协商', source: '客户端', glyph: 'shield', description: '双方同意后由客户端密码库开始握手；算法细节仅作教学示意，不展示密钥材料。' },
@@ -184,7 +189,7 @@ export function prepareUserMessage(state, input, snapshot) {
     if (!CHAT_MARK_CODES.includes(input.mark)) return { ok: false, code: 'INVALID_CONTENT', state };
     const battleId = snapshot?.battle_id;
     const round = snapshot?.round;
-    if (typeof battleId !== 'string' || !Number.isInteger(round) || round < 1 || round > 1000000) {
+    if (!isBattleIdV4(battleId) || !Number.isInteger(round) || round < 1 || round > 1000000) {
       return { ok: false, code: 'INVALID_CONTENT', state };
     }
     plaintext = {
@@ -245,7 +250,7 @@ export function receiveChatContent(state, plaintext, snapshot) {
     };
   }
   if (plaintext.kind === 'marker') {
-    if (!CHAT_MARK_CODES.includes(plaintext.mark) || typeof plaintext.battle_id !== 'string' || !Number.isInteger(plaintext.round) || plaintext.round < 1 || plaintext.round > 1000000) {
+    if (!CHAT_MARK_CODES.includes(plaintext.mark) || !isBattleIdV4(plaintext.battle_id) || !Number.isInteger(plaintext.round) || plaintext.round < 1 || plaintext.round > 1000000) {
       return { ok: false, code: 'INVALID_CONTENT', state: endChat(state, 'INVALID_CONTENT') };
     }
     const current = snapshot?.battle_id === plaintext.battle_id && snapshot?.round === plaintext.round;
