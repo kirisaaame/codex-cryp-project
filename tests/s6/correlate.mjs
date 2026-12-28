@@ -29,7 +29,7 @@ function links(lines, id) {
   return aliases;
 }
 
-function indexTransport(lines, pid, run) {
+export function indexTransport(lines, pid, run) {
   const rows = lines.filter(l => /^(session=|event=(?!room_))/.test(l)).map(parseObservation);
   const index = traceIndex(run, { room: true });
   for (const row of rows) index.add({ ...row, event: 'rust', pid, run_id: run });
@@ -52,6 +52,15 @@ function indexTransport(lines, pid, run) {
       c.closed <= rows.indexOf(drain), 'connection scope');
   }
   return { id, port, drain, rows, connections: summary.connections };
+}
+
+export function transportTable(wire, aliases) {
+  return wire.rows.map((r, i) => {
+    const id = r.connection_id ?? wire.connections.find(c => c.session === r.session)?.connection_id;
+    return { order: i + 1, event: r.observation, connection: aliases.get(id),
+      command: aliases.get(r.command_id), write_seq: r.write_seq, code: r.code, result: r.result,
+      alpn: r.alpn, early: r.early, early_data: r.early_data, cancelled: r.cancelled, timeout: r.timeout };
+  });
 }
 
 const frames = new Set(['HelloAck', 'JoinRoomResult', 'CommandResult', 'StateUpdate', 'RoomClosed']);
@@ -142,12 +151,7 @@ function generation(source, pid, run, restarted) {
     final.enqueued === final.dequeued && !final.rooms && !final.bindings && !final.cache_entries &&
     !final.ai_tasks && lines.includes('event=room_shutdown rooms=1 connections=' + count), 'resource counts');
   // Order numbers point into two independent lists. No cross-clock comparison.
-  const transport = wire.rows.map((r, i) => {
-    const id = r.connection_id ?? wire.connections.find(c => c.session === r.session)?.connection_id;
-    return { order: i + 1, event: r.observation, connection: aliases.get(id),
-      command: aliases.get(r.command_id), write_seq: r.write_seq, code: r.code, result: r.result,
-      alpn: r.alpn, early: r.early, early_data: r.early_data, cancelled: r.cancelled, timeout: r.timeout };
-  });
+  const transport = transportTable(wire, aliases);
   const application = observations.map(({ order, event, connection, command, attempt, room,
     battle, seq, revision, commits }) => ({ order, event, connection, command, attempt, room,
     battle, message_seq: frames.has(event) ? seq : undefined, revision, commits }));
