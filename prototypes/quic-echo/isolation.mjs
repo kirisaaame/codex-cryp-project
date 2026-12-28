@@ -121,6 +121,25 @@ async function run(config, { signal: cancel, tcpPort, udpPort, onEvent, spawnRus
 // just readiness, so a late callback can never close the next run's handles.
 export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence, timeoutMs = 6000 } = {}) {
   const seen = new Set();
+  return launcherQueue(async (config, { tcpPort, udpPort, signal }, publish) => {
+    const audit = createEvidence(config, evidence);
+    audit.record({ event: 'preparing' });
+    const observe = event => {
+      audit.record(event);
+      onEvent(event);
+    };
+    try {
+      const result = await run(config, { tcpPort, udpPort, signal, onEvent: observe, spawnRust, seen, timeoutMs }, publish);
+      return { ...result, evidence: audit.finish() };
+    } catch (error) {
+      audit.record({ event: signal.aborted ? 'aborted' : 'failed' });
+      audit.finish();
+      throw error;
+    }
+  }, true);
+}
+
+export function launcherQueue(execute, allowPorts = false) {
   let controller, pending = Promise.resolve();
   function stop() {
     controller?.abort();
@@ -129,7 +148,8 @@ export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence
   async function start(scenario, options = {}) {
     if (!scenarios.includes(scenario)) throw new Error('未知实验场景。');
     const { tcpPort = 0, udpPort = 0, signal, ...extra } = options;
-    if (Object.keys(extra).length) throw new Error('不接受额外启动配置。');
+    if (Object.keys(extra).length || (!allowPorts && ('tcpPort' in options || 'udpPort' in options)))
+      throw new Error('不接受额外启动配置。');
     checkPort(tcpPort);
     checkPort(udpPort);
     signal?.throwIfAborted();
@@ -138,23 +158,8 @@ export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence
     const cancel = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const config = Object.freeze({ scenario, fixture: fixtures[scenario], run_id: randomUUID() });
     const ready = Promise.withResolvers();
-    const closed = previous.then(async () => {
-      const audit = createEvidence(config, evidence);
-      audit.record({ event: 'preparing' });
-      const observe = event => {
-        audit.record(event);
-        onEvent(event);
-      };
-      try {
-        const result = await run(config, { tcpPort, udpPort, signal: cancel, onEvent: observe, spawnRust, seen, timeoutMs },
-          details => ready.resolve(Object.freeze({ ...details, closed })));
-        return { ...result, evidence: audit.finish() };
-      } catch (error) {
-        audit.record({ event: cancel.aborted ? 'aborted' : 'failed' });
-        audit.finish();
-        throw error;
-      }
-    });
+    const closed = previous.then(() => execute(config, { tcpPort, udpPort, signal: cancel },
+      details => ready.resolve(Object.freeze({ ...details, closed }))));
     pending = closed.catch(error => { ready.reject(error); });
     return ready.promise;
   }

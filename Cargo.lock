@@ -1218,6 +1218,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sgl-protocol",
+ "sha2",
  "tokio",
  "wtransport",
 ]
