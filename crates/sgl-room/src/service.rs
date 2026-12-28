@@ -135,6 +135,11 @@ impl RoomService {
                 tx: tx.clone(),
             }),
         };
+        // 初始计数与配置、对外就绪分开：只有固定开局会在启动时预置一房。
+        println!(
+            "event=room_init rooms={}",
+            usize::from(config.fixture.is_some())
+        );
         tokio::spawn(Actor::new(config, rx, tx, counters).run());
         service
     }
@@ -304,7 +309,6 @@ impl Actor {
             ids: UuidSource,
         };
         actor.refresh();
-        println!("event=room_ready rooms={}", actor.rooms.len());
         actor
     }
 

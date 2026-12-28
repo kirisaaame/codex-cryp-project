@@ -1,8 +1,13 @@
 //! 房间服务启动入口。
 //!
-//! 仅使用本地配置：端口、证书目录。客户端不能选择场景或固定开局。
+//! 仅使用本地配置：端口、证书目录、固定开局与实验场景/编号。客户端不能选择场景或固定开局。
+//!
+//! 启动信号分三层：`room_config` 只说明配置，`room_init` 报告预置房间数，
+//! `room_ready` 在端点绑定成功后发布；绑定失败时进程非零退出，不打印 `room_ready`。
 
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use sgl_domain::GameState;
 use sgl_protocol::Uuid;
 use sgl_room::{RoomConfig, RoomService};
 use sgl_transport::Server;
@@ -15,6 +20,7 @@ async fn main() -> Result<()> {
     let mut certs = PathBuf::from("local-data/certs/quic");
     let mut scenario: Option<&'static str> = None;
     let mut experiment_run: Option<Uuid> = None;
+    let mut fixture: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args
@@ -33,27 +39,68 @@ async fn main() -> Result<()> {
             "--experiment-run" => {
                 experiment_run = Some(Uuid::parse_str(&value).context("--experiment-run")?)
             }
+            "--fixture" => fixture = Some(value.into()),
             other => bail!("未知参数 {other}"),
         }
     }
 
     // 普通对局不带场景与编号；业务实验必须成对给出，客户端无法在加入时改写。
-    let config = match (scenario, experiment_run) {
+    let mut config = match (scenario, experiment_run) {
         (None, None) => RoomConfig::default(),
         (Some(name), Some(run)) => RoomConfig::default().experiment(name, run),
         _ => bail!("--scenario 与 --experiment-run 需要同时给出"),
     };
+    // 固定开局随配置由启动器加载；文件里的场景与编号必须与本轮声明一致，否则不绑定、不占座。
+    let fixture_id = match fixture {
+        None => "none".to_string(),
+        Some(path) => {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("读取固定开局 {}", path.display()))?;
+            let document: Value = serde_json::from_str(&text)
+                .with_context(|| format!("解析固定开局 {}", path.display()))?;
+            let state: GameState = serde_json::from_value(
+                document
+                    .get("state")
+                    .cloned()
+                    .unwrap_or_else(|| document.clone()),
+            )
+            .with_context(|| format!("固定开局缺少状态 {}", path.display()))?;
+            let file_run = state
+                .experiment_run_id
+                .as_deref()
+                .map(Uuid::parse_str)
+                .transpose()
+                .context("固定开局 experiment_run_id")?;
+            let declared = scenario.unwrap_or("normal");
+            if state.scenario != declared || file_run != experiment_run {
+                let file_run = file_run.map_or_else(|| "none".to_string(), |id| id.to_string());
+                bail!(
+                    "固定开局必须与本轮场景和编号一致：文件为 {} / {}",
+                    state.scenario,
+                    file_run
+                );
+            }
+            config = config.fixed(state);
+            document
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("inline")
+                .to_string()
+        }
+    };
     let run = config
         .experiment_run_id
         .map_or_else(|| "none".to_string(), |id| id.to_string());
-    println!(
-        "event=room_ready scenario={} experiment_run={}",
-        config.scenario, run
-    );
+    let scenario = config.scenario;
+    println!("event=room_config scenario={scenario} experiment_run={run} fixture={fixture_id}");
 
     let service = RoomService::spawn(config);
     let server = Server::bind(port, &certs, Duration::from_secs(30))?;
-    println!("event=room_listen port={}", server.port());
+    // 端点绑定成功后才发布对外就绪；本次端口与场景编号随行，便于和传输 event=ready 对齐。
+    println!(
+        "event=room_ready port={} scenario={scenario} experiment_run={run}",
+        server.port()
+    );
     // 关房必须早于传输关闭端点：此时在房连接仍可写，RoomClosed(server_shutdown) 才能发出。
     let stop = async {
         tokio::signal::ctrl_c().await?;
