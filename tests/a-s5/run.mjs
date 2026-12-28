@@ -60,7 +60,8 @@ const binary = build.trim().split('\n').map(line => JSON.parse(line))
 assert.ok(binary);
 const cases = ['s5_05_resend', 's5_06_lost', 's5_06_fixed_disconnect', 's5_06_live_disconnect',
   's5_07_reject', 's5_08_card', 's5_08_victory', 's5_08_turn',
-  'lifecycle::s5_09_lobby', 'lifecycle::s5_09_generation_limit',
+  'lifecycle::s5_09_lobby', 'lifecycle::s5_09_generation_limit', 'lifecycle::s5_09_guest_restart_max',
+  'lifecycle::s5_09_early_restart_control', 'lifecycle::s5_09_early_restart_max',
   'lifecycle::s5_10_late_join', 'lifecycle::s5_11_isolation',
   'lifecycle::s5_12_restart', 'lifecycle::s5_13_budget', 'pressure::s5_14_room_queue',
   'pressure::s5_14_output', 'wire::s5_14_rate', 'lifecycle::s5_15_win', 'lifecycle::s5_15_loss',

@@ -13,7 +13,7 @@
 
 ## 接下来做什么
 
-1. **S5 复验。** A 用 B 的 `80d24fd` 和 C 的 [#8](https://github.com/kirisaaame/codex-cryp-project/pull/8) 独立联调。[16 项验收](progress/A-11-S5权威房间联调验收.md#4-提交证据与复验)中 13 项本机通过。待复验[固定房间中止后重新占座](https://github.com/kirisaaame/codex-cryp-project/issues/9)、[大厅代数上限关房](https://github.com/kirisaaame/codex-cryp-project/issues/10)和 [Ctrl+C 停服通知](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8140870653)。
+1. **S5 联调。** A 用 B 的 `a02508d`、C 的 [#8](https://github.com/kirisaaame/codex-cryp-project/pull/8)（`af1dbb9`）和本分支的测试复验，[16 项中 15 项本机通过](progress/A-11-S5权威房间联调验收.md#4-提交证据与复验)。[固定房间占座](https://github.com/kirisaaame/codex-cryp-project/issues/9#issuecomment-8145674646)已修复。[停服通知](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8145672817)在含 B 修订的组合上通过，待 B 提交 PR。C 仍需修正[战斗中提前重开误关房](https://github.com/kirisaaame/codex-cryp-project/issues/10#issuecomment-8145676333)。
 2. **A-08 双机验收。** 本机两进程 WSS 已通过，两台实体电脑尚待安排。两端先核对 `c66f022` 和[锁文件](https://github.com/kirisaaame/codex-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 3. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
 

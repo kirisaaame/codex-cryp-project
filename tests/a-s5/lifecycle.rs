@@ -301,51 +301,125 @@ async fn s5_15_loss() -> Result<()> {
     terminal(false).await
 }
 
-// Additional limit check from the domain design. Change only this run's in-memory fixture.
-#[tokio::test]
-async fn s5_09_generation_limit() -> Result<()> {
+// Only the in-memory starting generation is synthetic. All subsequent changes
+// go through the same battle and lobby commands as an ordinary two-player game.
+fn win_at(generation: u32) -> Result<(RoomConfig, Option<Uuid>)> {
     let (mut config, id) = fixed("F-WIN.json")?;
     config
         .fixture
         .as_mut()
         .context("fixed state")?
-        .lobby_generation = u32::MAX;
+        .lobby_generation = generation;
+    Ok((config, id))
+}
+
+async fn win(a: &mut Client, b: &mut Client) -> Result<()> {
+    let p = play(a, "spark_strike")?;
+    apply(a, b, &p).await?;
+    ensure!(a.view()?.phase == "Victory");
+    Ok(())
+}
+
+async fn expired(a: &mut Client, b: &mut Client, prior: u64) -> Result<()> {
+    for c in [a, b] {
+        let end = c.read("RoomClosed", None).await?;
+        let s = c.view()?;
+        ensure!(
+            end["reason"] == "expired"
+                && s.phase == "Closed"
+                && s.lobby_generation == u32::MAX
+                && s.revision == prior + 1
+        );
+        c.expect_fin().await?;
+    }
+    println!("a_result=expired=2 FIN=2");
+    Ok(())
+}
+
+#[tokio::test]
+async fn s5_09_generation_limit() -> Result<()> {
+    let (config, id) = win_at(u32::MAX)?;
     serve(config, id, 0, async |lab| {
         let (mut a, mut b) = lab.pair().await?;
-        let p = play(&a, "spark_strike")?;
-        apply(&mut a, &mut b, &p).await?;
-        ensure!(a.view()?.phase == "Victory" && a.view()?.lobby_generation == u32::MAX);
+        win(&mut a, &mut b).await?;
+        let prior = a.view()?.revision;
         let p = a.prepare(Uuid::new_v4(), Intent::Restart)?;
-        let receipt = rpc(&mut a, &p, "CommandResult").await?;
-        let closed = timeout(Duration::from_secs(1), async {
-            while lab.service.metrics().rooms != 0 {
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_ok();
-        if closed {
-            for c in [&mut a, &mut b] {
-                c.read("RoomClosed", None).await?;
-                ensure!(c.view()?.phase == "Closed" && c.view()?.lobby_generation == u32::MAX);
-                c.expect_fin().await?;
-            }
-        } else {
-            sync(&mut b).await?;
-        }
+        unchanged(&mut a, &p, "INVALID_PHASE", Value::Null).await?;
+        expired(&mut a, &mut b, prior).await?;
+        let m = lab.service.metrics();
+        ensure!(m.rooms == 0 && m.bindings == 0 && m.cache_entries == 0 && m.ai_tasks == 0);
+        println!("a_result=host=true phase=Victory limit=true rooms=0 bindings=0");
+        a.disconnect();
+        b.disconnect();
+        lab.finish(2, 1, 0).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn s5_09_guest_restart_max() -> Result<()> {
+    let (config, id) = win_at(u32::MAX)?;
+    serve(config, id, 0, async |lab| {
+        let (mut a, mut b) = lab.pair().await?;
+        win(&mut a, &mut b).await?;
+        let p = b.prepare(Uuid::new_v4(), Intent::Restart)?;
+        unchanged(&mut b, &p, "NOT_HOST", Value::Null).await?;
+        sync(&mut a).await?;
+        sync(&mut b).await?;
+        let m = lab.service.metrics();
+        ensure!(m.rooms == 1 && m.bindings == 2);
+        println!("a_result=host=false phase=Victory limit=true code=NOT_HOST bindings=2");
+        a.disconnect();
+        b.disconnect();
+        lab.finish(2, 1, 0).await
+    })
+    .await
+}
+
+async fn premature_restart(generation: u32) -> Result<()> {
+    let (config, id) = win_at(generation - 1)?;
+    serve(config, id, 0, async |lab| {
+        let (mut a, mut b) = lab.pair().await?;
+        win(&mut a, &mut b).await?;
+        let old = a.view()?.battle_id;
+        restart(&mut a, &mut b).await?;
+        start(&mut a, &mut b).await?;
+        let s = a.view()?;
+        ensure!(s.lobby_generation == generation && s.battle_id.is_some() && s.battle_id != old);
+        let prior = s.revision;
+        let p = a.prepare(Uuid::new_v4(), Intent::Restart)?;
+        unchanged(&mut a, &p, "INVALID_PHASE", Value::Null).await?;
+
+        // Preserve the unexpected notifications as evidence, then fail even if cleanup succeeds.
+        let closed = lab.service.metrics().rooms == 0;
         println!(
-            "a_result=limit={} code={} closed={closed} peer={} rooms={} bindings={}",
-            b.view()?.lobby_generation,
-            receipt["code"],
-            b.view()?.phase,
-            lab.service.metrics().rooms,
-            lab.service.metrics().bindings
+            "a_result=host=true phase=PlayerPhase generation={generation} code=INVALID_PHASE rev={prior} closed={closed}"
         );
+        if closed {
+            expired(&mut a, &mut b, prior).await?;
+        } else {
+            sync(&mut a).await?;
+            sync(&mut b).await?;
+            let m = lab.service.metrics();
+            ensure!(m.rooms == 1 && m.bindings == 2);
+            action(&mut a, &mut b, Intent::End).await?;
+            println!("a_result=bindings=2 can_play=true");
+        }
         a.disconnect();
         b.disconnect();
         lab.finish(2, 1, 0).await?;
-        ensure!(closed, "room still usable at the lobby generation limit");
+        ensure!(!closed, "premature restart closed an active battle at generation {generation}");
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn s5_09_early_restart_control() -> Result<()> {
+    premature_restart(u32::MAX - 1).await
+}
+
+#[tokio::test]
+async fn s5_09_early_restart_max() -> Result<()> {
+    premature_restart(u32::MAX).await
 }
