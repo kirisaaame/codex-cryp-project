@@ -5,8 +5,17 @@ import { playOne } from './actions.mjs';
 // S6-04 / S6-07 page-side evidence. Runs against the Node dev room (real page code,
 // real room rulings); the QUIC same-room screenshots are taken by A on the Rust room
 // using the same observation points documented in docs/progress/D-02-S6页面证据与观测口径.md.
-const SHOTS = 'docs/assets/s6';
+// 日常运行只写被忽略的 artifacts/；文档截图由人工从该目录挑选后放入 docs/assets/s6/，测试不改写任何已跟踪文件。
+const SHOTS = 'artifacts/d-s6-page-evidence/shots';
 const RECORDS = 'artifacts/d-s6-page-evidence';
+// 手牌列表与房间 / 连接 / 轨迹编号不进截图：遮挡框用与页面背景相近的纯色（同 A-13 的脱敏截图做法）。
+const MASK = ['#hand', '#room-code-label', '#connection-trace-id', '#trace-id'];
+const MASK_COLOR = '#29353b';
+
+async function shot(page, name) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, maskColor: MASK_COLOR, mask: MASK.map(selector => page.locator(selector)) });
+}
 
 function track(page) {
   const sent = [], received = [];
@@ -105,7 +114,7 @@ test('S6-04 page: cancel and unavailable targets send nothing; one legal play co
   }
   await expect(page.locator('#enemy-target')).toHaveClass(/targetable/);
   expect(playSends()).toBe(0);
-  await page.screenshot({ path: `${SHOTS}/s6-04-unavailable-target.png`, fullPage: true });
+  await shot(page, 's6-04-unavailable-target');
 
   // 4) Heal card: enemy is not targetable; confirming without a target is blocked.
   const heal = page.locator('.card.heal:not([disabled])').first();
@@ -135,7 +144,7 @@ test('S6-04 page: cancel and unavailable targets send nothing; one legal play co
   const hostAfter = await appState(page), peerAfter = await appState(peer);
   for (const id of peerAfter.snapshot.self_hand.map(c => c.card_instance_id)) expect(JSON.stringify(hostAfter.snapshot).includes(id)).toBe(false);
   for (const id of hostAfter.snapshot.self_hand.map(c => c.card_instance_id)) expect(JSON.stringify(peerAfter.snapshot).includes(id)).toBe(false);
-  await page.screenshot({ path: `${SHOTS}/s6-04-legal-play.png`, fullPage: true });
+  await shot(page, 's6-04-legal-play');
 
   // 6) Ended player: cards and end-turn disabled; the other side can still act and advance the round.
   await page.locator('#end-turn').click();
@@ -190,7 +199,7 @@ test('S6-07 page: same-name human and AI are told apart by bot_player_id, AI act
   expect(ids.players.every(p => p.name === '回声 · AI 队友')).toBe(true);
   expect(bot.id).not.toBe(human.id);
   expect(bot.id).toBe(ids.players.find(p => p.id !== ids.viewer).id);
-  await page.screenshot({ path: `${SHOTS}/s6-07-same-name-ai.png`, fullPage: true });
+  await shot(page, 's6-07-same-name-ai');
 
   // The human ends the turn: the page writes one EndTurn and no PlayCard; the AI acts by room ruling.
   const sendsBefore = frames.sent.length;
@@ -216,7 +225,7 @@ test('S6-07 page: same-name human and AI are told apart by bot_player_id, AI act
     await page.waitForFunction(previous => document.querySelector('#round-label').textContent !== previous || ['战斗胜利', '战斗失败'].includes(document.querySelector('#phase-pill').textContent), round);
   }
   await expect(page.locator('#phase-pill')).toHaveText('战斗胜利');
-  await page.screenshot({ path: `${SHOTS}/s6-07-victory.png`, fullPage: true });
+  await shot(page, 's6-07-victory');
   await page.locator('#restart-battle').click();
   await expect(page.locator('#phase-pill')).toHaveText('玩家行动');
   await expect(page.locator('#enemy-hp-label')).toHaveText('60 / 60');
