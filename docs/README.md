@@ -4,7 +4,7 @@
 
 ## 当前做到哪一步
 
-**[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍是草稿，待 A、D 完成实体双机验收和 #19 正式页面验收。** 2026-12-29，[#26](https://github.com/kirisaaame/ecnu-cryp-project/pull/26) 已将 [#6](https://github.com/kirisaaame/ecnu-cryp-project/issues/6) 的依赖更新单独合入主线。其余改动和复测结果见 [A-10](progress/A-10-分支审查.md)。
+**[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍是草稿，待 A、D 完成实体双机验收、#14 切换复测和 #19 正式页面验收。** 2026-12-29，[#26](https://github.com/kirisaaame/ecnu-cryp-project/pull/26) 已将 [#6](https://github.com/kirisaaame/ecnu-cryp-project/issues/6) 的依赖更新单独合入主线。其余改动和复测结果见 [A-10](progress/A-10-分支审查.md)。
 
 | 版本 | 可复验的内容 |
 |---|---|
@@ -13,7 +13,7 @@
 
 ## 接下来做什么
 
-1. **双机验收。** A、D 已约好时间。两台实体电脑都检出 [dc670ef](https://github.com/kirisaaame/ecnu-cryp-project/commit/dc670ef17cf255b390f23bd77bfae03498641587)，比对[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，按[启动步骤](../web/README.md#局域网联机)和[清单](06-程序测试与验收设计.md#62-局域网验收)测试。把脱敏结果写入 [#2](https://github.com/kirisaaame/ecnu-cryp-project/issues/2)，再复核 #5。
+1. **双机验收。** A 已用现场网卡完成同机两进程预检。两台实体电脑都检出 [dc670ef](https://github.com/kirisaaame/ecnu-cryp-project/commit/dc670ef17cf255b390f23bd77bfae03498641587)，比对[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，按[启动步骤](../web/README.md#局域网联机)和[清单](06-程序测试与验收设计.md#62-局域网验收)测试。把脱敏结果写入 [#2](https://github.com/kirisaaame/ecnu-cryp-project/issues/2)，再复核 #5。
 2. **S7 实验。** [#21](https://github.com/kirisaaame/ecnu-cryp-project/pull/21) 的新旧日志兼容与 [#23](https://github.com/kirisaaame/ecnu-cryp-project/pull/23) 的单次停服已合入 A，见[复测记录](progress/A-13-S7实验验收.md#9-正式复审)。[#33](https://github.com/kirisaaame/ecnu-cryp-project/pull/33) 的 `e3b641b` 通过 [S6 旧邀请复测](progress/A-13-S6页面专项验收.md#17-关页和保留旧页)。单支在停编时切换场景仍有一次就绪超时，[S7 候选 17/18](progress/A-13-S7实验验收.md#旧邀请修复后的切换复验)，暂未合入。
 3. **[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 战术聊天室。** A 已提供 [Rust 编解码](20-混合信道加密与战术聊天室.md#72-帧和方向)。C 的 [#32](https://github.com/kirisaaame/ecnu-cryp-project/pull/32) 已[合入 A](https://github.com/kirisaaame/ecnu-cryp-project/commit/95eae894cfd034f6cdf0531d1c3f4c5d0914b44c)，修复旧流握手与关闭，流编号和代次对照 5/5。B 的 [#28](https://github.com/kirisaaame/ecnu-cryp-project/pull/28) 已合入 A。[双端实测](20-混合信道加密与战术聊天室.md#双端实测)已覆盖发送前限额、跨房隔离、换流和两种暂停位置的慢读。D 的 [#34](https://github.com/kirisaaame/ecnu-cryp-project/pull/34) 已做[页面复验](20-混合信道加密与战术聊天室.md#9-正式页面复验)。暂停、重播和限流提示已通过复验，单独关闭聊天后导出仍带原始房号，#34 暂未合入。C 的 [#35](https://github.com/kirisaaame/ecnu-cryp-project/pull/35) 已合入 A，双房活跃数依次为 2、1、2、1、0。[TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 共 12 项，待同版签收。
 4. **性能与交付。** [A-14](progress/A-14-性能采样准备.md) 已准备好采样工具。功能冻结后采集五轮。各阶段安排见[四人分工](13-项目交接与四人分工.md)和[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
