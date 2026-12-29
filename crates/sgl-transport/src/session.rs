@@ -75,6 +75,7 @@ pub struct Peer {
     context: ConnectionContext,
     pub(super) chat: Option<crate::chat::Queue>,
     outbox: Arc<Mutex<Option<Outbox>>>,
+    pub(super) lan: Option<Arc<crate::lan::Gate>>,
 }
 
 impl Peer {
@@ -96,7 +97,13 @@ impl Peer {
         let outbox = slot.as_ref().ok_or(SendError::Closed)?;
         let phase = *outbox.phase.borrow();
         match phase {
-            Phase::WaitingJoin(until) if Instant::now() < until => {
+            Phase::WaitingJoin(until)
+                if Instant::now() < until
+                    && self
+                        .lan
+                        .as_ref()
+                        .is_none_or(|g| g.can_commit(self.context.connection_id)) =>
+            {
                 outbox.phase.send_replace(Phase::Joined);
                 Ok(())
             }
@@ -107,6 +114,26 @@ impl Peer {
 
     /// Atomic with respect to fatal replies and close. Success means queued only.
     pub fn send(&self, command_id: Option<Uuid>, body: Body) -> Result<(), SendError> {
+        if let Some(gate) = &self.lan {
+            match &body {
+                Body::JoinRoomResult(result)
+                    if matches!(result.status, protocol::Status::Applied) =>
+                {
+                    if !gate.joined(self.context.connection_id, command_id, result) {
+                        // A committed seat without a matching reservation cannot be published.
+                        gate.fail();
+                        self.close();
+                        return Err(SendError::Closed);
+                    }
+                }
+                Body::JoinRoomResult(_) | Body::ProtocolError { .. }
+                    if !gate.seated(self.context.connection_id) =>
+                {
+                    return self.send_and_finish(command_id, body);
+                }
+                _ => {}
+            }
+        }
         let fatal = matches!(body, Body::ProtocolError { fatal: true, .. });
         self.enqueue(Outgoing::Game(command_id, body), fatal)
     }
@@ -155,6 +182,7 @@ pub(super) fn observe(number: u64, stage: &'static str) {
 pub(super) struct Sessions {
     pub handler: Arc<dyn Handler>,
     pub stopping: watch::Receiver<bool>,
+    pub lan: Option<Arc<crate::lan::Gate>>,
 }
 
 struct Session {
@@ -165,6 +193,9 @@ struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.peer.close();
+        if let Some(gate) = &self.peer.lan {
+            gate.disconnect(self.peer.context.connection_id);
+        }
         self.handler.disconnected(self.peer.context);
         println!("session={} event=disconnected", self.number);
     }
@@ -212,6 +243,9 @@ impl Session {
     fn dispatch(&self, req: Request, waiting_hello: bool, join_limit: Duration) -> Result<()> {
         let id = req.id();
         let ctx = self.peer.context;
+        if let Some(gate) = &self.peer.lan {
+            gate.authorize(ctx.connection_id, &req, waiting_hello)?;
+        }
         let body = match req {
             Request::Game(c) if matches!(c.action, Action::Hello { .. }) => {
                 if !waiting_hello {
@@ -295,17 +329,26 @@ impl Session {
                     Ok(req) => (Some(req.id()), "passed"),
                     Err(fault) => (fault.id, fault.code),
                 };
-                println!(
-                    "event=decode connection_id={} command_id={} result={result}",
-                    self.peer.context.connection_id,
-                    id.map_or_else(|| "null".into(), |id| id.to_string())
-                );
+                if self.peer.lan.is_none() {
+                    println!(
+                        "event=decode connection_id={} command_id={} result={result}",
+                        self.peer.context.connection_id,
+                        id.map_or_else(|| "null".into(), |id| id.to_string())
+                    );
+                }
                 match decoded {
                     Ok(req) => {
                         errors = 0;
                         self.dispatch(req, matches!(current, Phase::WaitingHello(_)), join_limit)?;
                     }
                     Err(fault) => {
+                        ensure!(
+                            self.peer
+                                .lan
+                                .as_ref()
+                                .is_none_or(|g| g.seated(self.peer.context.connection_id)),
+                            "invalid admission"
+                        );
                         errors += 1;
                         self.peer.send(fault.id, decode_error(&fault, errors))?;
                     }
@@ -467,6 +510,7 @@ pub(crate) fn run(
     let peer = Peer {
         context,
         chat: None,
+        lan: sessions.lan.clone(),
         outbox: Arc::new(Mutex::new(Some(Outbox { output, phase }))),
     };
     let live = Session {
@@ -477,10 +521,23 @@ pub(crate) fn run(
     async move {
         let (tx, mut rx) = timeout_at(deadline, conn.accept_bi()).await??;
         ensure!(!rx.quic_stream().is_0rtt(), "early stream");
-        println!(
-            "session={session} event=stream early=false connection_id={}",
-            context.connection_id
-        );
+        let admission = if let Some(gate) = &live.peer.lan {
+            Some(timeout_at(deadline, gate.redeem(&mut rx, context.connection_id)).await??)
+        } else {
+            println!(
+                "session={session} event=stream early=false connection_id={}",
+                context.connection_id
+            );
+            None
+        };
+        let revoked = async {
+            if let Some(committed) = admission
+                && committed.await.is_err()
+            {
+                bail!("reservation ended");
+            }
+            std::future::pending::<Result<()>>().await
+        };
         let (send, input) = mpsc::channel(frame::INPUT);
         // Retain rx until the writer has acknowledged FIN. Dropping it while
         // draining a fatal reply sends STOP_SENDING too early for Firefox.
@@ -509,6 +566,7 @@ pub(crate) fn run(
         if chat {
             return tokio::select! {
                 result = exchange => result,
+                result = revoked => result,
                 result = crate::chat::listen(&conn, &live.peer, live.handler.as_ref()) => result,
             };
         }
