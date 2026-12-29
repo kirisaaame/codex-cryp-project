@@ -230,7 +230,8 @@ async fn bound_on(
 ) -> u32 {
     service.chat(alpha, stream, ChatInput::Open);
     settle(service, alpha, alpha_rx, room).await;
-    assert!(alpha.take_chat().is_empty(), "单侧申请不产生任何帧");
+    let pending = alpha.take_chat();
+    assert!(pending.is_empty(), "单侧申请不产生任何帧: {pending:?}");
     service.chat(beta, stream, ChatInput::Open);
     settle(service, beta, beta_rx, room).await;
     let frames = alpha.take_chat();
@@ -1128,6 +1129,117 @@ async fn chat_cross_room_isolation_and_unjoined() {
     assert_eq!(metrics.bindings, 4);
     assert_eq!(metrics.chat_bindings, 1);
     assert_eq!(metrics.chat_active, 1, "只有第一房间有会话");
+}
+
+/// `chat_active` 数的是“房间”，不是会话或流：两房各有一个绑定会话时为 2，
+/// 逐房收尾后递减到 0；不同房间的代次互不影响，各自都从第 1 代开始。
+/// 浏览器读不到该进程内指标，双房对冲由房间层单独核对。
+#[tokio::test]
+async fn chat_active_counts_rooms_not_generations() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (first, mut first_rx, first_peer, mut first_peer_rx, room) = seated(&service).await;
+
+    // 房间二：大厅新建、双方就绪后开战。
+    let (second, mut second_rx) = mock();
+    let created = join(
+        &service,
+        &second,
+        &mut second_rx,
+        Uuid::new_v4(),
+        None,
+        "丙",
+    )
+    .await;
+    let other = room_of(&created);
+    assert_ne!(room, other);
+    let (second_peer, mut second_peer_rx) = mock();
+    join(
+        &service,
+        &second_peer,
+        &mut second_peer_rx,
+        Uuid::new_v4(),
+        Some(other),
+        "丁",
+    )
+    .await;
+    ready(&service, &second, &mut second_rx, other, true).await;
+    ready(&service, &second_peer, &mut second_peer_rx, other, true).await;
+    let started = start(&service, &second, &mut second_rx, other).await;
+    assert_eq!(status(&started), "applied");
+
+    let first_gen = bound(
+        &service,
+        &first,
+        &mut first_rx,
+        &first_peer,
+        &mut first_peer_rx,
+        room,
+    )
+    .await;
+    let second_gen = bound(
+        &service,
+        &second,
+        &mut second_rx,
+        &second_peer,
+        &mut second_peer_rx,
+        other,
+    )
+    .await;
+    assert_eq!((first_gen, second_gen), (1, 1), "两个房间各自从第 1 代开始");
+    assert_eq!(service.metrics().chat_active, 2, "两房各有绑定会话");
+
+    // 只关房间一：计数减一，另一房不受影响。
+    service.chat(
+        &first,
+        1,
+        ChatInput::Close {
+            generation: first_gen,
+            reason: ChatReason::Ended,
+        },
+    );
+    settle(&service, &first, &mut first_rx, room).await;
+    let ended = vec![ChatOutbound::Close {
+        generation: first_gen,
+        reason: ChatReason::Ended,
+    }];
+    assert_eq!(first.take_chat(), ended, "发起方收到一次关闭");
+    assert_eq!(first_peer.take_chat(), ended, "对端收到一次关闭");
+    assert_eq!(service.metrics().chat_active, 1, "房间二仍在会话");
+
+    // 房间一再次绑定：同房代次递增到 2，计数回到 2。
+    let again = bound(
+        &service,
+        &first,
+        &mut first_rx,
+        &first_peer,
+        &mut first_peer_rx,
+        room,
+    )
+    .await;
+    assert_eq!(again, 2, "同房代次递增");
+    assert_eq!(service.metrics().chat_active, 2);
+
+    // 关房间二后只剩房间一；房间一收尾才归零。
+    service.chat(
+        &second,
+        1,
+        ChatInput::Close {
+            generation: second_gen,
+            reason: ChatReason::Ended,
+        },
+    );
+    settle(&service, &second, &mut second_rx, other).await;
+    assert_eq!(service.metrics().chat_active, 1, "只剩房间一");
+    service.chat(
+        &first,
+        1,
+        ChatInput::Close {
+            generation: again,
+            reason: ChatReason::Ended,
+        },
+    );
+    settle(&service, &first, &mut first_rx, room).await;
+    assert_eq!(service.metrics().chat_active, 0, "两房都收尾后归零");
 }
 
 #[tokio::test]
