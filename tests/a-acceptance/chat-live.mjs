@@ -1,13 +1,14 @@
-// A's two-context check for a checkout containing BOTH the room and transport wiring.
+// A's live checks for a checkout containing both room and transport wiring.
 // Only counts and fixed stage names may leave this process. No browser traces.
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const [checkout, ...flags] = process.argv.slice(2);
-if (!checkout || checkout.startsWith('--') || flags.some(f => !['--abort', '--relay'].includes(f)) ||
+const rooms = flags.length === 1 && flags[0] === '--rooms';
+if (!checkout || checkout.startsWith('--') || (!rooms && flags.some(f => !['--abort', '--relay'].includes(f))) ||
     new Set(flags).size !== flags.length) {
-  throw new Error('Usage: node tests/a-acceptance/chat-live.mjs <checkout> [--relay] [--abort]');
+  throw new Error('Usage: node tests/a-acceptance/chat-live.mjs <checkout> [--rooms | --relay [--abort] | --abort]');
 }
 const abort = flags.includes('--abort'), relay = flags.includes('--relay');
 // With receipt feedback, send past 16 total records per direction in legal bursts.
@@ -217,8 +218,7 @@ async function connect({ relay, perSide }) {
 
 let stage = 'room', room, observations;
 function requireThat(ok) { if (!ok) throw new Error('check failed'); }
-try {
-  room = await startRoom(process.cwd());
+async function checkLive() {
   await withFirefox(async browser => {
     stage = 'open contexts';
     const pages = await Promise.all([1,2].map(async () => {
@@ -327,6 +327,26 @@ try {
   if (abort && observations.closure.peer !== 'close') {
     stage = 'no matching peer close frame within 8s';
     requireThat(false);
+  }
+}
+
+try {
+  room = await startRoom(process.cwd());
+  if (rooms) {
+    stage = 'four endpoints';
+    const { observePair, verifyPair } = await import('./chat-pair.mjs');
+    const { checkRooms, checkReclaimed } = await local('tests/b19/two-rooms.mjs');
+    let peers;
+    await withFirefox(async browser => { peers = await observePair(browser, origin, checkRooms); });
+    stage = 'two-room shutdown';
+    const { lines } = await room.stop();
+    room = undefined;
+    stage = 'two-room counts';
+    const summary = verifyPair(peers, lines);
+    checkReclaimed(lines);
+    console.log(JSON.stringify(summary));
+  } else {
+    await checkLive();
   }
 } catch {
   console.error('Chat verification failed at ' + stage);

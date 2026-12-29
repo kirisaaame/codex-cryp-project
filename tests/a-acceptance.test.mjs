@@ -7,6 +7,7 @@ import { rules, secondary } from './a-acceptance/cases.mjs';
 import { template, check } from './a-acceptance/check.mjs';
 import { assessAiStop, assessEmptyStop, shutdownFailure } from './a-acceptance/ai-shutdown.mjs';
 import { project } from './a-acceptance/trace.mjs';
+import { verifyPair } from './a-acceptance/chat-pair.mjs';
 
 const commit = 'a'.repeat(40);
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -201,4 +202,67 @@ test('S7 probe reports the launcher alias even before the first room line, witho
     assert.equal(shutdownFailure({ ...timeout, name: 'private', message }), 'probe error');
   }
   assert.equal(shutdownFailure({ message: timeout.message }), 'probe error');
+});
+
+function chatRound() {
+  const peers = [0, 1, 2, 3].map(i => (i < 2 ? [1, 2] : [1]).map(generation => {
+    const row = { generation, relay: [], received: [], terminated: 1 };
+    for (let seq = 1; seq <= (i < 2 ? 2 : 3); seq++) {
+      for (const status of ['queued', 'written']) {
+        row.relay.push([generation, i % 2 ? 'r2i' : 'i2r', seq, status]);
+      }
+      row.received.push([generation, i % 2 ? 'i2r' : 'r2i', seq]);
+    }
+    return row;
+  }));
+  const lines = [
+    'event=chat_bound generation=1', 'event=chat_bound generation=1',
+    'event=chat_forwarded records=8', 'event=chat_written records=8',
+    'event=chat_closed generation=1 cause=ENDED',
+    'event=chat_forwarded records=2', 'event=chat_written records=2',
+    'event=chat_bound generation=2',
+    'event=chat_forwarded records=4', 'event=chat_written records=4',
+    'event=chat_closed generation=1 cause=ENDED', 'event=chat_closed generation=2 cause=ENDED',
+    'event=room_cleaned cause=left', 'event=room_cleaned cause=left',
+    'event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0',
+  ];
+  return { peers, lines };
+}
+
+test('two rooms share generation 1 and 14 records need 28 relay frames', () => {
+  const { peers, lines } = chatRound();
+  assert.deepEqual(verifyPair(peers, lines), {
+    bound: [1, 1, 2], closed: [1, 1, 2], queued: 14, written: 14,
+    relayFrames: 28, received: 14, terminated: 6,
+  });
+});
+
+test('equal totals cannot mask a stale, duplicate, misdirected or misplaced receipt', () => {
+  for (const bad of [[1, 'i2r', 1, 'written'], [2, 'i2r', 1, 'queued'],
+    [2, 'r2i', 1, 'written'], [2, 'i2r', 2, 'written']]) {
+    const { peers, lines } = chatRound();
+    peers[0][1].relay[1] = bad;
+    assert.throws(() => verifyPair(peers, lines));
+  }
+});
+
+test('a record delivered to the wrong room or an unfinished Worker fails the round', () => {
+  const { peers, lines } = chatRound();
+  peers[0][0].received.push(peers[2][0].received.pop());
+  assert.throws(() => verifyPair(peers, lines));
+  const fresh = chatRound();
+  fresh.peers[1][1].terminated = 0;
+  assert.throws(() => verifyPair(fresh.peers, fresh.lines));
+});
+
+test('room counts must match one run and both cleanups precede shutdown', () => {
+  const { peers, lines } = chatRound();
+  for (const invalid of [
+    lines.concat(lines),
+    lines.map(l => l.replace('written records=8', 'written records=7')),
+    lines.map(l => l.replace('closed generation=2', 'closed generation=1')),
+    lines.map(l => l.replace('shutdown rooms=0', 'shutdown rooms=2')),
+    [...lines.slice(0, -2), lines.at(-1), lines.at(-2)],
+    lines.slice(0, -1),
+  ]) assert.throws(() => verifyPair(peers, invalid));
 });
