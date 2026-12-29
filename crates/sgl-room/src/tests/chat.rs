@@ -1715,3 +1715,103 @@ fn chat_direct_written_ignores_stale_and_mismatched() {
         "只有匹配队首的记录写完整才回报 written"
     );
 }
+
+/// 控制帧同样受回压：写满时留在座位队列，可写后补投恰好一次。
+#[test]
+fn chat_direct_receipts_survive_backpressure() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    let queued_receipt = ChatOutbound::Relay {
+        generation,
+        direction: Direction::I2r,
+        seq: 1,
+        status: RelayStatus::Queued,
+    };
+    let mut delivered = Vec::new();
+    chat.submit(
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 1),
+        now,
+        &mut |_, frame| {
+            if frame == queued_receipt {
+                return ChatSend::Full;
+            }
+            delivered.push(frame);
+            ChatSend::Queued
+        },
+    );
+    assert_eq!(count_forward(&delivered), 1, "回执写不出去不影响转发");
+    assert!(!delivered.contains(&queued_receipt), "写满的回执留在队列");
+
+    let mut retried = Vec::new();
+    chat.resume(&mut |_, frame| {
+        retried.push(frame);
+        ChatSend::Queued
+    });
+    chat.resume(&mut |_, frame| {
+        retried.push(frame);
+        ChatSend::Queued
+    });
+    assert_eq!(retried, vec![queued_receipt.clone()], "回执只补投一次");
+
+    let written_receipt = ChatOutbound::Relay {
+        generation,
+        direction: Direction::I2r,
+        seq: 1,
+        status: RelayStatus::Written,
+    };
+    chat.written(
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+        &mut |_, frame| {
+            assert_eq!(frame, written_receipt);
+            ChatSend::Full
+        },
+    );
+    let mut written = Vec::new();
+    chat.resume(&mut |_, frame| {
+        written.push(frame);
+        ChatSend::Queued
+    });
+    chat.resume(&mut |_, frame| {
+        written.push(frame);
+        ChatSend::Queued
+    });
+    assert_eq!(written, vec![written_receipt], "写完回执也只补投一次");
+}
+
+/// 旧流封口（`Closed`）时该帧丢弃，可写事件不重投。
+#[test]
+fn chat_direct_closed_drops_frame_without_replay() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    let mut delivered = Vec::new();
+    chat.submit(
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 1),
+        now,
+        &mut |_, frame| {
+            if matches!(frame, ChatOutbound::Forward(_)) {
+                return ChatSend::Closed;
+            }
+            delivered.push(frame);
+            ChatSend::Queued
+        },
+    );
+    assert_eq!(count_forward(&delivered), 0, "封口的流不再重试转发");
+    assert!(chat.active(), "单帧写出失败不结束会话");
+
+    let mut retried = Vec::new();
+    chat.resume(&mut |_, frame| {
+        retried.push(frame);
+        ChatSend::Queued
+    });
+    chat.resume(&mut |_, frame| {
+        retried.push(frame);
+        ChatSend::Queued
+    });
+    assert_eq!(count_forward(&retried), 0, "`Closed` 之后不得重投");
+}
