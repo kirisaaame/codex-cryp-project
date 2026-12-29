@@ -628,11 +628,10 @@ impl Actor {
             });
             return;
         };
-        let stale = room.chat_streams[role.index()].is_some_and(|bound| stream < bound);
-        if stale && matches!(input, ChatInput::Cancel) {
-            // 只丢旧流上的取消：`Cancel` 自身不带代次，放行会撤掉新流刚提交的申请
-            // （active 从 1 掉到 0）。其余旧流帧照旧交状态机，按代次回 `STALE`
-            // 或静默丢弃，句柄、流编号与计数都不动。
+        if room.chat_streams[role.index()].is_some_and(|bound| stream < bound) {
+            // 旧流上的迟到帧整帧丢弃：`Cancel` 自身不带代次，放行旧流的取消会撤掉
+            // 新流刚提交的申请（active 从 1 掉到 0）；旧流的握手与关闭同样不能按旧
+            // 句柄生效。句柄、流编号与计数都不动。
             self.rooms.insert(room_id, room);
             return;
         }
@@ -647,11 +646,8 @@ impl Actor {
             } = &mut room;
             // 只认当次协作流句柄：入站帧带来的 Peer 就是本次流的写句柄。
             // 流编号与句柄一起记：同一连接的新流编号更大，旧流的关闭通知随即失效。
-            // 旧流上的迟到帧不改绑定，否则随后的旧流关闭通知会再次匹配并重复收尾。
-            if !stale {
-                chat_sinks[role.index()] = Some(sink.clone());
-                chat_streams[role.index()] = Some(stream);
-            }
+            chat_sinks[role.index()] = Some(sink.clone());
+            chat_streams[role.index()] = Some(stream);
             let mut write = chat_writer(state, sinks, chat_sinks);
             chat.submit(state, role, input, Instant::now(), &mut write)
         };
