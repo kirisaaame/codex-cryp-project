@@ -1260,6 +1260,126 @@ async fn chat_writable_retries_stalled_queue() {
     assert_eq!(after.chat_frames, before.chat_frames);
 }
 
+/// 聊天写不出去时游戏出牌照常裁决：可写后一次回调排空，回执每条恰好一次。
+#[tokio::test]
+async fn chat_play_applies_while_writes_stall() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
+    let revision =
+        payload(&sync(&service, &alpha, &mut alpha_rx, room).await)["snapshot"]["revision"]
+            .as_u64()
+            .expect("协作流绑定不改版本");
+    let before = service.metrics();
+
+    // 对端第二条流写不出去：两帧留在房间队首，只回 queued。
+    beta.chat_down.store(true, Ordering::Relaxed);
+    for seq in 1..=2u32 {
+        service.chat(
+            &alpha,
+            ChatInput::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+                data: DATA.to_string(),
+            },
+        );
+    }
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert_eq!(count_forward(&alpha.take_chat()), 0, "写不出去不产生转发");
+    assert!(beta.take_chat().is_empty());
+
+    // 同时出牌：裁决与版本照常推进，不等聊天队列。
+    let play_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(
+            play_id,
+            Some(room),
+            Some(Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").expect("固定战斗")),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0")
+                    .expect("固定手牌"),
+                target: Target {
+                    kind: "enemy".to_string(),
+                    entity_id: Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec")
+                        .expect("固定敌人"),
+                },
+            },
+        ),
+    );
+    let played = reply(&mut alpha_rx, play_id).await;
+    assert_eq!(status(&played), "applied", "聊天阻塞不影响出牌: {played}");
+    assert_eq!(
+        payload(&played)["snapshot"]["revision"].as_u64(),
+        Some(revision + 1),
+        "出牌仍然只推进一个版本"
+    );
+    let _ = push(&mut beta_rx, "card_played").await;
+    let stalled = service.metrics();
+    assert_eq!(stalled.decided, before.decided + 1, "出牌照常裁决一次");
+    assert_eq!(stalled.chat_frames, before.chat_frames, "聊天不占转发计数");
+
+    // 恢复可写：一次回调连续交付两帧，回执仍等写完通知。
+    beta.chat_down.store(false, Ordering::Relaxed);
+    service.chat_writable(beta.id);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(
+        beta.take_chat(),
+        (1..=2u32)
+            .map(|seq| ChatOutbound::Forward(ChatForward::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+                data: DATA.to_string(),
+            }))
+            .collect::<Vec<_>>(),
+        "恢复可写后按序排空"
+    );
+    assert!(alpha.take_chat().is_empty(), "交给写队列不等于写完");
+
+    for seq in 1..=2u32 {
+        service.chat_written(
+            beta.id,
+            ChatWritten::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+            },
+        );
+        settle(&service, &beta, &mut beta_rx, room).await;
+    }
+    assert_eq!(
+        alpha.take_chat(),
+        (1..=2u32)
+            .map(|seq| ChatOutbound::Relay {
+                generation,
+                direction: Direction::I2r,
+                seq,
+                status: RelayStatus::Written,
+            })
+            .collect::<Vec<_>>(),
+        "每条记录只回一次 written"
+    );
+    assert_eq!(service.metrics().chat_frames, before.chat_frames + 2);
+    assert_eq!(
+        service.metrics().decided,
+        before.decided + 1,
+        "聊天收尾不进裁决"
+    );
+}
+
 /// A 的九项复验之一（资格）：实验开局的两端都只能拿到 `NOT_ELIGIBLE`。
 #[tokio::test]
 async fn chat_rejects_experiment_rooms() {
