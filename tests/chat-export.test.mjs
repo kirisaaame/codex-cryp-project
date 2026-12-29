@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExport } from '../web/visualization/export.mjs';
+import { buildExport, serializeExport } from '../web/visualization/export.mjs';
 
 const ROOM = '11111111-1111-4111-8111-111111111111';
 const BATTLE = '22222222-2222-4222-8222-222222222222';
@@ -45,6 +45,22 @@ const chatEvents = [
   { alias: 'C1', node: 'relay', source: 'server', result: 'written', direction: 'i2r', seq: 2 },
   { alias: 'C1', node: 'block', source: 'sender', result: 'LIMIT' },
 ];
+
+test('room-code serialization clears room IDs at all depths without changing live or replay data', () => {
+  const input = fixture();
+  input.connection.events[1].room_id = ROOM;
+  const original = structuredClone(input);
+  const data = buildExport(input);
+  const ordinary = JSON.stringify(data, null, 2);
+  const body = serializeExport(data, true);
+  const output = JSON.parse(body);
+  assert.equal(body.includes(ROOM), false);
+  assert.equal(output.room_id, null);
+  assert.equal(output.connection.events[1].room_id, null);
+  assert.deepEqual(output.traces[0].events, original.traces[0].events.map(e => ({ ...e, room_id: null })));
+  assert.deepEqual(input, original);
+  assert.equal(serializeExport(data, false), ordinary);
+});
 
 test('single-stream export keeps its original shape and identifiers', () => {
   const data = buildExport({ ...fixture(), chatEvents: [] });
@@ -113,7 +129,8 @@ test('chat-enabled export remains anonymized before chat, during chat, after clo
     assert.equal(data.certificate_result.code, 'ERR_TLS_CERT_ALTNAME_INVALID', `${state}: certificate`);
     assert.equal('run_id' in data.certificate_result, false, `${state}: certificate run_id`);
     assert.equal(data.chat_events.length, Math.min(events.length, 3), `${state}: chat_events`);
-    const body = JSON.stringify(data);
+    const body = serializeExport(data);
+    assert.equal(serializeExport(data, true), body, `${state}: room code preserves chat anonymization`);
     for (const raw of [ROOM, BATTLE, ME, PEER, RUN, TRACE, COMMAND, ATTEMPT, EVENT, 'drop-me', 'certificate_fingerprint256']) {
       assert.equal(body.includes(raw), false, `${state}: leaked ${raw}`);
     }

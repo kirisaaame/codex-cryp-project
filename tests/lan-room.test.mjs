@@ -19,6 +19,10 @@ test('room code locates only a private same-subnet endpoint and is unique per ho
     assert.throws(() => decodeRoom(bad, [lan]), /INVALID_CODE/);
   }
   assert.throws(() => decodeRoom(code, [{ ...lan, address: '192.168.7.5' }]), /NOT_LOCAL/);
+  const overlap = { ...lan, address: other };
+  for (const choices of [[lan, overlap], [overlap, lan]]) {
+    assert.throws(() => decodeRoom(code, choices), /AMBIGUOUS_NETWORK/);
+  }
   assert.throws(() => decodeRoom(encodeRoom('127.0.0.1', 3443), [lan]), /NOT_LOCAL/);
 });
 

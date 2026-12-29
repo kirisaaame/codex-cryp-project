@@ -3,7 +3,7 @@ import { settings } from '/settings.mjs';
 import { topics, observation } from './lessons.mjs';
 import { connectionSnapshot, currentConnectionTraceId } from './connection.mjs';
 import { playbackState, togglePlaybackPaused, replayPlayback, resetPlayback } from './playback.mjs';
-import { buildExport } from './export.mjs';
+import { buildExport, serializeExport } from './export.mjs';
 
 const state = { trace: null, traces: [], animationStep: -1, selected: null };
 // Client metadata keyed by command_id. The session owns the transport-level trace
@@ -294,7 +294,8 @@ export function exportEvents({ scenario, snapshot, sceneResult }, transport, cha
     scenario, snapshot, sceneResult, transport,
     traces: state.traces, connection: connectionSnapshot(), chatEvents, chatEnabled,
   });
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const body = serializeExport(data, Boolean(window.sglRoom?.code));
+  const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = `sgl-events-${Date.now()}.json`;

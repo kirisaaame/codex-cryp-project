@@ -89,6 +89,12 @@ function sanitizeCertificateResult(result) {
   return out;
 }
 
+// Redact the serialized copy only. Single-stream traces share objects with replay.
+export function serializeExport(data, roomCodeMode = false) {
+  const redact = (key, value) => key === 'room_id' ? null : value;
+  return JSON.stringify(data, roomCodeMode ? redact : null, 2);
+}
+
 export function buildExport({ scenario, snapshot, sceneResult, transport, traces, connection, chatEvents = [], chatEnabled = false }) {
   const sanitizedChat = sanitizeChatEvents(chatEvents);
   // Keep the selected entry mode as the primary signal: chat_events is empty

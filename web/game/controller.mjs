@@ -307,16 +307,15 @@ export function initGame() {
           notice(code ? '已复制房间码。' : '已复制完整房间 ID。', 'success'); break;
         }
         case 'invite-peer': {
-          const url = new URL('/', location.origin);
-          url.searchParams.set('room', state.snapshot.room_id);
+          const code = state.lan && window.sglRoom?.code;
+          const invitation = code || new URL('/?room=' + encodeURIComponent(state.snapshot.room_id), location.origin).href;
           if (state.lan) {
-            const code = window.sglRoom?.code;
-            $('#lan-invite').value = code || url.href;
+            $('#lan-invite').value = invitation;
             $('#lan-copy').textContent = code ? '复制房间码' : '复制链接';
             $('#lan-dialog').showModal();
             $('#lan-invite').select();
           } else {
-            window.open(url.href, '_blank', 'noopener');
+            window.open(invitation, '_blank', 'noopener');
             notice('已打开第二个窗口，也可以复制房间 ID 邀请玩家。');
           }
           break;

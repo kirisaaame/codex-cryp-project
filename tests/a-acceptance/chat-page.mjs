@@ -14,6 +14,8 @@ if (!checkout || !records.has(mode) || rest.length) {
 }
 process.chdir(resolve(checkout));
 const local = path => import(pathToFileURL(resolve(path)));
+// Playwright resolves the browser cache when @playwright/test is first loaded.
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
 const { expect } = createRequire(resolve('package.json'))('@playwright/test');
 const { startRoom } = await local('tests/s6/room-process.mjs');
 const { withFirefox } = await local('prototypes/quic-echo/firefox.mjs');
@@ -45,17 +47,20 @@ async function send(sender, peer, text) {
   await expect(messages.last().locator('p')).toHaveText(text);
 }
 
-async function checkExport(host, both, views, code, afterClose = false) {
+async function readExport(host) {
   stage = 'export';
   const [file] = await Promise.all([host.waitForEvent('download'), click(host, 'export-events')]);
-  let data;
   try {
     const chunks = [];
     for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } finally {
     await file.delete();
   }
+}
+
+async function checkExport(host, both, views, code, afterClose = false) {
+  const data = await readExport(host);
   const sensitive = ['中文合成测试', '双端联调', '队友收到', '联调标签', 'a'.repeat(512), code];
   const ids = [views[0].room_id, views[0].battle_id, ...views.map(v => v.viewer_player_id)]
     .filter(v => typeof v === 'string' && v.length > 0);
@@ -70,6 +75,13 @@ async function checkExport(host, both, views, code, afterClose = false) {
     check(events > 0, 'missing-chat-events');
   }
   check(data.room_id !== views[0].room_id, 'export-room-id');
+  if (mode === 'closed') {
+    check(data.privacy === 'anonymized_for_chat_export' && data.room_id === null &&
+      data.experiment_run_id === null, 'export-chat-mode');
+    check(data.traces.some(t => t.events.some(e => e.source === 'server_runtime')), 'export-server-events');
+    check(!/"(?:room_id|battle_id|player_id|command_id|trace_id|event_id|attempt_id|connection_trace_id)":/
+      .test(JSON.stringify([data.traces, data.connection, data.certificate_result])), 'export-nested-ids');
+  }
   check(!ids.some(id => body.includes(JSON.stringify(id))), 'export-identifiers');
   check(!ids.some(id => chat.includes(JSON.stringify(id))), 'chat-identifiers');
   const normalized = body.replace(/[\s:]/g, '').toLowerCase();
@@ -178,6 +190,10 @@ async function exercise(browser) {
   if (mode === 'default') {
     await play();
     assert.ok(noise.every(files => files.size === 0));
+    const data = await readExport(host);
+    check(data.room_id === views[0].room_id && !('privacy' in data), 'single-export-room');
+    check(data.traces.some(t => t.events.some(e => e.source === 'server_runtime' &&
+      e.room_id === views[0].room_id)), 'single-export-events');
     return;
   }
   const pair = async () => {
@@ -276,6 +292,7 @@ async function exercise(browser) {
     }
   }
   await play();
+  if (mode === 'closed') await checkExport(host, both, views, a);
   stage = 'close';
   await both(p => expect(p.locator('#chat-trace-mount .chat-flow-node')).toHaveCount(9));
   await click(host, 'chat-close');
