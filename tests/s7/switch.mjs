@@ -18,6 +18,9 @@ const lifecycle = async alias => JSON.parse(await readFile('artifacts/b17/' + al
 const summary = [];
 async function verify(run) {
   const result = await run.closed;
+  const timing = result.readiness;
+  check(timing.outcome === 'ready' && timing.last === 'ready' && timing.elapsed_ms <= timing.limit_ms &&
+    Number.isInteger(timing.popen_ms) && Number.isInteger(timing.first_line_ms), 'startup measurements');
   const names = result.timeline.map(r => r.stage);
   check(result.expected && !result.supervisorError && result.exit === 0 && !result.forced &&
     ['spawn', 'room_ready', 'ready', 'published', 'stop_requested', 'stdin_end', 'stopped', 'supervisor_exit',
@@ -26,8 +29,7 @@ async function verify(run) {
   assert.deepEqual(result, await lifecycle(run.alias));
   roomShutdown(runs.get(run.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
   await released(run);
-  summary.push({ alias: run.alias, ready_ms: result.timeline.find(t => t.stage === 'ready').ms,
-    stop_ms: result.elapsed_ms });
+  summary.push({ alias: run.alias, ...timing, stop_ms: result.elapsed_ms });
 }
 
 try {
@@ -50,7 +52,9 @@ try {
   roomShutdown(runs.get(cancelled.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
   await released(cancelled);
   console.log(safe({ cold: summary[0].alias, switched: summary.length - 1, cancelled: cancelled.alias,
-    max_ready_ms: Math.max(...summary.map(s => s.ready_ms)), max_stop_ms: Math.max(...summary.map(s => s.stop_ms)) }));
+    max_ready_ms: Math.max(...summary.map(s => s.elapsed_ms)), max_stop_ms: Math.max(...summary.map(s => s.stop_ms)),
+    max_popen_ms: Math.max(...summary.map(s => s.popen_ms)),
+    max_first_line_ms: Math.max(...summary.map(s => s.first_line_ms)) }));
 } catch (e) {
   console.error('Switch failed', e.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? [...runs.keys()].at(-1), e.name);
   process.exitCode = 1;

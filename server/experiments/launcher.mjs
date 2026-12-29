@@ -12,6 +12,7 @@ import { labDirectory } from '../security/quic-certs.mjs';
 import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { checkLoopback, launcherQueue } from '../../prototypes/quic-echo/isolation.mjs';
 import { business, roomGate } from './gate.mjs';
+import { readiness } from './readiness.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const helper = join(root, 'tests/s6/ctrl_c.py');
@@ -74,7 +75,7 @@ async function execute(config, signal, publish, seen, observe) {
   // message, an abort reason, a PID, or temporary paths.
   const mark = stage => report.timeline.push({ stage, ms: Math.ceil(performance.now() - epoch) });
   mark('prepare');
-  let page, child, exit, published = false, requested = false;
+  let page, child, exit, ready, published = false, requested = false;
   const cancel = Promise.withResolvers();
   const abort = () => {
     mark(published ? 'stop_requested' : 'startup_cancelled');
@@ -94,14 +95,22 @@ async function execute(config, signal, publish, seen, observe) {
     mark('https_bound');
     report.tcpPort = page.port;
     const gate = roomGate(config, page.port, fingerprint, seen);
-    const ready = Promise.withResolvers();
     const env = { ...process.env, SGL_QUIC_ISOLATION: [page.port, run_id, scenario, fixture].join(',') };
     delete env.SSLKEYLOGFILE;
     signal.throwIfAborted();
     mark('spawn');
-    child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-u', helper, ...args],
+    ready = readiness(mark);
+    report.readiness = ready.report;
+    // The supervisor uses only the standard library. Don't load site hooks
+    // or user-installed packages in the startup path.
+    child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-S', '-u', helper, ...args],
       { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     createInterface({ input: child.stderr }).on('line', line => {
+      const metric = /^supervisor=(popen_ms|first_line_ms) (\d{1,9})$/.exec(line);
+      if (metric) {
+        report.readiness[metric[1]] = Number(metric[2]);
+        return;
+      }
       const tag = /^supervisor=(interrupt_failed|stop_timeout|sent_interrupt|child_exit)$/.exec(line)?.[1];
       if (tag) mark(tag);
       else if (!report.supervisorError) report.supervisorError = true;
@@ -110,44 +119,38 @@ async function execute(config, signal, publish, seen, observe) {
       mark(sig ? 'supervisor_signal' : 'supervisor_exit');
       resolve(code);
     }));
-    exit.then(() => ready.reject(new Error('隔离服务就绪前退出')));
-    child.on('error', error => { mark('spawn_error'); ready.reject(error); });
-    child.stdin.on('error', error => { mark('stdin_error'); ready.reject(error); });
+    exit.then(() => ready.fail(new Error('隔离服务就绪前退出')));
+    child.on('error', error => { mark('spawn_error'); ready.fail(error); });
+    child.stdin.on('error', error => { mark('stdin_error'); ready.fail(error); });
     let fault;
     createInterface({ input: child.stdout }).on('line', line => {
       if (line === 'event=stopped') { report.stopped = true; mark('stopped'); }
       if (line === 'event=forced') { report.forced = true; mark('forced'); }
       try {
         observe(alias, line);
+        if (!published && ready.report.outcome !== 'ready' && ready.expired()) return;
         // A typed Rust startup failure is already exiting. Let close deliver
         // its own status. Sending Ctrl+C now could replace exit 1 on Windows.
         if (!published && line.startsWith('event=startup_error ')) {
-          mark(/^event=startup_error reason=(certificate_io|key_mismatch)$/.exec(line)?.[1] ?? 'startup_error');
+          ready.progress(/^event=startup_error reason=(certificate_io|key_mismatch)$/.exec(line)?.[1] ?? 'startup_error');
           fault ??= new Error('隔离启动失败');
           return;
         }
         if (!published) {
           const complete = gate.observe(line);
-          mark(/^event=(room_config|room_init|isolation|room_ready|instance|policy|ready)\b/.exec(line)?.[1] ?? 'room_spawned');
-          if (complete) {
-            report.udpPort = Number(new URL(line.slice('event=ready url='.length)).port);
-            setImmediate(ready.resolve);
-          }
+          if (complete) report.udpPort = Number(new URL(line.slice('event=ready url='.length)).port);
+          ready.progress(/^event=(room_config|room_init|isolation|room_ready|instance|policy|ready)\b/.exec(line)?.[1] ?? 'room_spawned');
         } else if (/^event=(?:room_config|room_init|room_ready|isolation|instance|ready|policy|startup_error)\b/.test(line)) {
           throw new Error('隔离端点重复发布');
         }
       } catch (error) {
         if (!fault) mark(published ? 'runtime_error' : 'gate_error');
         fault ??= error;
+        ready.fail(error);
         cancel.resolve();
       }
     });
-    const timer = setTimeout(() => {
-      mark('ready_timeout');
-      ready.reject(new Error('隔离启动超时'));
-    }, 8000);
-    try { await Promise.race([ready.promise, cancel.promise]); }
-    finally { clearTimeout(timer); }
+    await Promise.race([ready.promise, cancel.promise]);
     signal.throwIfAborted();
     if (fault) throw fault;
     await clear(temp);
@@ -167,8 +170,12 @@ async function execute(config, signal, publish, seen, observe) {
     mark(published ? 'runtime_failed' : 'unpublished');
     // Give callers even a pre-PID failure alias without exposing the raw cause.
     if (signal.aborted && error === signal.reason) throw error;
+    if (ready?.report.outcome === 'timeout') {
+      throw Object.assign(new Error('隔离启动超时 ' + alias), { code: 'ROOM_READY_TIMEOUT' });
+    }
     throw new Error('隔离启动或运行失败 ' + alias, { cause: error });
   } finally {
+    ready?.cancel();
     signal.removeEventListener('abort', abort);
     const start = performance.now();
     // EOF tells the supervisor to signal only its own child and wait for it.

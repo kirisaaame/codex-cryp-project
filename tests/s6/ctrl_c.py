@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 windows = os.name == "nt"
 if windows:
@@ -36,10 +37,15 @@ if windows:
     info.wShowWindow = subprocess.SW_HIDE
     options = dict(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
 binary = "target/debug/sgl-room" + (".exe" if windows else "")
+started = time.monotonic_ns()
 with subprocess.Popen(
     [os.path.abspath(binary), *sys.argv[1:]], **options,
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
 ) as room:
+    spawned = time.monotonic_ns()
+    timing = "SGL_QUIC_ISOLATION" in os.environ
+    if timing:
+        print("supervisor=popen_ms", (spawned - started) // 1000000, file=sys.stderr, flush=True)
     print("room_pid=" + str(room.pid), flush=True)
 
     def watch():
@@ -58,6 +64,10 @@ with subprocess.Popen(
 
     threading.Thread(target=watch, daemon=True).start()
     for line in room.stdout:
+        if timing:
+            print("supervisor=first_line_ms", (time.monotonic_ns() - spawned) // 1000000,
+                  file=sys.stderr, flush=True)
+            timing = False
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
     code = room.wait()
