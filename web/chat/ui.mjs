@@ -1,4 +1,6 @@
 import { icon } from '/ui.mjs';
+import { settings } from '/settings.mjs';
+import { playbackState, subscribePlayback } from '../visualization/playback.mjs';
 import {
   CHAT_MARKS, CHAT_MARK_CODES, CHAT_NODES, CHAT_NODE_IDS, CHAT_TEXT_MAX_BYTES,
   canSendChat, chatErrorText, chatStatus, createChatState, fingerprintDisplay, isBattleIdV4,
@@ -94,10 +96,16 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
 
   let state = { ...createChatState(), available: Boolean(available) };
   let events = [];
+  let visibleEvents = 0;
+  let replaying = false;
+  let replayAccumulator = 0;
   let selectedNode = null;
   let composing = false;
   let collapsed = false;
-  let localError = '';
+  let actionError = '';
+  let actionCode = '';
+  let validationError = '';
+  let draftBlocked = false;
   let sessionEpoch = 0;
   let draftRevision = 0;
   let traceRefs = null;
@@ -131,7 +139,9 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   }
 
   function toast(text) {
-    localError = text;
+    actionError = text;
+    actionCode = '';
+    draftBlocked = false;
     renderError();
   }
 
@@ -142,7 +152,10 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       if (atEpoch !== sessionEpoch) return false;
       if (result === false) return false;
       if (draftAt !== null && draftAt !== draftRevision) return true;
-      localError = '';
+      if (!draftBlocked) {
+        actionError = '';
+        actionCode = '';
+      }
       renderError();
       return true;
     } catch (error) {
@@ -154,17 +167,17 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   }
 
   function currentErrorText() {
-    if (localError) return localError;
+    if (actionError) return actionError;
+    if (validationError) return validationError;
     if (state.error) return chatErrorText(state.error);
     if (state.ended) return '本次聊天已结束，重新开启必须重新核验。';
-    if (!available || state.available === false) return '尚未接入加密库与房间互通，发送保持锁定，不会回退明文。';
+    if (!available || state.available === false) return '当前入口不支持战术通讯或尚未接入加密库，发送保持锁定，不会回退明文。';
     return '';
   }
 
   function renderError() {
-    const text = currentErrorText();
-    refs.error.textContent = text;
-    refs.error.dataset.code = state.error ?? '';
+    refs.error.textContent = currentErrorText();
+    refs.error.dataset.code = actionCode || state.error || '';
   }
 
   function updateCounter() {
@@ -172,14 +185,12 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     const bytes = utf8ByteLength(value);
     refs.counter.textContent = `${bytes} / ${CHAT_TEXT_MAX_BYTES} 字节`;
     refs.counter.classList.toggle('over', bytes > CHAT_TEXT_MAX_BYTES);
-    if (!state.error) {
-      localError = '';
-      if (value) {
-        const check = validateChatText(value);
-        if (!check.ok) localError = bytes > CHAT_TEXT_MAX_BYTES ? '内容超过 512 字节。' : '内容不能为空白或包含无效字符。';
-      }
-      renderError();
+    validationError = '';
+    if (value) {
+      const check = validateChatText(value);
+      if (!check.ok) validationError = bytes > CHAT_TEXT_MAX_BYTES ? '内容超过 512 字节。' : '内容不能为空白或包含无效字符。';
     }
+    renderError();
     refs.send.disabled = !isUnlocked() || !validateChatText(value).ok;
   }
 
@@ -215,14 +226,17 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   function renderState() {
     const status = chatStatus(state);
     const usable = Boolean(available && state.available !== false);
-    refs.status.textContent = STATUS_LABEL[status] ?? '尚未开启';
-    refs.status.dataset.tone = status === 'unlocked' ? 'ready' : status === 'closed' && state.error ? 'error' : status;
+    const waitingPeer = Boolean(usable && state.pending && !state.generation && !state.ended && !state.error);
+    refs.status.textContent = waitingPeer ? '等待队友同意' : STATUS_LABEL[status] ?? '尚未开启';
+    refs.status.dataset.tone = waitingPeer ? 'pending'
+      : status === 'unlocked' ? 'ready' : status === 'closed' && state.error ? 'error' : status;
     const hint = !usable
-      ? '尚未接入加密库与房间互通：当前只读预演，输入与发送保持锁定，不会回退明文。'
-      : state.ended && !state.error ? '本次聊天已结束，重新开启需要再次核验。' : HINT_TEXT[status] ?? HINT_TEXT.idle;
+      ? '当前入口不支持战术通讯或尚未接入加密库：发送保持锁定，不会回退明文。'
+      : waitingPeer ? '已提交申请，等待队友也打开聊天；可取消申请，不会回退明文。'
+        : state.ended && !state.error ? '本次聊天已结束，重新开启需要再次核验。' : HINT_TEXT[status] ?? HINT_TEXT.idle;
     refs.hint.textContent = hint;
 
-    const idle = status === 'idle' || (status === 'closed' && !state.generation);
+    const idle = !waitingPeer && (status === 'idle' || (status === 'closed' && !state.generation));
     refs.open.hidden = !idle;
     refs.open.disabled = !usable;
     refs.open.textContent = state.ended ? '重新申请开启' : '申请开启';
@@ -253,9 +267,10 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
 
   function renderTrace() {
     if (!traceRefs) return;
+    const shown = events.slice(0, Math.max(0, Math.min(visibleEvents, events.length)));
     for (const node of CHAT_NODES) {
       const button = traceRefs.buttons.get(node.id);
-      const nodeEvents = events.filter(event => event.node === node.id);
+      const nodeEvents = shown.filter(event => event.node === node.id);
       const last = nodeEvents.at(-1);
       let tone = 'idle';
       let label = node.id === 'relay' ? '未观测' : '未发生';
@@ -279,7 +294,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       return;
     }
     traceRefs.label.textContent = `${selected.title} · ${selected.source}`;
-    const nodeEvents = events.filter(event => event.node === selected.id);
+    const nodeEvents = shown.filter(event => event.node === selected.id);
     const last = nodeEvents.at(-1);
     const detail = last
       ? `最近事件：${last.source} · ${last.node === 'block' ? (BLOCK_LABEL[last.result] ?? '异常') : (RESULT_LABEL[selected.id]?.[last.result] ?? last.result)}${last.direction ? ` · ${last.direction === 'i2r' ? '发起方→应答方' : '应答方→发起方'} · #${last.seq}` : ''}。`
@@ -287,15 +302,52 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     traceRefs.text.textContent = `${selected.description} ${detail}`;
   }
 
+  // The play trace and the chat trace share one pause/replay control. Incoming
+  // events keep updating the controller and message panel while paused; only
+  // the visible cursor through sanitized events is frozen.
+  subscribePlayback(type => {
+    if (type === 'pause') {
+      if (!playbackState().paused && !replaying) visibleEvents = events.length;
+      renderTrace();
+    } else if (type === 'reset') {
+      if (!replaying) visibleEvents = events.length;
+      renderTrace();
+    } else if (type === 'replay') {
+      replaying = true;
+      replayAccumulator = 0;
+      visibleEvents = 0;
+      renderTrace();
+    }
+  });
+
+  setInterval(() => {
+    if (!replaying || playbackState().paused) return;
+    if (visibleEvents >= events.length) { replaying = false; return; }
+    replayAccumulator += 100 * settings.speed;
+    if (replayAccumulator < 420) return;
+    replayAccumulator = 0;
+    visibleEvents = Math.min(events.length, visibleEvents + 1);
+    if (visibleEvents >= events.length) replaying = false;
+    renderTrace();
+  }, 100);
+
   function sendText() {
     if (!isUnlocked() || composing) return;
     const text = refs.text.value;
     const check = validateChatText(text);
     if (!check.ok) {
-      localError = utf8ByteLength(text) > CHAT_TEXT_MAX_BYTES ? '内容超过 512 字节。' : '内容不能为空白或包含无效字符。';
+      actionError = utf8ByteLength(text) > CHAT_TEXT_MAX_BYTES ? '内容超过 512 字节。' : '内容不能为空白或包含无效字符。';
+      actionCode = check.code ?? '';
+      draftBlocked = false;
       renderError();
       return;
     }
+    // A resend clears the previous "not sent" notice, then the controller may
+    // set it again if this attempt is still over the limit.
+    actionError = '';
+    actionCode = '';
+    draftBlocked = false;
+    renderError();
     const atEpoch = sessionEpoch;
     const atDraftRevision = draftRevision;
     void dispatch({ type: 'send-text', text }, atDraftRevision).then(ok => {
@@ -303,6 +355,9 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       if (ok && isUnlocked() && atDraftRevision === draftRevision) {
         refs.text.value = '';
         draftRevision += 1;
+        actionError = '';
+        actionCode = '';
+        draftBlocked = false;
         updateCounter();
       }
       refs.text.focus();
@@ -324,7 +379,13 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       void dispatch({ type: 'send-marker', mark: code });
     });
   }
-  refs.text.addEventListener('input', () => { draftRevision += 1; updateCounter(); });
+  refs.text.addEventListener('input', () => {
+    draftRevision += 1;
+    actionError = '';
+    actionCode = '';
+    draftBlocked = false;
+    updateCounter();
+  });
   refs.text.addEventListener('compositionstart', () => { composing = true; });
   refs.text.addEventListener('compositionend', () => { composing = false; });
   refs.text.addEventListener('keydown', event => {
@@ -347,11 +408,17 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   function clearSessionUi() {
     sessionEpoch += 1;
     draftRevision += 1;
-    localError = '';
+    actionError = '';
+    actionCode = '';
+    validationError = '';
+    draftBlocked = false;
     composing = false;
     refs.text.value = '';
     refs.fpInput.value = '';
     events = [];
+    visibleEvents = 0;
+    replaying = false;
+    replayAccumulator = 0;
     selectedNode = null;
   }
 
@@ -365,11 +432,35 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       renderState();
       if (generationChanged || endedNow) renderTrace();
     },
-    setEvents(next) { events = sanitizeChatEvents(next); renderTrace(); },
+    setEvents(next) {
+      events = sanitizeChatEvents(next);
+      if (replaying || playbackState().paused) visibleEvents = Math.min(visibleEvents, events.length);
+      else visibleEvents = events.length;
+      renderTrace();
+    },
     getEvents() { return events; },
     getState() { return state; },
-    clearDraft() { refs.text.value = ''; draftRevision += 1; localError = ''; updateCounter(); renderError(); },
-    notice(code) { localError = code ? chatErrorText(code) : ''; renderError(); },
+    clearDraft() {
+      refs.text.value = '';
+      draftRevision += 1;
+      actionError = '';
+      actionCode = '';
+      validationError = '';
+      draftBlocked = false;
+      updateCounter();
+      renderError();
+    },
+    notice(code) {
+      if (code) {
+        actionError = chatErrorText(code);
+        actionCode = code;
+        draftBlocked = code === 'LIMIT';
+      } else if (!draftBlocked) {
+        actionError = '';
+        actionCode = '';
+      }
+      renderError();
+    },
     focusComposer() { if (isUnlocked()) refs.text.focus(); },
     reset() {
       clearSessionUi();
