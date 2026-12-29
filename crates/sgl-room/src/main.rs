@@ -14,8 +14,7 @@ use sgl_transport::Server;
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     // Diagnostic offsets only for the isolated local supervisor. Keep the
     // public stdout sequence and the ordinary room's logs unchanged.
     let start = std::time::Instant::now();
@@ -26,6 +25,39 @@ async fn main() -> Result<()> {
         }
     };
     phase("entered");
+    // On Windows the console listener can subscribe synchronously. A PID
+    // cancellation can then be queued while Tokio and the fixture load.
+    #[cfg(windows)]
+    let mut interrupts = {
+        let listener = tokio::signal::windows::ctrl_c()?;
+        phase("signal_ready");
+        listener
+    };
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.enable_all();
+    if isolated {
+        // Concurrent two-player labs should not each start a full set of
+        // per-CPU workers before their first room can be served.
+        runtime.worker_threads(2);
+    }
+    let runtime = runtime.build()?;
+    phase("runtime_ready");
+    runtime.block_on(async {
+        #[cfg(unix)]
+        let mut interrupts = {
+            let listener =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+            phase("signal_ready");
+            listener
+        };
+        serve(phase, interrupts.recv()).await
+    })
+}
+
+async fn serve(
+    phase: impl Fn(&str),
+    interrupt: impl std::future::Future<Output = Option<()>>,
+) -> Result<()> {
     let mut port = 4433_u16;
     let mut certs = PathBuf::from("local-data/certs/quic");
     let mut scenario: Option<&'static str> = None;
@@ -108,13 +140,6 @@ async fn main() -> Result<()> {
     let scenario = config.scenario;
     println!("event=room_config scenario={scenario} experiment_run={run} fixture={fixture_id}");
 
-    // Register before binding. An async ctrl_c() inside the stop future
-    // would register only when serve_connections first polls it after ready.
-    #[cfg(windows)]
-    let mut interrupts = tokio::signal::windows::ctrl_c()?;
-    #[cfg(unix)]
-    let mut interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    phase("signal_ready");
     let service = RoomService::spawn(config);
     phase("bind_start");
     let server = Server::bind(port, &certs, Duration::from_secs(30))?;
@@ -125,7 +150,7 @@ async fn main() -> Result<()> {
         server.port()
     );
     // 关房必须早于传输关闭端点：此时在房连接仍可写，RoomClosed(server_shutdown) 才能发出。
-    let stop = async { shutdown_on_signal(&service, interrupts.recv().await, phase).await };
+    let stop = async { shutdown_on_signal(&service, interrupt.await, phase).await };
     let result = server.serve(service.clone(), stop).await;
     // serve 异常返回时 stop 未触发，这里兜底；正常路径第二次调用返回 None，不会再打一组。
     service.shutdown().await;

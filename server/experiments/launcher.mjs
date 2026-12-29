@@ -169,9 +169,9 @@ async function execute(config, signal, publish, seen, observe) {
     // Give callers even a pre-PID failure alias without exposing the raw cause.
     if (signal.aborted && error === signal.reason) throw error;
     if (ready?.report.outcome === 'timeout') {
-      throw Object.assign(new Error('隔离启动超时 ' + alias), { code: 'ROOM_READY_TIMEOUT' });
+      throw Object.assign(new Error('隔离启动超时 ' + alias), { code: 'ROOM_READY_TIMEOUT', alias });
     }
-    throw new Error('隔离启动或运行失败 ' + alias, { cause: error });
+    throw Object.assign(new Error('隔离启动或运行失败 ' + alias, { cause: error }), { alias });
   } finally {
     ready?.cancel();
     signal.removeEventListener('abort', abort);

@@ -2,12 +2,19 @@
 import time
 
 entered = time.monotonic_ns()
-import ctypes
 import os
+import sys
+
+isolated = "SGL_QUIC_ISOLATION" in os.environ
+if isolated:
+    # Separate interpreter/script startup from the remaining imports. No
+    # permit or process creation until the later prepared handshake.
+    print("supervisor=entered", file=sys.stderr, flush=True)
+
+import ctypes
 import re
 import signal
 import subprocess
-import sys
 import threading
 
 windows = os.name == "nt"
@@ -55,7 +62,6 @@ if windows:
     info.wShowWindow = subprocess.SW_HIDE
     options = dict(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
 binary = "target/debug/sgl-room" + (".exe" if windows else "")
-isolated = "SGL_QUIC_ISOLATION" in os.environ
 if isolated:
     # One byte authorizes Popen. If Node timed out or disappeared during
     # interpreter startup, EOF must not create a room just to kill it.
@@ -79,10 +85,19 @@ with subprocess.Popen(
 
         def phases():
             for record in room.stderr:
-                if re.fullmatch(rb"room_phase=(entered|signal_ready|bind_start|bound|interrupted|signal_closed) [0-9]{1,9}\r?\n", record):
-                    diagnostic(record.rstrip().decode("ascii"))
-                    if record.startswith(b"room_phase=signal_ready "):
-                        signal_ready.set()
+                phase = re.fullmatch(rb"room_phase=(entered|runtime_ready|signal_ready|bind_start|bound|interrupted|signal_closed) [0-9]{1,9}\r?\n", record)
+                if not phase:
+                    continue
+                # Local offsets from Popen return include pipe delivery and
+                # reader scheduling. Never subtract a Rust or Node timestamp.
+                elapsed = (time.monotonic_ns() - spawned) // 1000000
+                if phase[1] == b"entered":
+                    diagnostic(f"supervisor=room_entry_ms {elapsed}")
+                if phase[1] == b"signal_ready":
+                    diagnostic(f"supervisor=signal_ms {elapsed}")
+                diagnostic(record.rstrip().decode("ascii"))
+                if phase[1] == b"signal_ready":
+                    signal_ready.set()
 
         reader = threading.Thread(target=phases)
         reader.start()

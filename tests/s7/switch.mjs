@@ -58,12 +58,17 @@ async function verify(run) {
   const result = await run.closed;
   const timing = result.readiness;
   check(timing.outcome === 'ready' && timing.last === 'ready' && timing.elapsed_ms <= timing.limit_ms &&
-    ['spawn_ms', 'supervisor_ms', 'init_ms', 'permit_ms', 'popen_ms', 'first_line_ms']
+    ['spawn_ms', 'supervisor_entry_ms', 'supervisor_ms', 'init_ms', 'permit_ms', 'popen_ms',
+      'room_entry_ms', 'signal_ms', 'first_line_ms']
       .every(key => Number.isSafeInteger(timing[key]) && timing[key] >= 0) &&
-    timing.spawn_ms <= timing.supervisor_ms && timing.supervisor_ms <= timing.elapsed_ms,
+    timing.spawn_ms <= timing.supervisor_entry_ms && timing.supervisor_entry_ms <= timing.supervisor_ms &&
+    timing.supervisor_ms <= timing.elapsed_ms && timing.room_entry_ms <= timing.signal_ms,
     'startup measurements');
   const names = result.timeline.map(r => r.stage);
-  const phases = ['entered', 'signal_ready', 'bind_start', 'bound', 'interrupted'];
+  const startup = process.platform === 'win32' ? ['signal_ready', 'runtime_ready'] : ['runtime_ready', 'signal_ready'];
+  const phases = ['entered', ...startup, 'bind_start', 'bound', 'interrupted'];
+  check(names.indexOf('room_entered') >= 0 && names.indexOf('room_entered') < names.indexOf(startup[0]) &&
+    names.indexOf(startup[0]) < names.indexOf(startup[1]), 'signal and runtime order');
   check(result.room_exit === 0 && phases.every((name, i) =>
     Number.isInteger(result.room_ms?.[name]) && (!i || result.room_ms[name] >= result.room_ms[phases[i - 1]])),
     'room startup and interrupt offsets');

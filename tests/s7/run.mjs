@@ -7,6 +7,7 @@ import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { check, released, safe, save } from './check.mjs';
 import { roomShutdown } from '../room-shutdown.mjs';
+import { expectStartupFailure, failureAlias } from './startup-failure.mjs';
 
 const candidate = revision('.');
 // The parent is a separate default-port game. A standalone suite has none.
@@ -21,6 +22,7 @@ const control = createLauncher(observe);
 const launcher = createLauncher(observe);
 const results = [];
 let stage = 'start';
+let current;
 const lifecycle = async alias => JSON.parse(await readFile('artifacts/b17/' + alias + '/lifecycle.json', 'utf8'));
 
 async function finish(run, normal = true) {
@@ -35,21 +37,20 @@ async function finish(run, normal = true) {
 
 async function startupFailure(fixture, reason) {
   stage = fixture;
-  let alias;
-  const probe = diagnostic(fixture, (key, line) => { alias = key; observe(key, line); });
-  try { await assert.rejects(probe.start('normal'), /隔离启动|就绪前退出/); }
-  finally { await probe.stop(); }
-  const result = await lifecycle(alias);
-  const lines = records.get(alias);
-  check(result.readiness.outcome === 'failed' && result.readiness.last === reason &&
-    result.exit === 1 && !result.published && !result.forced && !result.stopped && lines.length === 4 &&
-    lines.at(-1) === 'event=startup_error reason=' + reason, 'startup class');
-  await released(result);
+  current = undefined;
+  const observation = { lines: [] };
+  const probe = diagnostic(fixture, (key, line) => {
+    current = key;
+    observation.alias = key;
+    observation.lines.push(line);
+  });
+  const alias = await expectStartupFailure(probe, reason, observation, lifecycle);
   results.push({ alias, stage, reason, exit: 1 });
 }
 
 async function transitions() {
   stage = 'cancel';
+  current = undefined;
   const before = records.size;
   await assert.rejects(launcher.start('normal', { signal: AbortSignal.abort() }), { name: 'AbortError' });
   check(records.size === before, 'cancel started a process');
@@ -62,10 +63,13 @@ async function transitions() {
   check(!await confirmStart(launcher, 'duplicate_request', null, ask(false, 'no')) &&
     records.size === before, 'cancelled confirmation started a room');
   const previous = await confirmStart(launcher, 'duplicate_request', null, ask(false, 'yes'));
+  current = previous.alias;
   check(!await confirmStart(launcher, 'forged_value', previous, ask(true, '')) &&
     records.size === before + 1 && !records.get(previous.alias).includes('event=stopped'), 'cancelled switch');
   const cancel = new AbortController();
+  current = undefined;
   const next = await confirmStart(launcher, 'forged_value', previous, ask(true, 'yes'), cancel.signal);
+  current = next.alias;
   check(previous.run_id !== next.run_id && previous.instance !== next.instance &&
     previous.alias !== next.alias && records.get(previous.alias).at(-1) === 'event=stopped', 'switch');
   await finish(previous);
@@ -76,7 +80,9 @@ async function transitions() {
   results.push({ stage, alias: previous.alias, interrupted: next.alias, resources: [idle(previous), idle(next)],
     prompts: { cancelBeforeStart: true, confirmed: true, cancelKeptRoom: true, switchWarning: true } });
   stage = 'abnormal';
+  current = undefined;
   const own = await launcher.start('normal');
+  current = own.alias;
   // PID is from the private supervisor pipe, before any browser can enter.
   process.kill(own.pid, 'SIGKILL');
   const failed = await finish(own, false);
@@ -93,7 +99,9 @@ async function verify(browser) {
   const instances = new Set();
   async function start(label, owner, scenario) {
     stage = label;
+    current = undefined;
     const run = await owner.start(scenario);
+    current = run.alias;
     check(!instances.has(run.instance), 'reused instance');
     instances.add(run.instance);
     const lines = records.get(run.alias);
@@ -140,6 +148,7 @@ async function verify(browser) {
     await x.record(await business(browser, x.run, x.lines, x.stop, oldRun, mode));
   }
   stage = 'control';
+  current = ordinary.run.alias;
   await ordinary.record(await ongoing.finish(ordinary.lines, ordinary.stop));
   await saveSummary(ordinary.run.alias, env);
 }
@@ -157,6 +166,6 @@ try {
   const detail = /^(S7: |B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
   console.error('S7 failed', stage, error.code === 'ROOM_READY_TIMEOUT' ? error.code : detail,
     error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 4),
-    error.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? [...records.keys()].at(-1));
+    failureAlias(error, current));
   process.exitCode = 1;
 } finally { await Promise.all([control.stop(), launcher.stop()]); }

@@ -3,6 +3,37 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { readiness, limitMs } from '../server/experiments/readiness.mjs';
 import { supervisorReader } from '../server/experiments/supervisor.mjs';
+import { expectStartupFailure, failureAlias } from './s7/startup-failure.mjs';
+
+test('no-stdout fixture timeout preserves the error and never borrows a prior alias', async () => {
+  const previous = 'B17-11111111111111111111';
+  const actual = 'B17-22222222222222222222';
+  for (const [message, expected] of [
+    ['隔离启动超时 ' + actual, actual], ['隔离启动超时', 'unknown'],
+    ['unrelated ' + previous, 'unknown'],
+  ]) {
+    const error = Object.assign(new Error(message), { code: 'ROOM_READY_TIMEOUT' });
+    let stops = 0;
+    const probe = { start: async () => { throw error; }, stop: async () => { stops++; } };
+    await assert.rejects(expectStartupFailure(probe, 'certificate_io', { lines: [] }, assert.fail), e => e === error);
+    assert.equal(failureAlias(error, previous), expected);
+    assert.equal(stops, 1);
+  }
+});
+
+test('an expected fixture error must match this probe and its exact reason', async () => {
+  const alias = 'B17-33333333333333333333';
+  const failure = Object.assign(new Error('隔离启动或运行失败 ' + alias), { alias });
+  const probe = { start: async () => { throw failure; }, stop: async () => {} };
+  const lines = ['pid', 'config', 'init', 'event=startup_error reason=certificate_io'];
+  const life = async () => ({ alias, readiness: { outcome: 'failed', last: 'certificate_io' }, exit: 1,
+    published: false, forced: false, stopped: false });
+  await assert.rejects(expectStartupFailure(probe, 'certificate_io', { lines }, assert.fail), e => e === failure);
+  await assert.rejects(expectStartupFailure(probe, 'certificate_io',
+    { alias: 'B17-44444444444444444444', lines }, assert.fail), e => e === failure);
+  await assert.rejects(expectStartupFailure(probe, 'key_mismatch', { alias, lines }, life), /startup class/);
+  assert.equal(await expectStartupFailure(probe, 'certificate_io', { alias, lines }, life), alias);
+});
 
 // Only the child program is substituted. The supervisor, hidden console,
 // ownership checks, cancellation pipe and Windows Ctrl+C are real.
@@ -91,7 +122,7 @@ test('no room is created on EOF or a malformed startup permit', () => {
     assert.ifError(result.error);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /^supervisor=prepared \d+\r?\nsupervisor=spawn_skipped\r?\n$/);
+    assert.match(result.stderr, /^supervisor=entered\r?\nsupervisor=prepared \d+\r?\nsupervisor=spawn_skipped\r?\n$/);
   }
 });
 

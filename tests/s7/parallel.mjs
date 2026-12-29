@@ -52,7 +52,7 @@ try {
   console.error('B17', alias, stage, error.name, error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 3));
   // Preserve the child test location, never the raw Playwright error or URL.
   if (error.stderr) console.error(error.stderr.match(
-    /S7 failed [\w-]+|ROOM_READY_TIMEOUT|TimeoutError|AssertionError|tests[\\/]s[67][\\/][\w.-]+:\d+|B17-[0-9a-f]{20}/g));
+    /S7 failed [\w-]+|ROOM_READY_TIMEOUT|TimeoutError|AssertionError|tests[\\/]s[67][\\/][\w.-]+:\d+|B17-[0-9a-f]{20}|unknown/g));
   process.exitCode = 1;
 } finally {
   const start = performance.now();

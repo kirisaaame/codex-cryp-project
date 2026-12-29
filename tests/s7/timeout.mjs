@@ -4,7 +4,8 @@ import childProcess from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { mock } from 'node:test';
-import { createLauncher } from '../../server/experiments/launcher.mjs';
+import { createLauncher, diagnostic } from '../../server/experiments/launcher.mjs';
+import { expectStartupFailure, failureAlias } from './startup-failure.mjs';
 import { limitMs } from '../../server/experiments/readiness.mjs';
 import { check, released, safe } from './check.mjs';
 
@@ -39,6 +40,38 @@ try {
   delayed.mock.restore();
   syncBuiltinESMExports();
   await early.stop();
+}
+
+// Delay Python itself, with Node still draining pipes. Exercise the exact
+// negative-fixture path with no room stdout and a preceding alias in scope.
+const late = mock.method(childProcess, 'spawn', (command, args, options) => {
+  const [isolated, noSite, unbuffered, helper, ...rest] = args;
+  const script = 'import sys,time,runpy;time.sleep(' + (limitMs + 100) / 1000 +
+    ');sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0])';
+  return spawn(command, [isolated, noSite, unbuffered, '-c', script, helper, ...rest], options);
+});
+syncBuiltinESMExports();
+try {
+  let key, lines = 0;
+  const probe = diagnostic('corrupt', () => { lines++; });
+  const previous = 'B17-00000000000000000000';
+  await assert.rejects(expectStartupFailure(probe, 'certificate_io', { lines: [] }, assert.fail), error => {
+    key = failureAlias(error, previous);
+    return error.code === 'ROOM_READY_TIMEOUT' && key === error.alias && key !== previous;
+  });
+  const life = JSON.parse(await readFile('artifacts/b17/' + key + '/lifecycle.json', 'utf8'));
+  const { readiness, timeline } = life;
+  check(!lines && life.alias === key && life.fixture === 'corrupt' && readiness.outcome === 'timeout' &&
+    readiness.elapsed_ms >= limitMs && readiness.supervisor_entry_ms >= limitMs &&
+    readiness.first_line_ms === undefined && readiness.popen_ms === undefined && life.room_exit === undefined &&
+    !life.published && !life.forced && !life.supervisorError && life.exit === 1 &&
+    timeline.some(t => t.stage === 'spawn_skipped'), 'no-stdout timeout attribution');
+  await released(life);
+  console.log(safe({ alias: key, injected: 'late_supervisor', readiness, lines, skipped: true,
+    released: true, certificate: 'undetermined' }));
+} finally {
+  late.mock.restore();
+  syncBuiltinESMExports();
 }
 
 let alias, udpPort;
