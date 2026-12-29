@@ -4,11 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const abort = process.argv.length === 4 && process.argv[3] === '--abort';
-if (process.argv.length !== 3 && !abort) {
-  throw new Error('Usage: node tests/a-acceptance/chat-live.mjs <checkout> [--abort]');
+const [checkout, ...flags] = process.argv.slice(2);
+if (!checkout || checkout.startsWith('--') || flags.some(f => !['--abort', '--relay'].includes(f)) ||
+    new Set(flags).size !== flags.length) {
+  throw new Error('Usage: node tests/a-acceptance/chat-live.mjs <checkout> [--relay] [--abort]');
 }
-process.chdir(resolve(process.argv[2]));
+const abort = flags.includes('--abort'), relay = flags.includes('--relay');
+// With receipt feedback, send past 16 total records per direction in legal bursts.
+const perSide = relay ? 18 : 8;
+process.chdir(resolve(checkout));
 const local = file => import(pathToFileURL(resolve(file)));
 const { requestPath, serveAsset } = await local('server/assets.mjs');
 const { origin, serveHttps } = await local('server/loopback-https.mjs');
@@ -34,7 +38,7 @@ const stop = await serveHttps((req, res) => {
   res.end(assets.get(path));
 });
 
-async function connect() {
+async function connect({ relay, perSide }) {
   const { createSession } = await import('/transport/session.mjs');
   const { openWebTransport } = await import('/transport/webtransport.mjs');
   let view, stream, worker, generation, closed, chatClosed = false, pending = 0, peak = 0;
@@ -79,6 +83,14 @@ async function connect() {
     });
     check(!result.code);
     return result;
+  }
+  let released = 0;
+  async function passReceipt(ack) {
+    if (!relay) return;
+    // One outstanding Worker request at a time, in the order the relay frames arrived.
+    const result = await call('relay', ack);
+    check(result.released === (ack.status === 'written'));
+    if (result.released) released++;
   }
   window.probe = {
     async join(target) {
@@ -130,6 +142,7 @@ async function connect() {
         const ack = receipts.shift();
         check(ack.status === status && ack.generation === f.generation &&
           ack.direction === f.direction && ack.seq === seq);
+        await passReceipt(ack);
       }
       if (seq === 1) await call('confirmWritten');
     },
@@ -139,9 +152,9 @@ async function connect() {
       const r = await call('receive', f);
       if (seq > 1) check(mark ? r.entry?.mark === mark : r.entry?.text === '双端联调' + seq);
     },
-    async burst() {
+    async burst(first) {
       const batch = [];
-      for (let seq = 4; seq <= 8; seq++) {
+      for (let seq = first; seq < first + 5; seq++) {
         const f = await call('send', { kind:'text', text:'双端联调' + seq });
         check(f.kind === 'record' && f.seq === seq);
         batch.push(f);
@@ -156,6 +169,7 @@ async function connect() {
           pair.every(r => r.generation === f.generation && r.direction === f.direction));
       }
       check(receipts.length === batch.length * 2 && pending === 0);
+      for (const ack of receipts) await passReceipt(ack);
       receipts.length = 0;
     },
     async play() {
@@ -192,10 +206,11 @@ async function connect() {
     },
     finish(allowChatClose) {
       check(!closed && (allowChatClose || !chatClosed) && pending === 0 && !inbox.length && !receipts.length);
-      check(writes === 0 && queued === 8 && written === 8);
+      check(writes === 0 && queued === perSide && written === perSide);
+      check(released === (relay ? perSide : 0));
       worker.terminate();
       session.disconnect();
-      return { peak, writePeak, queued, written };
+      return { peak, writePeak, queued, written, released };
     },
   };
 }
@@ -209,7 +224,7 @@ try {
     const pages = await Promise.all([1,2].map(async () => {
       const page = await browser.newPage();
       await page.goto(origin);
-      await page.evaluate(connect);
+      await page.evaluate(connect, { relay, perSide });
       return (method, arg) => page.evaluate(([key, value]) => window.probe[key](value), [method, arg]);
     }));
     const [a,b] = pages;
@@ -246,15 +261,17 @@ try {
         await both('checkRevision', revision + (seq === 3 ? 2 : 0));
       }
     }
-    // Do not mix the two previous user messages into the five-per-second window.
-    await new Promise(done => setTimeout(done, 1100));
-    for (const i of [0,1]) {
-      stage = 'burst ' + i;
-      const receiving = async () => {
-        for (let seq = 4; seq <= 8; seq++) await pages[1-i]('receive', { seq });
-      };
-      await Promise.all([pages[i]('burst'), receiving()]);
-      await both('checkRevision', revision + 2);
+    for (let first = 4; first <= perSide; first += 5) {
+      // Keep the previous batch outside the rolling one-second limit at both ends.
+      await new Promise(done => setTimeout(done, 1100));
+      for (const i of [0,1]) {
+        stage = 'burst ' + first + '/' + i;
+        const receiving = async () => {
+          for (let seq = first; seq < first + 5; seq++) await pages[1-i]('receive', { seq });
+        };
+        await Promise.all([pages[i]('burst', first), receiving()]);
+        await both('checkRevision', revision + 2);
+      }
     }
     let closure;
     if (abort) {
@@ -267,7 +284,8 @@ try {
     }
     stage = 'complete';
     const peaks = await both('finish', abort);
-    observations = { directions:2, handshakeSteps:3, records:16, revisionDelta:2,
+    observations = { directions:2, handshakeSteps:3, records:2 * perSide, revisionDelta:2,
+      workerReleases:relay ? peaks.map(p => p.released) : undefined,
       clientUnacknowledgedPeak:peaks.map(p => p.peak),
       clientPendingWritePeak:peaks.map(p => p.writePeak),
       queuedReceipts:peaks.map(p => p.queued), writtenReceipts:peaks.map(p => p.written), closure };
