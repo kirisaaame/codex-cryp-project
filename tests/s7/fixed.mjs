@@ -13,7 +13,7 @@ import { check, released, save, wireFor } from './check.mjs';
 
 const candidate = revision('.');
 let stage, alias;
-async function exercise(browser, scenario) {
+async function exercise(browser, scenario, inspect) {
   const { expect } = await import('@playwright/test');
   const { playOne } = await import('../e2e/actions.mjs');
   const { correlate } = await import('./business.mjs');
@@ -71,6 +71,7 @@ async function exercise(browser, scenario) {
             r.data.command_id === sync.at(-1).data.command_id && r.data.payload.snapshot?.revision === 5);
         }, i + 1);
         check(equal(opening, await pair(5)), 'sync changed state');
+        if (field === 'hp') await inspect?.(host, run);
       }
     }
     stage = 'play';
@@ -93,6 +94,7 @@ async function exercise(browser, scenario) {
       await host.waitForFunction(() => window.b16.sessions.at(-1).rows.some(r =>
         r.event === 'delivered' && r.data.payload.status === 'duplicate'));
       check(await count('sent') === before + 1 && equal(last, await pair(6)), 'resend');
+      await inspect?.(host, run);
     }
     stage = 'shutdown';
     await launcher.stop();
@@ -149,11 +151,16 @@ async function exercise(browser, scenario) {
 
 try {
   await withFirefox(async browser => {
+    if (process.argv.includes('--review')) {
+      stage = 'review';
+      const { review } = await import('./review.mjs');
+      return review(browser, candidate, exercise);
+    }
     for (const scenario of ['duplicate_request', 'forged_value']) await exercise(browser, scenario);
   }, { dir: labCerts });
 } catch (error) {
   console.error('Fixed page failed', stage, error.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? alias,
     /^(S7: |B163: |Room evidence: )/.test(error.message) ? error.message : error.name,
-    error.stack?.match(/fixed.mjs:\d+/)?.[0]);
+    error.stack?.match(/(?:fixed|review|page).mjs:\d+/)?.[0]);
   process.exitCode = 1;
 }

@@ -41,7 +41,8 @@ async function startupFailure(fixture, reason) {
   finally { await probe.stop(); }
   const result = await lifecycle(alias);
   const lines = records.get(alias);
-  check(result.exit === 1 && !result.published && !result.forced && !result.stopped && lines.length === 4 &&
+  check(result.readiness.outcome === 'failed' && result.readiness.last === reason &&
+    result.exit === 1 && !result.published && !result.forced && !result.stopped && lines.length === 4 &&
     lines.at(-1) === 'event=startup_error reason=' + reason, 'startup class');
   await released(result);
   results.push({ alias, stage, reason, exit: 1 });
@@ -154,7 +155,8 @@ try {
   await withFirefox(verify, { dir: labCerts });
 } catch (error) {
   const detail = /^(S7: |B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
-  console.error('S7 failed', stage, detail, error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 4),
+  console.error('S7 failed', stage, error.code === 'ROOM_READY_TIMEOUT' ? error.code : detail,
+    error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 4),
     error.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? [...records.keys()].at(-1));
   process.exitCode = 1;
 } finally { await Promise.all([control.stop(), launcher.stop()]); }
