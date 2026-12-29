@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
 const publicRoot = resolve(webRoot, 'public');
 const sharedAssets = new Map([
+  ['/protocol/chat-v1.schema.json', new URL('../protocol/chat-v1.schema.json', import.meta.url)],
   ['/shared/cards.mjs', new URL('../shared/cards.mjs', import.meta.url)],
   ['/protocol/schema.mjs', new URL('../protocol/schema.mjs', import.meta.url)],
   ['/protocol/replies.mjs', new URL('../protocol/replies.mjs', import.meta.url)],

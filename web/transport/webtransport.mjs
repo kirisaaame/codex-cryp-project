@@ -4,7 +4,9 @@ import { endpoint } from './endpoint.mjs';
 export { endpoint };
 export const transportName = 'webtransport_quic';
 
-export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
+export function openWebTransport({ onText, onClose, onStatus = () => {}, chat = false }) {
+  if (typeof chat !== 'boolean') throw new Error('UNSUPPORTED');
+  let activeChat;
   let transport, reader, writer, connecting, writing;
   let open = false, closed = false;
   const queue = [];
@@ -34,6 +36,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
   function stop(error, code) {
     if (closed) return;
     closed = true;
+    activeChat?.abort();
     decoder.close();
     clearTimeout(connecting);
     clearTimeout(writing);
@@ -79,7 +82,8 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
       status('connecting');
       connecting = setTimeout(() => stop(new Error('QUIC 连接超时。'), 'timeout'), LIMIT_MS);
       if (!globalThis.WebTransport) throw new Error('浏览器不支持 WebTransport。');
-      transport = new WebTransport(endpoint, { allowPooling: false, requireUnreliable: true });
+      const url = chat ? new URL('/game-chat', endpoint).href : endpoint;
+      transport = new WebTransport(url, { allowPooling: false, requireUnreliable: true });
       transport.closed.then(() => stop(), stop);
       await transport.ready;
       if (closed) return;
@@ -104,5 +108,19 @@ export function openWebTransport({ onText, onClose, onStatus = () => {} }) {
     } catch (error) { stop(error); }
   });
 
-  return { ready, send, close: () => stop() };
+  async function openChat(callbacks) {
+    if (!chat || closed || !open) throw new Error('UNSUPPORTED');
+    if (activeChat) throw new Error('ALREADY_OPEN');
+    const controller = new AbortController();
+    activeChat = controller;
+    const release = () => { if (activeChat === controller) activeChat = null; };
+    try {
+      const { startChat } = await import('./chat.mjs');
+      return await startChat(transport, controller.signal, callbacks, release);
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  return { ready, send, close: () => stop(), openChat };
 }

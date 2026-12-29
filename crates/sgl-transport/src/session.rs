@@ -19,6 +19,14 @@ pub struct ConnectionContext {
 
 /// Synchronous handoff only. Enqueue work without waiting for room or network I/O.
 pub trait Handler: Send + Sync + 'static {
+    /// Retain this stream-scoped Peer for replies. Legacy handlers fail closed.
+    fn handle_chat(&self, peer: &Peer, _stream: u64, _frame: crate::ChatFrame) {
+        let _ = peer.send_chat(crate::ChatFrame::reject("UNSUPPORTED"));
+    }
+    fn chat_written(&self, _ctx: ConnectionContext, _stream: u64, _write: crate::ChatWrite) {}
+    fn chat_writable(&self, _ctx: ConnectionContext, _stream: u64) {}
+    fn chat_closed(&self, _ctx: ConnectionContext, _stream: u64) {}
+
     /// Immutable local configuration, never selected by the client's first frame.
     fn experiment(&self) -> Option<(&'static str, Uuid)> {
         None
@@ -65,10 +73,18 @@ struct Outbox {
 #[derive(Clone)]
 pub struct Peer {
     context: ConnectionContext,
+    pub(super) chat: Option<crate::chat::Queue>,
     outbox: Arc<Mutex<Option<Outbox>>>,
 }
 
 impl Peer {
+    /// Only an accepted enqueue. No direct socket I/O or game FIFO interaction.
+    pub fn send_chat(&self, frame: crate::ChatFrame) -> Result<(), SendError> {
+        let slot = self.outbox.lock().unwrap();
+        slot.as_ref().ok_or(SendError::Closed)?;
+        self.chat.as_ref().ok_or(SendError::Closed)?.send(frame)
+    }
+
     pub fn context(&self) -> ConnectionContext {
         self.context
     }
@@ -406,6 +422,7 @@ pub(crate) fn run(
     session: u64,
     handler: Arc<dyn Handler>,
     join_limit: Duration,
+    chat: bool,
 ) -> impl Future<Output = Result<()>> {
     let context = ConnectionContext {
         server_instance_id: instance,
@@ -416,6 +433,7 @@ pub(crate) fn run(
     let (phase, state) = watch::channel(Phase::WaitingHello(deadline));
     let peer = Peer {
         context,
+        chat: None,
         outbox: Arc::new(Mutex::new(Some(Outbox { output, phase }))),
     };
     let live = Session {
@@ -455,6 +473,12 @@ pub(crate) fn run(
             }
             Ok(())
         };
+        if chat {
+            return tokio::select! {
+                result = exchange => result,
+                result = crate::chat::listen(&conn, &live.peer, live.handler.as_ref()) => result,
+            };
+        }
         tokio::select! {
             biased;
             Ok(_) = conn.accept_bi() => {

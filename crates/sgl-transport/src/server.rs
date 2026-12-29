@@ -117,9 +117,17 @@ impl Server {
         println!("event=instance server_instance_id={instance}");
         let join_limit = self.join_limit;
         let handler = Arc::new(handler);
-        self.serve_connections(
-            move |connection, number| {
-                session::run(connection, instance, number, handler.clone(), join_limit)
+        self.serve_paths(
+            true,
+            move |connection, number, chat| {
+                session::run(
+                    connection,
+                    instance,
+                    number,
+                    handler.clone(),
+                    join_limit,
+                    chat,
+                )
             },
             stop,
         )
@@ -134,6 +142,20 @@ impl Server {
     ) -> Result<()>
     where
         F: Fn(Connection, u64) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.serve_paths(false, move |conn, n, _| exchange(conn, n), stop)
+            .await
+    }
+
+    async fn serve_paths<F, Fut>(
+        self,
+        allow_chat: bool,
+        exchange: F,
+        stop: impl Future<Output = Result<()>>,
+    ) -> Result<()>
+    where
+        F: Fn(Connection, u64, bool) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         let Self {
@@ -175,7 +197,7 @@ impl Server {
             let exchange = exchange.clone();
             let origin = origin.clone();
             tasks.spawn(async move {
-                let future = accept(incoming, session, port, &origin, &*exchange);
+                let future = accept(incoming, session, port, &origin, allow_chat, &*exchange);
                 let result = match total {
                     Some(limit) => timeout(limit, future).await,
                     None => Ok(future.await),
@@ -213,10 +235,11 @@ async fn accept<F, Fut>(
     session: u64,
     port: u16,
     origin: &str,
+    allow_chat: bool,
     exchange: &F,
 ) -> Result<()>
 where
-    F: Fn(Connection, u64) -> Fut,
+    F: Fn(Connection, u64, bool) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
     println!(
@@ -226,13 +249,16 @@ where
     // IncomingSession awaits Quinn's completed handshake; never enter 0-RTT.
     let deadline = Instant::now() + LIMIT;
     let request = timeout_at(deadline, incoming).await??;
-    if !allowed_from(
-        origin,
-        port,
-        request.authority(),
-        request.path(),
-        request.origin(),
-    ) {
+    let chat = request.path() == crate::CHAT_PATH;
+    if (chat && !allow_chat)
+        || !allowed_from(
+            origin,
+            port,
+            request.authority(),
+            request.path(),
+            request.origin(),
+        )
+    {
         let field = if request.origin() != Some(origin) {
             "origin"
         } else if request.path() != crate::PATH {
@@ -255,7 +281,7 @@ where
     );
 
     // HTTP/3 control streams are not WebTransport application streams.
-    let exchange = exchange(connection.clone(), session);
+    let exchange = exchange(connection.clone(), session, chat);
     let violation = tokio::select! {
         biased;
         Ok(_) = connection.accept_uni() => Some("uni"),

@@ -1,4 +1,6 @@
+mod chat;
 pub mod frame;
+pub use chat::{ChatFrame, ChatWrite};
 mod server;
 mod session;
 pub use server::Server;
@@ -19,13 +21,16 @@ use wtransport::{
 
 pub const ORIGIN: &str = "https://localhost:3000";
 pub const PATH: &str = "/game";
+pub const CHAT_PATH: &str = "/game-chat";
 
 pub fn allowed(port: u16, authority: &str, path: &str, origin: Option<&str>) -> bool {
     allowed_from(ORIGIN, port, authority, path, origin)
 }
 
 fn allowed_from(page: &str, port: u16, authority: &str, path: &str, origin: Option<&str>) -> bool {
-    authority == format!("localhost:{port}") && path == PATH && origin == Some(page)
+    authority == format!("localhost:{port}")
+        && matches!(path, PATH | CHAT_PATH)
+        && origin == Some(page)
 }
 
 #[allow(deprecated, reason = "S2 requires X25519 and pins the S1 ring backend")]

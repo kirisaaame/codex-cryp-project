@@ -21,6 +21,7 @@ async function loadSchema(name) {
 
 // This module owns the v1 session, including the pending requests for this connection only.
 export function createSession(openTransport, {
+  chat = false,
   onMessage, onActivity, onClose, onError, onStatus, onTrace, onWaiting, onConnectionEvent,
 }) {
   let channel = null, instance = null, sequence = 0, uncertain = null, schemas, trace;
@@ -208,6 +209,7 @@ export function createSession(openTransport, {
     // Ignore callbacks from an old room after a scene change.
     let current = null, terminal = 'closed', failure = 'unknown';
     const callbacks = {
+      chat,
       onStatus(event) {
         if (current !== channel) return;
         if (event.state === 'failed') {
@@ -253,5 +255,9 @@ export function createSession(openTransport, {
     }
   }
 
-  return { connect, disconnect, request, command };
+  function openChat(callbacks) {
+    if (!instance || chat !== true || !channel?.openChat) throw new Error('UNSUPPORTED');
+    return channel.openChat(callbacks);
+  }
+  return { connect, disconnect, request, command, openChat };
 }
