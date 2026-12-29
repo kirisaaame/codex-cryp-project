@@ -6,9 +6,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const flag = process.argv[3];
-const feature = flag === '--extended' ? 'boundaries' : flag === '--lifecycle' ? 'lifecycle' : null;
+const feature = new Map([
+  ['--extended', 'boundaries'],
+  ['--lifecycle', 'lifecycle'],
+  ['--recovery', 'recovery'],
+]).get(flag);
 if (process.argv.length !== 3 && !(process.argv.length === 4 && feature)) {
-  throw new Error('Usage: node tests/a-acceptance/chat-room.mjs <candidate> [--extended | --lifecycle]');
+  throw new Error('Usage: node tests/a-acceptance/chat-room.mjs <candidate> [--extended | --lifecycle | --recovery]');
 }
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const candidate = resolve(process.argv[2]);
@@ -29,6 +33,7 @@ path = "review.rs"
 [features]
 boundaries = []
 lifecycle = ["boundaries"]
+recovery = ["lifecycle"]
 [dependencies]
 sgl-domain = { path = ${JSON.stringify(join(candidate, 'crates/sgl-domain'))} }
 serde_json = "1"

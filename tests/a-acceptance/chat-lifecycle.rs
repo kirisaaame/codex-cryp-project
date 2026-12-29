@@ -224,3 +224,7 @@ fn explicit_close_then_reopen_ignores_late_generation_one() {
     assert!(out.contains(&terminal(Initiator)) && out.contains(&terminal(Responder)));
     reopen(&mut chat, &state, now);
 }
+
+#[cfg(feature = "recovery")]
+#[path = "chat-recovery.rs"]
+mod recovery;

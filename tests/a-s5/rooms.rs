@@ -1,4 +1,6 @@
 //! A's S5 integration tests. Use the external room checkout over loopback WebTransport.
+#[cfg(feature = "chat-actor")]
+mod chat_actor;
 mod lifecycle;
 mod pressure;
 mod wire;
