@@ -12,7 +12,7 @@
 
 [main@b3192db](https://github.com/kirisaaame/ecnu-cryp-project/commit/b3192db7c3e9811989ebedf591640418dc9d8f14) 已包含 [S1～S3 传输原型](../prototypes/quic-echo/README.md)、[S4 领域规则](17-C部分交接说明.md)、[B-15 客户端和停服工具](progress/B-15-S5真实房间联调计划.md)及 [#26](https://github.com/kirisaaame/ecnu-cryp-project/pull/26) 的依赖更新。回声原型继续使用 `NoRooms`。
 
-**A 分支已完成 S5 和 S6。** [正式房间](progress/A-12-S5接口联调.md#9-s5-集成验收)和 [QUIC 页面](progress/A-13-S6页面专项验收.md#14-合入后的正式验收)各通过 16/16。[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍缺 [A-08 实体双机验收](06-程序测试与验收设计.md#62-局域网验收)。[S7 组合复测](progress/A-13-S7实验验收.md#8-新旧停服记录与同轮复核)已验证新旧停服日志和同轮三份报告，18 项仍待正式签收。各组任务见[四人分工](13-项目交接与四人分工.md)。
+**A 分支已完成 S5 和 S6。** [正式房间](progress/A-12-S5接口联调.md#9-s5-集成验收)和 [QUIC 页面](progress/A-13-S6页面专项验收.md#14-合入后的正式验收)各通过 16/16。[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍缺 [A-08 实体双机验收](06-程序测试与验收设计.md#62-局域网验收)。[S7 组合复测](progress/A-13-S7实验验收.md#8-新旧停服记录与同轮复核)已核对新旧停服日志。[#33](https://github.com/kirisaaame/ecnu-cryp-project/pull/33) 的三次并行运行中两次启动超时，S7-17 暂未通过。各组任务见[四人分工](13-项目交接与四人分工.md)。
 
 ### 2.2 目标运行结构
 
@@ -246,7 +246,7 @@ Q-S7 要求逐一核对证书验证、重复请求检查和消息解析节点。
 
 - 当前分支、复测项与依赖关系见[交接入口](README.md)。
 - S7 完成三类核心实验后，可按[扩展实验](04-安全实验与教学事件设计.md#4-可选实验边界)比较独立认证样本与伪造数值，补充回执延迟和资格判断。
-- **S6 已签收，协作流开始接入。** [#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 的[战术聊天室](20-混合信道加密与战术聊天室.md)以 [`95e6c4c`](https://github.com/kirisaaame/ecnu-cryp-project/commit/95e6c4cd14500fbc2e9eebc7ce8f283e5e7f175a) 为基线，A 已发布[协议与样例](20-混合信道加密与战术聊天室.md#7-协作流-v1-接口)，D 已交付[页面预演](progress/D-05-混合信道战术聊天室准备.md)。正式入口仍关闭，C 的 [#25](https://github.com/kirisaaame/ecnu-cryp-project/pull/25) 已合入 A。组合版 `d745158` 已验证正常关流和换流重开。C 的 [#32](https://github.com/kirisaaame/ecnu-cryp-project/pull/32) 已通过原 23 项，尚有[四项关流问题](20-混合信道加密与战术聊天室.md#8-房间层复审)，未合入 A。B 按 [A 的 Rust 接口](20-混合信道加密与战术聊天室.md#72-帧和方向)接入加密和第二条流。保留默认单流，双流另验 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 全部 12 项。S7 的 18 项照常单列，S9 五轮采样不混入聊天流量。
+- **S6 已签收，协作流开始接入。** [#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 的[战术聊天室](20-混合信道加密与战术聊天室.md)以 [`95e6c4c`](https://github.com/kirisaaame/ecnu-cryp-project/commit/95e6c4cd14500fbc2e9eebc7ce8f283e5e7f175a) 为基线，A 已发布[协议与样例](20-混合信道加密与战术聊天室.md#7-协作流-v1-接口)，D 已交付[页面预演](progress/D-05-混合信道战术聊天室准备.md)。正式入口仍关闭，C 的 [#25](https://github.com/kirisaaame/ecnu-cryp-project/pull/25) 已合入 A。组合版 `64405f8` 已验证正常关流、换流重开和慢读排空。C 的 [#32](https://github.com/kirisaaame/ecnu-cryp-project/pull/32) 已通过 26 项状态机和 3 项回调检查，仍有[旧流取消问题](20-混合信道加密与战术聊天室.md#8-房间层复审)，未合入 A。B 按 [A 的 Rust 接口](20-混合信道加密与战术聊天室.md#72-帧和方向)接入加密和第二条流。保留默认单流，双流另验 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 全部 12 项。S7 的 18 项照常单列，S9 五轮采样不混入聊天流量。
 
 ## 18. 外部依据与版本复核
 

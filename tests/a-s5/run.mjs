@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const [checkout, filter] = process.argv.slice(2);
-if (!checkout || process.argv.length > 4 || (filter && !/^(?:S5-(?:0[5-9]|1[0-6])|S7-05|CHAT-CLOSE)$/.test(filter))) {
-  throw new Error('Usage: node tests/a-s5/run.mjs <room-checkout> [S5-05..S5-16 | S7-05 | CHAT-CLOSE]');
+if (!checkout || process.argv.length > 4 || (filter && !/^(?:S5-(?:0[5-9]|1[0-6])|S7-05|CHAT-CLOSE|CHAT-STREAM|CHAT-PRESSURE)$/.test(filter))) {
+  throw new Error('Usage: node tests/a-s5/run.mjs <room-checkout> [S5-05..S5-16 | S7-05 | CHAT-CLOSE | CHAT-STREAM | CHAT-PRESSURE]');
 }
 const room = resolve(checkout);
 const certs = join(room, 'local-data/certs/quic');
@@ -38,6 +38,7 @@ name = "rooms"
 path = ${path(root, 'tests/a-s5/rooms.rs')}
 [features]
 chat-actor = []
+chat-pressure = []
 [dependencies]
 anyhow = "1"
 serde_json = "1"
@@ -48,9 +49,10 @@ ${['sgl-protocol', 'sgl-transport', 'sgl-room'].map(name =>
   `${name} = { path = ${path(room, 'crates', name)} }`).join('\n')}
 `);
 
-const chatActor = filter === 'CHAT-CLOSE';
+const chatActor = filter === 'CHAT-CLOSE' || filter === 'CHAT-STREAM';
+const feature = chatActor ? 'chat-actor' : filter === 'CHAT-PRESSURE' ? 'chat-pressure' : null;
 function cargo(command, ...rest) {
-  const args = [command, ...(chatActor ? ['--features', 'chat-actor'] : []), ...rest];
+  const args = [command, ...(feature ? ['--features', feature] : []), ...rest];
   const r = spawnSync('cargo', args, { cwd: work, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(r.stderr);
@@ -71,7 +73,11 @@ const cases = ['s5_05_resend', 's5_06_lost', 's5_06_fixed_disconnect', 's5_06_li
   'lifecycle::s5_12_restart', 'lifecycle::s5_13_budget', 'pressure::s5_14_room_queue',
   'pressure::s5_14_output', 'wire::s5_14_rate', 'lifecycle::s5_15_win', 'lifecycle::s5_15_loss',
   'wire::s5_16_ai', 'wire::resume::s7_05_ticket'];
-if (chatActor) cases.push('chat_actor::chat_close_current', 'chat_actor::chat_close_full', 'chat_actor::chat_close_old_input');
+if (chatActor) cases.push(
+  'chat_actor::chat_close_current', 'chat_actor::chat_close_full', 'chat_actor::chat_close_old_input',
+  'chat_actor::chat_stream_current_cancel', 'chat_actor::chat_stream_old_cancel_pending', 'chat_actor::chat_stream_old_cancel_bound',
+);
+if (filter === 'CHAT-PRESSURE') cases.push('chat_pressure::chat_pressure_limit', 'chat_pressure::chat_pressure_play');
 function revision(cwd) {
   const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
   return git.status === 0 ? git.stdout.trim() : null;
@@ -99,7 +105,12 @@ for (const name of cases.filter(n => !filter ? !n.includes('::s7_') : n.split(':
     return i >= 0 && dequeued[i + 1] === second;
   });
   const notes = [...r.stdout.matchAll(/a_result=([^\r\n]+)/g)].map(m => m[1]);
-  if (chatActor) notes.push(`close_queue_full=${(r.stdout.match(/event=chat_close_submitted result=full/g) ?? []).length}`);
+  if (chatActor) {
+    for (const result of ['full', 'deferred']) {
+      const marker = 'event=chat_close_submitted result=' + result;
+      notes.push('close_queue_' + result + '=' + (r.stdout.split(marker).length - 1));
+    }
+  }
   const counts = notes.map(line => /^dequeued=(\d+) decided=(\d+) closed=\d+ cleaned=\d+$/.exec(line)).filter(Boolean);
   const race = name.startsWith('s5_08');
   // RoomService counts Web controls but only logs individual dequeues for game frames.
