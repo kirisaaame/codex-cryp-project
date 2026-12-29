@@ -178,7 +178,10 @@ async function execute(config, signal, publish, seen, observe) {
     const start = performance.now();
     // EOF tells the supervisor to signal only its own child and wait for it.
     if (child && !child.stdin.destroyed) { mark('stdin_end'); child.stdin.end(); }
-    const [code] = await Promise.all([exit, page?.close(), clear(temp)]);
+    // A cancelled child may still need its fixture before registering for
+    // Ctrl+C. On this path only remove a pending fixture after child exit.
+    const [code] = await Promise.all([exit, page?.close()]);
+    await clear(temp);
     report.exit = code ?? null;
     mark('cleanup_done');
     report.elapsed_ms = Math.ceil(performance.now() - start);

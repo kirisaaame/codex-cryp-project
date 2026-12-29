@@ -4,6 +4,53 @@ import test from 'node:test';
 import { readiness, limitMs } from '../server/experiments/readiness.mjs';
 import { supervisorReader } from '../server/experiments/supervisor.mjs';
 
+// Only the child program is substituted. The supervisor, hidden console,
+// ownership checks, cancellation pipe and Windows Ctrl+C are real.
+function registrationProbe(mode) {
+  const probe = String.raw`
+import runpy, subprocess, sys
+program = """
+import signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+time.sleep(0.95)
+if sys.argv[1] == 'delayed':
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    print('room_phase=signal_ready 950', file=sys.stderr, flush=True)
+else:
+    print('room_phase=signal_ready invalid', file=sys.stderr, flush=True)
+for _ in range(500):
+    time.sleep(0.01)
+sys.exit(2)
+"""
+spawn = subprocess.Popen
+subprocess.Popen = lambda args, **kw: spawn([sys.executable, "-I", "-S", "-u", "-c", program, sys.argv[1]], **kw)
+runpy.run_path("tests/s6/ctrl_c.py")
+`;
+  const result = spawnSync('python', ['-I', '-S', '-u', '-c', probe, mode], {
+    windowsHide: true, encoding: 'utf8', timeout: 10000, input: '1',
+    env: { ...process.env, SGL_QUIC_ISOLATION: 'test' },
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('Windows PID cancellation waits beyond 500 ms for a registered handler',
+  { skip: process.platform !== 'win32' }, () => {
+    const result = registrationProbe('delayed');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /waiting_signal[\s\S]+room_phase=signal_ready 950[\s\S]+sent_interrupt[\s\S]+room_exit 0/);
+    assert.doesNotMatch(result.stdout + result.stderr, /signal_unconfirmed|stop_timeout|forced/);
+  });
+
+test('Windows absent registration exhausts the stop budget without sending Ctrl+C',
+  { skip: process.platform !== 'win32' }, () => {
+    const result = registrationProbe('missing');
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /waiting_signal[\s\S]+signal_unconfirmed[\s\S]+stop_timeout[\s\S]+room_exit 1/);
+    assert.doesNotMatch(result.stderr, /sent_interrupt|interrupt_failed/);
+    assert.match(result.stdout, /event=forced/);
+  });
+
 test('Windows supervisor preserves high-bit room status separately from its own exit',
   { skip: process.platform !== 'win32' }, () => {
     // Simulate a room which already exited. No console signal or real room

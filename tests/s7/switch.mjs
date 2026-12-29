@@ -1,5 +1,5 @@
-// One cold start, uninterrupted switches in both directions, then a cancelled
-// launch. Never retry or mask a failed run. All files contain aliases only.
+// Run the switch sequence and early cancellations, or reproduce the normal
+// PID cancellation alone with --pid-only. Never retry a failed run.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createLauncher } from '../../server/experiments/launcher.mjs';
@@ -9,7 +9,9 @@ import { check, released, safe } from './check.mjs';
 const runs = new Map();
 const cancel = new AbortController();
 let interrupt = false;
+let activeAlias;
 const owner = createLauncher((alias, line) => {
+  activeAlias = alias;
   if (!runs.has(alias)) runs.set(alias, []);
   runs.get(alias).push(line);
   if (interrupt && line.startsWith('event=ready ')) cancel.abort();
@@ -19,31 +21,40 @@ const summary = [];
 
 // Cancel on the private PID line, before Node has seen room_config. On
 // Windows this can reach the watcher before Rust has registered Ctrl+C.
-async function cancelOnPid() {
+async function cancelOnPid(scenario) {
   const controller = new AbortController();
-  let alias, udpPort;
+  activeAlias = undefined;
+  let udpPort;
   const early = createLauncher((key, line) => {
+    activeAlias = key;
     if (line.startsWith('room_pid=')) {
-      alias = key;
       controller.abort();
     }
     if (line.startsWith('event=isolation ')) udpPort = Number(/ udp_port=(\d+) /.exec(line)?.[1]);
   });
   try {
-    await assert.rejects(early.start('normal', { signal: controller.signal }), { name: 'AbortError' });
-    const life = await lifecycle(alias);
-    check(!life.published && !life.forced && !life.interrupt_failure && !life.supervisorError &&
-      life.elapsed_ms <= 3000 && life.timeline.some(t => t.stage === 'sent_interrupt'), 'PID cancellation');
+    await assert.rejects(early.start(scenario, { signal: controller.signal }), error => {
+      if (error !== controller.signal.reason) throw error;
+      return true;
+    });
+    const life = await lifecycle(activeAlias);
+    await released({ tcpPort: life.tcpPort, udpPort });
+    const stages = life.timeline.map(t => t.stage);
+    check(life.alias === activeAlias && life.scenario === scenario && life.readiness.outcome === 'cancelled' &&
+      !life.published && !life.forced && !life.interrupt_failure && !life.supervisorError &&
+      life.elapsed_ms <= 3000 && stages.includes('startup_cancelled') && stages.includes('sent_interrupt') &&
+      !stages.some(s => ['published', 'stop_timeout', 'signal_unconfirmed'].includes(s)), 'PID cancellation');
     if (process.platform === 'win32') {
       check(udpPort && life.stopped && life.exit === 0 && life.room_exit === 0 &&
+        stages.includes('signal_ready') && stages.indexOf('signal_ready') < stages.indexOf('sent_interrupt') &&
         life.room_ms?.interrupted >= life.room_ms?.signal_ready, 'interrupt before handler');
     }
-    await released({ tcpPort: life.tcpPort, udpPort });
-    return alias;
+    return activeAlias;
   } finally { await early.stop(); }
 }
 
 async function verify(run) {
+  activeAlias = run.alias;
   const result = await run.closed;
   const timing = result.readiness;
   check(timing.outcome === 'ready' && timing.last === 'ready' && timing.elapsed_ms <= timing.limit_ms &&
@@ -67,7 +78,7 @@ async function verify(run) {
   summary.push({ alias: run.alias, ...timing, stop_ms: result.elapsed_ms });
 }
 
-try {
+async function switches() {
   let previous;
   for (let i = 0; i < 12; i++) {
     const current = await owner.start(i % 2 ? 'forged_value' : 'duplicate_request');
@@ -81,18 +92,25 @@ try {
   await verify(previous);
   interrupt = true;
   await assert.rejects(owner.start('duplicate_request', { signal: cancel.signal }), { name: 'AbortError' });
-  const cancelled = await lifecycle([...runs.keys()].at(-1));
+  const cancelled = await lifecycle(activeAlias);
   check(!cancelled.published && cancelled.udpPort && !cancelled.forced && cancelled.stopped && cancelled.exit === 0 &&
     cancelled.timeline.some(t => t.stage === 'startup_cancelled'), 'startup cancellation');
   roomShutdown(runs.get(cancelled.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
   await released(cancelled);
-  const pidCancelled = await cancelOnPid();
-  console.log(safe({ cold: summary[0].alias, switched: summary.length - 1, cancelled: cancelled.alias, pidCancelled,
+  return { cold: summary[0].alias, switched: summary.length - 1, cancelled: cancelled.alias,
     max_ready_ms: Math.max(...summary.map(s => s.elapsed_ms)), max_stop_ms: Math.max(...summary.map(s => s.stop_ms)),
     max_supervisor_ms: Math.max(...summary.map(s => s.supervisor_ms)),
     max_popen_ms: Math.max(...summary.map(s => s.popen_ms)),
-    max_first_line_ms: Math.max(...summary.map(s => s.first_line_ms)) }));
+    max_first_line_ms: Math.max(...summary.map(s => s.first_line_ms)) };
+}
+
+try {
+  const pidOnly = process.argv.includes('--pid-only');
+  const result = pidOnly ? {} : await switches();
+  result.pidCancelled = await cancelOnPid('normal');
+  if (!pidOnly) result.fixedPidCancelled = await cancelOnPid('duplicate_request');
+  console.log(safe(result));
 } catch (e) {
-  console.error('Switch failed', e.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? [...runs.keys()].at(-1), e.name);
+  console.error('Switch failed', e.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? activeAlias ?? 'unknown', e.name);
   process.exitCode = 1;
 } finally { await owner.stop(); }

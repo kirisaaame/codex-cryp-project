@@ -15,6 +15,7 @@ export function supervisorReader(report, mark, elapsed, permit) {
     if (phase) {
       report.room_ms ??= {};
       report.room_ms[phase[1]] = Number(phase[2]);
+      if (phase[1] === 'signal_ready') mark('signal_ready');
       return;
     }
     const status = /^supervisor=room_exit (-?\d{1,10})$/.exec(line);

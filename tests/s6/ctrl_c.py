@@ -80,9 +80,9 @@ with subprocess.Popen(
         def phases():
             for record in room.stderr:
                 if re.fullmatch(rb"room_phase=(entered|signal_ready|bind_start|bound|interrupted|signal_closed) [0-9]{1,9}\r?\n", record):
+                    diagnostic(record.rstrip().decode("ascii"))
                     if record.startswith(b"room_phase=signal_ready "):
                         signal_ready.set()
-                    diagnostic(record.rstrip().decode("ascii"))
 
         reader = threading.Thread(target=phases)
         reader.start()
@@ -91,15 +91,22 @@ with subprocess.Popen(
     def watch():
         # Also clean up if the parent disappears.
         os.read(sys.stdin.fileno(), 1)
-        deadline = time.monotonic() + (3 if isolated else 6)
-        if isolated and windows and room.poll() is None and not signal_ready.is_set():
-            # Popen can return before the hidden console and Rust handler
-            # are ready. Allow a bounded registration window within stop.
-            diagnostic("supervisor=waiting_signal")
-            if not signal_ready.wait(0.5):
-                diagnostic("supervisor=signal_unconfirmed")
+        budget = 3 if isolated else 6
+        deadline = time.monotonic() + budget
         if room.poll() is None:
             try:
+                # A PID is not proof that the child handles Ctrl+C. Never
+                # signal an unconfirmed console. Registration and draining
+                # share one deadline; neither phase restarts the clock.
+                if isolated and windows and not signal_ready.is_set():
+                    diagnostic("supervisor=waiting_signal")
+                    if not signal_ready.wait(max(0, deadline - time.monotonic())):
+                        diagnostic("supervisor=signal_unconfirmed")
+                        raise subprocess.TimeoutExpired(binary, budget)
+                    if room.poll() is not None:
+                        return
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(binary, budget)
                 interrupt(room.pid)
                 diagnostic("supervisor=sent_interrupt")
                 room.wait(timeout=max(0, deadline - time.monotonic()))
