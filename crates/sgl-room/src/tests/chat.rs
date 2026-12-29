@@ -5,11 +5,132 @@
 
 use super::*;
 use crate::chat::{
-    ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus, Role,
+    Chat, ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus,
+    Role,
 };
 
 /// 4 字节占位数据，只用来验证外层编码形状，不是任何密码库的测试向量。
 const DATA: &str = "AQIDBA==";
+
+/// 直接驱动房间层状态机，不经过 actor；用于逐条核对 A 的九项复验口径。
+fn feed(
+    chat: &mut Chat,
+    state: &GameState,
+    role: Role,
+    input: ChatInput,
+    now: std::time::Instant,
+) -> Vec<ChatOutbound> {
+    let mut out = Vec::new();
+    chat.submit(state, role, input, now, &mut |_, frame| {
+        out.push(frame);
+        true
+    });
+    out
+}
+
+fn chat_state(id: &str) -> (Chat, GameState) {
+    (Chat::new(ChatLimits::default()), fixture_named(id))
+}
+
+fn count_closed(out: &[ChatOutbound], reason: ChatReason) -> usize {
+    out.iter()
+        .filter(|frame| {
+            matches!(
+                frame,
+                ChatOutbound::Close {
+                    reason: actual,
+                    ..
+                } if *actual == reason
+            )
+        })
+        .count()
+}
+
+fn count_reject(out: &[ChatOutbound], reason: ChatReason) -> usize {
+    out.iter()
+        .filter(|frame| {
+            matches!(
+                frame,
+                ChatOutbound::Reject {
+                    reason: actual,
+                } if *actual == reason
+            )
+        })
+        .count()
+}
+
+fn count_bound(out: &[ChatOutbound]) -> usize {
+    out.iter()
+        .filter(|frame| matches!(frame, ChatOutbound::Bound { .. }))
+        .count()
+}
+
+fn count_forward(out: &[ChatOutbound]) -> usize {
+    out.iter()
+        .filter(|frame| matches!(frame, ChatOutbound::Forward(_)))
+        .count()
+}
+
+fn generation_of(out: &[ChatOutbound]) -> Option<u32> {
+    out.iter().find_map(|frame| match frame {
+        ChatOutbound::Bound { generation, .. } => Some(*generation),
+        _ => None,
+    })
+}
+
+fn open(chat: &mut Chat, state: &GameState, now: std::time::Instant) -> Vec<ChatOutbound> {
+    let mut out = feed(chat, state, Role::Initiator, ChatInput::Open, now);
+    out.extend(feed(chat, state, Role::Responder, ChatInput::Open, now));
+    out
+}
+
+/// 两端先后同意，返回绑定的代次。
+fn paired(id: &str) -> (Chat, GameState, u32, std::time::Instant) {
+    let (mut chat, state) = chat_state(id);
+    let now = std::time::Instant::now();
+    let out = open(&mut chat, &state, now);
+    assert_eq!(count_bound(&out), 2, "两端各一条 bound: {out:?}");
+    let generation = generation_of(&out).expect("绑定代次");
+    (chat, state, generation, now)
+}
+
+fn step_of(generation: u32, role: Role, step: u8) -> ChatInput {
+    ChatInput::Handshake {
+        generation,
+        direction: role.direction(),
+        step,
+        data: DATA.to_string(),
+    }
+}
+
+fn seq_of(generation: u32, role: Role, seq: u32) -> ChatInput {
+    ChatInput::Record {
+        generation,
+        direction: role.direction(),
+        seq,
+        data: DATA.to_string(),
+    }
+}
+
+/// `paired` 之后走完 1→2→1 三步握手。
+fn handshaked(id: &str) -> (Chat, GameState, u32, std::time::Instant) {
+    let (mut chat, state, generation, now) = paired(id);
+    for (role, step) in [
+        (Role::Initiator, 1),
+        (Role::Responder, 2),
+        (Role::Initiator, 3),
+    ] {
+        let out = feed(
+            &mut chat,
+            &state,
+            role,
+            step_of(generation, role, step),
+            now,
+        );
+        assert_eq!(count_forward(&out), 1, "第 {step} 步应转发");
+    }
+    (chat, state, generation, now)
+}
 
 fn chat_config(wait: Duration) -> RoomConfig {
     RoomConfig {
@@ -249,6 +370,51 @@ async fn handshake_step(
     assert!(from.take_chat().is_empty(), "握手不回报 relay");
 }
 
+/// 走完 1→2→1 三步握手，两端都不留帧，便于后续只核对记录。
+async fn handshake_all(
+    service: &RoomService,
+    alpha: &Arc<Mock>,
+    alpha_rx: &mut MockReceiver,
+    beta: &Arc<Mock>,
+    beta_rx: &mut MockReceiver,
+    room: Uuid,
+    generation: u32,
+) {
+    handshake_step(
+        service,
+        alpha,
+        alpha_rx,
+        beta,
+        room,
+        generation,
+        Direction::I2r,
+        1,
+    )
+    .await;
+    handshake_step(
+        service,
+        beta,
+        beta_rx,
+        alpha,
+        room,
+        generation,
+        Direction::R2i,
+        2,
+    )
+    .await;
+    handshake_step(
+        service,
+        alpha,
+        alpha_rx,
+        beta,
+        room,
+        generation,
+        Direction::I2r,
+        3,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn chat_forwards_handshake_and_records() {
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
@@ -360,6 +526,16 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
     let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
 
     let record = ChatInput::Record {
         generation,
@@ -449,11 +625,21 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
 
 #[tokio::test]
 async fn chat_limits_rate_and_queue() {
-    // 限速：每发送端滚动 1 秒内 5 条，第 6 条关闭。
+    // 限速：首条确认另计，其余滚动 1 秒内 5 条；序号 7 才关闭。
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
     let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
-    for seq in 1..=5u32 {
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
+    for seq in 1..=6u32 {
         service.chat(
             &alpha,
             ChatInput::Record {
@@ -466,13 +652,17 @@ async fn chat_limits_rate_and_queue() {
     }
     settle(&service, &alpha, &mut alpha_rx, room).await;
     let _ = alpha.take_chat();
-    let _ = beta.take_chat();
+    assert_eq!(
+        beta.take_chat().len(),
+        6,
+        "序号 1 是确认帧，2～6 都在窗口配额内"
+    );
     service.chat(
         &alpha,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
-            seq: 6,
+            seq: 7,
             data: DATA.to_string(),
         },
     );
@@ -483,7 +673,7 @@ async fn chat_limits_rate_and_queue() {
             generation,
             reason: ChatReason::Limit,
         }],
-        "第 6 条不转发，直接关闭"
+        "序号 7 不转发，直接关闭"
     );
     assert_eq!(service.metrics().chat_active, 0);
 
@@ -498,6 +688,16 @@ async fn chat_limits_rate_and_queue() {
     });
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
     let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
     beta.chat_down.store(true, Ordering::Relaxed);
     for seq in 1..=16u32 {
         service.chat(
@@ -795,6 +995,16 @@ async fn chat_cross_room_isolation_and_unjoined() {
         room,
     )
     .await;
+    handshake_all(
+        &service,
+        &first,
+        &mut first_rx,
+        &first_peer,
+        &mut first_peer_rx,
+        room,
+        generation,
+    )
+    .await;
 
     // 另一房间用同一代次号发记录：没有绑定，一律丢弃，不影响本房间会话。
     service.chat(
@@ -853,6 +1063,16 @@ async fn chat_counters_stay_separate_and_return_to_baseline() {
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
     let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
     service.chat(
         &alpha,
         ChatInput::Record {
@@ -883,4 +1103,221 @@ async fn chat_counters_stay_separate_and_return_to_baseline() {
         }),
         "停服尽力通知在绑队友"
     );
+}
+
+/// A 的九项复验之一（资格）：实验开局的两端都只能拿到 `NOT_ELIGIBLE`。
+#[tokio::test]
+async fn chat_rejects_experiment_rooms() {
+    for id in ["F-DUP", "F-FORGED"] {
+        let state = fixture_named(id);
+        let room = Uuid::parse_str(state.room_id.as_str()).expect("固定房号");
+        let run = Uuid::parse_str(state.experiment_run_id.as_deref().expect("实验编号"))
+            .expect("实验编号");
+        let service = RoomService::spawn(config_with(state));
+
+        let (alpha, mut alpha_rx) = mock();
+        let id_alpha = Uuid::new_v4();
+        service.test_submit(
+            &alpha,
+            cmd(
+                id_alpha,
+                None,
+                None,
+                None,
+                join_run(Some(room), "甲", Some(run)),
+            ),
+        );
+        assert_eq!(status(&reply(&mut alpha_rx, id_alpha).await), "applied");
+        let (beta, mut beta_rx) = mock();
+        let id_beta = Uuid::new_v4();
+        service.test_submit(
+            &beta,
+            cmd(
+                id_beta,
+                None,
+                None,
+                None,
+                join_run(Some(room), "乙", Some(run)),
+            ),
+        );
+        assert_eq!(status(&reply(&mut beta_rx, id_beta).await), "applied");
+        let _ = push(&mut alpha_rx, "joined").await;
+
+        for (sink, rx, who) in [
+            (&alpha, &mut alpha_rx, "座位 1"),
+            (&beta, &mut beta_rx, "座位 2"),
+        ] {
+            service.chat(sink, ChatInput::Open);
+            settle(&service, sink, rx, room).await;
+            assert_eq!(
+                sink.take_chat(),
+                vec![ChatOutbound::Reject {
+                    reason: ChatReason::NotEligible,
+                }],
+                "{id} {who} 不在协作流范围内"
+            );
+        }
+        let metrics = service.metrics();
+        assert_eq!(metrics.chat_active, 0, "{id} 不留下待定申请");
+        assert_eq!(metrics.chat_bindings, 0, "{id} 不分配代次");
+    }
+}
+
+/// A 的九项复验之一（资格）：夹具直接驱动状态机时同样是两条拒绝、零绑定。
+#[test]
+fn chat_direct_fixtures_only_allow_normal_battle() {
+    for id in ["F-DUP", "F-FORGED"] {
+        let (mut chat, state) = chat_state(id);
+        let out = open(&mut chat, &state, std::time::Instant::now());
+        assert_eq!(count_reject(&out, ChatReason::NotEligible), 2, "{id}");
+        assert_eq!(count_bound(&out), 0, "{id}");
+        assert!(!chat.active(), "{id} 不留待定申请或绑定");
+    }
+}
+
+/// A 的九项复验之一（阶段）：座位 2 不得发第一步，方向与角色必须同时对上。
+#[test]
+fn chat_direct_handshake_follows_seat_order() {
+    let (mut chat, state, generation, now) = paired("F-NORMAL");
+    let out = feed(
+        &mut chat,
+        &state,
+        Role::Responder,
+        step_of(generation, Role::Responder, 1),
+        now,
+    );
+    assert_eq!(count_closed(&out, ChatReason::BadOrder), 2, "两端都关闭");
+    assert_eq!(count_forward(&out), 0, "不转发错误阶段");
+    assert!(!chat.active());
+}
+
+/// A 的九项复验之一（阶段）：第三步完成前不得转发记录。
+#[test]
+fn chat_direct_record_waits_for_handshake() {
+    let (mut chat, state, generation, now) = paired("F-NORMAL");
+    let out = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 1),
+        now,
+    );
+    assert_eq!(count_closed(&out, ChatReason::BadOrder), 2);
+    assert_eq!(count_forward(&out), 0);
+    assert!(!chat.active());
+}
+
+/// A 的九项复验之一（限速）：首条确认单独计，2～6 转发，7 才超限。
+#[test]
+fn chat_direct_confirmation_is_counted_separately() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    let confirm = feed(
+        &mut chat,
+        &state,
+        Role::Responder,
+        seq_of(generation, Role::Responder, 1),
+        now,
+    );
+    assert_eq!(count_forward(&confirm), 1, "对端确认先转发");
+    for seq in 1..=6 {
+        let out = feed(
+            &mut chat,
+            &state,
+            Role::Initiator,
+            seq_of(generation, Role::Initiator, seq),
+            now,
+        );
+        assert_eq!(count_forward(&out), 1, "同一窗口内序号 {seq} 仍可转发");
+    }
+    let limited = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 7),
+        now,
+    );
+    assert_eq!(
+        count_closed(&limited, ChatReason::Limit),
+        2,
+        "序号 7 才超限"
+    );
+    assert_eq!(count_forward(&limited), 0);
+}
+
+/// A 的九项复验之一（限速对照）：确认已满 1000 ms 时窗口同样从记录重新起算。
+#[test]
+fn chat_direct_aged_confirmation_keeps_window() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    let confirm = feed(
+        &mut chat,
+        &state,
+        Role::Responder,
+        seq_of(generation, Role::Responder, 1),
+        now,
+    );
+    assert_eq!(count_forward(&confirm), 1);
+    let later = now + Duration::from_millis(1000);
+    for seq in 1..=6 {
+        let out = feed(
+            &mut chat,
+            &state,
+            Role::Initiator,
+            seq_of(generation, Role::Initiator, seq),
+            later,
+        );
+        assert_eq!(count_forward(&out), 1, "序号 {seq} 在移出窗口后仍可转发");
+    }
+    let limited = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 7),
+        later,
+    );
+    assert_eq!(count_closed(&limited, ChatReason::Limit), 2);
+}
+
+/// A 的九项复验之一（清理）：上一代的 `close` 不得作废新申请。
+#[test]
+fn chat_direct_stale_close_keeps_new_request() {
+    let (mut chat, state, generation, now) = paired("F-NORMAL");
+    let stale = ChatInput::Close {
+        generation,
+        reason: ChatReason::Cancelled,
+    };
+    let _ = feed(&mut chat, &state, Role::Initiator, stale.clone(), now);
+    assert!(!chat.active(), "当前会话按代次正常结束");
+
+    let _ = feed(&mut chat, &state, Role::Initiator, ChatInput::Open, now);
+    let token = chat.pending_token().expect("新申请");
+    let _ = feed(&mut chat, &state, Role::Initiator, stale, now);
+    assert_eq!(chat.pending_token(), Some(token), "旧代关闭不影响新申请");
+
+    let out = feed(&mut chat, &state, Role::Responder, ChatInput::Open, now);
+    assert_eq!(
+        out,
+        vec![
+            ChatOutbound::Bound {
+                generation: generation + 1,
+                role: Role::Initiator,
+            },
+            ChatOutbound::Bound {
+                generation: generation + 1,
+                role: Role::Responder,
+            },
+        ],
+        "新申请仍能绑定下一代"
+    );
+}
+
+/// A 的九项复验之一（清理）：对端离开同样撤销待定申请与期限任务。
+#[test]
+fn chat_direct_member_change_clears_pending() {
+    let (mut chat, state) = chat_state("F-NORMAL");
+    let now = std::time::Instant::now();
+    let _ = feed(&mut chat, &state, Role::Initiator, ChatInput::Open, now);
+    assert!(chat.pending_token().is_some(), "先有待定申请");
+    let step = chat.leave(Role::Responder, &mut |_, _| true);
+    assert!(!chat.active(), "成员变更即撤销申请");
+    assert!(step.deadline.is_none(), "期限任务随申请一并撤销");
 }

@@ -257,19 +257,14 @@ impl RoomService {
     }
 
     fn submit_chat(&self, sink: &Arc<dyn Sink>, input: ChatInput) {
-        let connection = sink.connection_id();
         let event = Event::Chat {
             sink: sink.clone(),
             input,
         };
         match self.inner.tx.try_send(event) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                println!("event=chat_submitted result=full connection_id={connection}")
-            }
-            Err(TrySendError::Closed(_)) => {
-                println!("event=chat_submitted result=closed connection_id={connection}")
-            }
+            Err(TrySendError::Full(_)) => println!("event=chat_submitted result=full"),
+            Err(TrySendError::Closed(_)) => println!("event=chat_submitted result=closed"),
         }
     }
 
@@ -563,23 +558,22 @@ impl Actor {
             });
             self.chat_deadlines.insert((room_id, token), handle);
         }
+        // 协作流日志不带房间、连接或玩家标识：只留本轮代次、条数与结果码，
+        // 由计数区分来源，原始标识一个字符都不落地。
         if let Some(generation) = step.bound {
             self.counters.chat_bindings.fetch_add(1, Ordering::Relaxed);
-            println!("event=chat_bound room_id={room_id} generation={generation}");
+            println!("event=chat_bound generation={generation}");
         }
         if step.records > 0 {
             self.counters
                 .chat_frames
                 .fetch_add(step.records, Ordering::Relaxed);
-            println!(
-                "event=chat_forwarded room_id={room_id} records={}",
-                step.records
-            );
+            println!("event=chat_forwarded records={}", step.records);
         }
         if let Some((generation, reason)) = step.closed {
             self.counters.chat_closed.fetch_add(1, Ordering::Relaxed);
             println!(
-                "event=chat_closed room_id={room_id} generation={generation} cause={}",
+                "event=chat_closed generation={generation} cause={}",
                 reason.as_str()
             );
         }

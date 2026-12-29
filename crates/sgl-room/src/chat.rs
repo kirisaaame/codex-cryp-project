@@ -357,7 +357,7 @@ impl Chat {
                 role, generation, direction, seq, &data, now, write, &mut step,
             ),
             ChatInput::Close { generation, reason } => {
-                self.close(role, generation, reason, write, &mut step)
+                self.close(generation, reason, write, &mut step)
             }
         }
         step.deadline = self.pending_token();
@@ -384,19 +384,16 @@ impl Chat {
     }
 
     /// 玩家离开（离房或断线）：申请作废，绑定会话结束。
+    ///
+    /// 任何一员变更都会让待定申请失去意义：申请方离开无人可绑定，对端离开
+    /// 则再无人同意。期限任务由调用方按返回的令牌撤销。
     pub(crate) fn leave(
         &mut self,
-        role: Role,
+        _role: Role,
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
     ) -> Step {
         let mut step = Step::default();
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.role == role)
-        {
-            self.pending = None;
-        }
+        self.pending = None;
         if self.session.is_some() {
             self.end(ChatReason::Ended, write, &mut step);
         }
@@ -539,21 +536,13 @@ impl Chat {
 
     fn close(
         &mut self,
-        role: Role,
         generation: u32,
         reason: ChatReason,
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
         step: &mut Step,
     ) {
         let Some(session) = &self.session else {
-            // 尚未绑定：等价于本端取消。
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.role == role)
-            {
-                self.pending = None;
-            }
+            // 没有当前绑定：旧代的关闭帧不能作废任何新申请，绑定前撤回只认 `cancel`。
             return;
         };
         // 旧代控制帧不能关闭新会话。
@@ -582,7 +571,13 @@ impl Chat {
             return;
         }
         let index = role.index();
-        let reason = if direction != role.direction() || number != session.step + 1 || number > 3 {
+        // XX 候选固定 1、2、3，方向依次 `i2r`、`r2i`、`i2r`：步号与座位必须同时对上。
+        let ordered = match number {
+            1 | 3 => role == Role::Initiator,
+            2 => role == Role::Responder,
+            _ => false,
+        };
+        let reason = if direction != role.direction() || !ordered || number != session.step + 1 {
             Some(ChatReason::BadOrder)
         } else if !opaque(data) {
             Some(ChatReason::BadFrame)
@@ -623,7 +618,8 @@ impl Chat {
         }
         let index = role.index();
         let mut reason = None;
-        if direction != role.direction() {
+        // 三步握手完成前不得转发记录：阶段错误按 `BAD_ORDER` 收尾。
+        if direction != role.direction() || session.step < 3 {
             reason = Some(ChatReason::BadOrder);
         } else if seq == 0 {
             reason = Some(ChatReason::BadFrame);
@@ -657,8 +653,12 @@ impl Chat {
         }
         let side = &mut session.sides[index];
         side.next_seq = seq + 1;
-        side.first = false;
-        side.recent.push_back(now);
+        if side.first {
+            // 首条是确认帧，只占一次独立配额，不进入滚动窗口。
+            side.first = false;
+        } else {
+            side.recent.push_back(now);
+        }
         side.queue.push_back(Queued::Record {
             seq,
             data: data.to_string(),
@@ -681,13 +681,12 @@ impl Chat {
             return;
         };
         let generation = session.generation;
-        for index in 0..2 {
-            let role = if index == 0 {
-                Role::Initiator
-            } else {
-                Role::Responder
-            };
-            while let Some(front) = session.sides[index].queue.front().cloned() {
+        for (side, role) in session
+            .sides
+            .iter_mut()
+            .zip([Role::Initiator, Role::Responder])
+        {
+            while let Some(front) = side.queue.front().cloned() {
                 let frame = match &front {
                     Queued::Handshake { step, data } => ChatForward::Handshake {
                         generation,
@@ -705,7 +704,7 @@ impl Chat {
                 if !write(ChatTarget::Role(role.peer()), ChatOutbound::Forward(frame)) {
                     break;
                 }
-                let _ = session.sides[index].queue.pop_front();
+                let _ = side.queue.pop_front();
                 if let Queued::Record { seq, .. } = front {
                     write(
                         ChatTarget::Role(role),
@@ -750,8 +749,13 @@ fn reject(write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool, role: Role, r
 }
 
 /// 成员资格：同一场正常战斗里的两名真人，座位 1、2 且都在线。
+///
+/// 业务实验（`scenario != "normal"` 或带实验编号）不属于协作流范围：
+/// 实验房的两端都只能收到 `NOT_ELIGIBLE`，不留下待定申请或绑定。
 fn eligible(state: &GameState) -> bool {
-    state.phase == Phase::PlayerPhase
+    state.scenario == "normal"
+        && state.experiment_run_id.is_none()
+        && state.phase == Phase::PlayerPhase
         && state.battle_id.is_some()
         && state.players.len() == 2
         && state
