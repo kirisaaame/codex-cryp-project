@@ -23,6 +23,9 @@ input,select {border:1px solid #405768;background:#0e1927;margin:8px 0 16px;min-
 #code {font:16px Consolas,monospace;letter-spacing:.2px}
 :focus-visible {outline:2px solid #8bedd3;outline-offset:2px}
 label {font-size:14px}
+#permission {font-size:14px;line-height:1.5}
+#temporary {width:auto;min-height:auto;margin:0 6px 0 0;accent-color:#79e6c1}
+#permission small {display:block;font-size:13px;margin:4px 0 10px}
 #submit {background:#79e6c1;color:#062822;margin-top:8px}
 #msg {margin:12px 0 0;min-height:24px;color:#9adccb}
 #msg.error {color:#ffb69f}
@@ -42,6 +45,10 @@ footer {margin-top:18px;border-top:1px solid #344757;padding-top:16px;font-size:
 <label id="key" hidden>房间码<input id="code" spellcheck="false" autocapitalize="none" placeholder="粘贴房主分享的完整房间码"></label>
 <label id="secret"><span id="caption">房间密码（选填）</span><input type="password" id="password" maxlength="128" autocomplete="new-password" placeholder="留空即可免密加入"></label>
 <p id="tip">留空时，同一局域网内知道房间码的人均可加入。</p>
+<div id="host-options">
+<label id="permission" hidden><input type="checkbox" id="temporary">仅本次建房，临时允许同一子网的队友连接
+<small>仅限所选 Windows 专用网卡和本机 Node 的 TCP、UDP 3443。需确认系统提示，关房自动撤销。已有放行规则可取消勾选。</small></label>
+</div>
 <button id="submit" type="submit">创建并进入大厅</button>
 <p id="msg" role="status" aria-live="polite"></p>
 </form>
@@ -57,7 +64,7 @@ function mode(host) {
   hosting = host;
   el('host').setAttribute('aria-pressed', String(host));
   el('join').setAttribute('aria-pressed', String(!host));
-  el('network').hidden = el('tip').hidden = !host;
+  el('host-options').hidden = el('network').hidden = el('tip').hidden = !host;
   el('key').hidden = host;
   el('secret').hidden = !host;
   el('password').value = '';
@@ -76,10 +83,12 @@ document.querySelector('form').onsubmit = async event => {
   busy = true;
   const controls = document.querySelectorAll('button, input, select');
   controls.forEach(c => c.disabled = true);
-  message(hosting ? '正在建立房间…' : '正在验证房主身份…');
+  const temporary = hosting && el('temporary').checked;
+  message(temporary ? '请确认 Windows 权限提示，等待网络检查完成…'
+    : hosting ? '正在建立房间…' : '正在验证房主身份…');
   let result;
   try {
-    result = await window.openRoom({ hosting, address: el('address').value,
+    result = await window.openRoom({ hosting, temporary, address: el('address').value,
       code: el('code').value.trim(), password: el('password').value });
   } catch { result = { message:'窗口异常，请重新启动联机入口。' }; }
   el('password').value = '';

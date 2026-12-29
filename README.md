@@ -23,7 +23,7 @@ npm start
 
 ### 同一局域网的两台电脑
 
-双方使用同一版本，首次运行 `npm ci` 和 `npm run lan:setup`。随后各自运行 `npm run lan:room`。房主可设置密码，也可以留空。队友粘贴房间码，有密码时再输入密码。详见[局域网联机步骤](web/README.md#房间码联机)。
+双方使用同一版本。Windows 可直接双击根目录的 [启动联机.cmd](启动联机.cmd)。房主选择专用网卡并确认 Windows 提示，同一子网无需填写队友 IP。加入方无需管理员权限。其他平台首次运行 `npm ci` 和 `npm run lan:setup`，随后各自运行 `npm run lan:room`。房主可设置密码，也可以留空。队友粘贴房间码，有密码时再输入密码。详见[局域网联机步骤](web/README.md#房间码联机)。
 
 ## 已实现的功能
 

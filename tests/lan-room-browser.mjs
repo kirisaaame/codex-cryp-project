@@ -11,23 +11,34 @@ const { expect } = await import('@playwright/test');
 const { playOne } = await import('./e2e/actions.mjs');
 const { address } = selectAddress(process.argv[2]);
 
-function open(onForm) {
+function open(onForm, firewall) {
   const ready = Promise.withResolvers();
-  const done = launchRoom({ headless: true, port: 0, onForm, onGame: p => ready.resolve(p) });
+  const done = launchRoom({ headless: true, port: 0, onForm, firewall, onGame: p => ready.resolve(p) });
   done.catch(ready.reject);
   return { page: ready.promise, done };
 }
 
 async function run(locked, previous) {
   const secret = locked ? randomBytes(10).toString('hex') : '';
+  let grants = 0;
+  const permission = async () => { grants++; throw new Error('DECLINED'); };
   const host = open(async form => {
     await form.selectOption('#address', address);
+    if (!locked) {
+      await expect(form.locator('#temporary')).toBeChecked();
+      await form.click('#submit');
+      await expect(form.locator('#msg')).toContainText('未获得 Windows 授权');
+      assert.equal(grants, 1);
+      await form.uncheck('#temporary');
+    } else {
+      await expect(form.locator('#temporary')).toBeHidden();
+    }
     await form.fill('#password', secret);
     await form.click('#submit');
     await form.waitForFunction(() => document.querySelector('#msg').classList.contains('error') ||
       document.querySelector('#msg').textContent.includes('已进入大厅'), null, { timeout: 22000 });
     assert.equal(await form.locator('#msg').innerText(), '已进入大厅。');
-  });
+  }, locked ? undefined : permission);
   let peer, guest, page;
   try {
     page = await host.page;
@@ -38,8 +49,14 @@ async function run(locked, previous) {
     assert.ok(!page.url().includes(code));
     if (locked) assert.ok(!(await page.content()).includes(secret));
     await page.click('#lan-dialog .button[data-close]');
+    await page.click('#room-button');
+    await expect(page.locator('#lan-dialog')).toBeVisible();
+    assert.equal(await page.inputValue('#lan-invite'), code);
+    await page.click('#lan-dialog .button[data-close]');
+    await expect(page.locator('#room-dialog')).toBeHidden();
     peer = open(async form => {
       await form.click('#join');
+      await expect(form.locator('#temporary')).toBeHidden();
       await expect(form.locator('#password')).toBeHidden();
       await form.fill('#code', code);
       await form.click('#submit');
@@ -57,11 +74,15 @@ async function run(locked, previous) {
       await form.waitForFunction(() => document.querySelector('#msg').classList.contains('error') ||
         document.querySelector('#msg').textContent.includes('已进入大厅'), null, { timeout: 22000 });
       assert.equal(await form.locator('#msg').innerText(), '已进入大厅。');
-    });
+    }, permission);
     guest = await peer.page;
+    assert.equal(grants, locked ? 0 : 1);
     await expect(page.locator('#peer-name')).toContainText('队友');
     await expect(guest.locator('#peer-name')).toContainText('房主');
     assert.ok(!guest.url().includes(code));
+    await guest.click('#room-button');
+    await expect(guest.locator('#room-dialog')).toBeHidden();
+    await expect(guest.locator('#lan-dialog')).toBeHidden();
     await assert.rejects(joinRoom(code, secret), /FULL/);
     for (const [actor, rev] of [[page, 3], [guest, 4]]) {
       await actor.click('#ready-player');

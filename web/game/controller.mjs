@@ -143,7 +143,17 @@ function prepareRoomDialog() {
   $('#room-dialog-copy').textContent = `固定实验房间 ${shortId(experiment.roomId)}：本页由独立实验实例提供，输入称呼后加入本轮固定开局，不能新建房间。`;
 }
 
+let enteredDedicatedRoom = false;
 function openRoomDialog() {
+  // The launcher publishes one room only. A second JoinRoom would orphan the shared code.
+  if (enteredDedicatedRoom) {
+    if (state.connected && state.snapshot?.phase === 'Waiting' && me()?.player_id === state.snapshot.host_player_id) {
+      $('#invite-peer').click();
+    } else {
+      notice('此窗口已绑定当前房间。要换房，请关闭窗口并重新打开联机入口。');
+    }
+    return;
+  }
   if (experiment?.invalid) throw new Error(`独立实验配置无效：${experiment.invalid}`);
   prepareRoomDialog();
   $('#room-warning').hidden = !state.snapshot;
@@ -181,6 +191,7 @@ export function initGame() {
     await connect();
     const response = await request(buildCommand('JoinRoom', joinRoomPayload(experiment, { mode, target, name })));
     if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') {
+      if (state.lan && window.sglRoom?.code) enteredDedicatedRoom = true;
       if (fixed) {
         notice(experiment.scenario === 'duplicate_request'
           ? '已加入固定实验房间。先正常打出一张牌，再点击「重发上次请求」。'
@@ -224,12 +235,14 @@ export function initGame() {
         case 'restore-settings': restoreSettings(); break;
         case 'room-button': openRoomDialog(); break;
         case 'quick-start': case 'new-demo':
+          if (state.lan && window.sglRoom?.code) { notice('当前为联机专用窗口，体验其他场景请另开普通页面。'); break; }
           if (experiment?.fixed) { openRoomDialog(); break; }
           if (state.snapshot) showScene('normal');
           else await quickStart(experiment?.invalid ? 'normal' : experiment?.scene ?? 'normal');
           break;
         case 'start-scene':
           $('#scene-dialog').close();
+          if (state.lan && window.sglRoom?.code) throw new Error('联机专用窗口不能切换到其他场景。');
           if (experiment) throw new Error('独立实验页面已固定场景，不能在本页切换。');
           if (state.sceneChoice === 'cert') { setScene('cert'); await connect(); await probeCertificate(); }
           else await quickStart(state.sceneChoice); break;
@@ -293,7 +306,7 @@ export function initGame() {
         case 'leave-game': $('#leave-dialog').showModal(); break;
         case 'confirm-leave':
           $('#leave-dialog').close(); if (state.connected && state.snapshot) await request(buildCommand('LeaveRoom')).catch(() => {});
-          disconnect(); state.snapshot = null; state.selected = null; state.lastPlay = null; renderGame(); notice('已离开。你可以重新开始或加入新的房间。'); break;
+          disconnect(); state.snapshot = null; state.selected = null; state.lastPlay = null; renderGame(); notice(enteredDedicatedRoom ? '已离开。请关闭本窗口结束本次联机，换房时重新打开联机入口。' : '已离开。你可以重新开始或加入新的房间。'); break;
         case 'retry-command': if (state.uncertain) { const command = state.uncertain; await request(command, { trace: '查询原请求裁决' }); } break;
         case 'export-events': exportEvents(state, transportName); break;
       }

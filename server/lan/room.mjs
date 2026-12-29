@@ -6,6 +6,10 @@ import { withPlayer } from './browser.mjs';
 import { hostRoom, joinRoom } from './seat.mjs';
 
 const messages = {
+  NETWORK_PROFILE: '所选网卡不是可用的专用网络。请核对网卡，或取消临时放行后再试。',
+  DECLINED: '未获得 Windows 授权，本次建房已取消。可以取消勾选，使用已有网络规则。',
+  FIREWALL: '没有确认两条临时规则生效，本次建房已取消。请检查 Windows 防火墙和脚本执行策略。',
+  NO_OPENSSL: '创建房间需要 OpenSSL，请安装后重启，或设置 OPENSSL_PATH。',
   INVALID_CODE: '请粘贴完整的 30 位房间码，注意区分大小写。',
   NOT_LOCAL: '未找到同一子网的网卡，请检查两台电脑的网络。',
   UNREACHABLE: '未找到房主。请核对房间码、房主网卡和局域网 UDP 连接。',
@@ -44,7 +48,7 @@ export async function enterGame(page, { room, code, locked }) {
 
 // This offline page and the game have separate browser profiles. The privileged
 // binding never enters the remote game page, and accepts requests only once.
-export async function launchRoom({ headless = false, port = 3443, onForm, onGame } = {}) {
+export async function launchRoom({ headless = false, port = 3443, onForm, onGame, firewall } = {}) {
   const { firefox } = await import('playwright');
   const shell = await firefox.launch({ headless });
   let running, roomHost, busy = false, game;
@@ -60,7 +64,12 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
       try {
         const { hosting, address, code, password } = data;
         if (hosting && !choices.some(c => c.address === address)) throw new Error('NO_ADAPTER');
-        if (hosting) roomHost = await hostRoom(address, password, port);
+        if (hosting) {
+          try { roomHost = await hostRoom(address, password, port); }
+          catch (e) { if (e.code === 'ENOENT') throw new Error('NO_OPENSSL'); throw e; }
+          if (firewall && data.temporary === true) await firewall(address, port);
+          if (form.isClosed()) throw new Error('CLOSED');
+        }
         const access = hosting ? { invite: roomHost.host, code: roomHost.code } : await joinRoom(code, password);
         const ready = Promise.withResolvers();
         const locked = password !== '';
@@ -91,11 +100,13 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
       }
     });
     await form.setContent(await readFile(new URL('./room.html', import.meta.url), 'utf8'));
-    await form.evaluate(entries => {
+    await form.evaluate(({ entries, allow }) => {
+      document.querySelector('#permission').hidden = !allow;
+      document.querySelector('#temporary').checked = allow;
       const select = document.querySelector('#address');
       if (entries.length !== 1) select.add(new Option('请选择与队友同一子网的网卡', ''));
       for (const { name, address } of entries) select.add(new Option(name + ' · ' + address, address));
-    }, choices);
+    }, { entries: choices, allow: Boolean(firewall) });
     await onForm?.(form);
     if (!await started.promise) return;
     await shell.close();
