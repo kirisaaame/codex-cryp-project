@@ -36,7 +36,10 @@ export function shutdownSteps(lines, session) {
   const steps = [];
   for (const line of lines) {
     const match = /^session_phase=(\d+) (waiting_join|waiting_output|input_eof|input_reset|unjoined_stop|fin_pending|stop_ready|drain_start|drain_limit)$/.exec(line);
-    if (match && (Number(match[1]) === session || match[1] === '0')) steps.push(match[2]);
+    if (match) {
+      const global = ['stop_ready', 'drain_start', 'drain_limit'].includes(match[2]);
+      if (match[1] === (global ? '0' : String(session))) steps.push(match[2]);
+    }
     const event = /^session=(\d+) event=(written|fin|disconnected|udp|closed)\b/.exec(line);
     if (event && Number(event[1]) === session) steps.push(event[2]);
   }
