@@ -1,5 +1,6 @@
 // Run against a prepared D checkout. Never log Playwright errors, raw events or page data.
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -60,6 +61,61 @@ async function readExport(host) {
   } finally {
     await file.delete();
   }
+}
+
+// Restrict captures to the fixed nine-node display. Only public labels are
+// allowed in the crop. The composer and identity panels stay hidden.
+async function nodeEvidence(page, kind) {
+  const events = (await readExport(page)).chat_events;
+  stage = 'node-evidence-' + kind;
+  const nodes = page.locator('#chat-trace-nodes');
+  const labels = await nodes.locator('button').evaluateAll(buttons => buttons.map(b =>
+    [b.dataset.chatNode, b.dataset.state, b.querySelector('.node-title').textContent]));
+  const ids = ['select', 'handshake', 'derive', 'verify', 'encrypt', 'relay', 'authenticate', 'deliver', 'block'];
+  assert.deepEqual(labels.map(row => row[0]), ids);
+  assert.deepEqual(labels.map(row => row[2]), ['信道选择', '临时密钥协商', '会话密钥派生', '队友身份核验',
+    '消息加密', '密文转发', '完整性验证', '消息解密', '异常拦截']);
+  const sources = ['client', 'client', 'client', 'client', 'sender', 'server', 'receiver', 'receiver'];
+  if (kind === 'extended') {
+    for (const [i, source] of sources.entries()) {
+      assert.ok(events.some(event => event.node === ids[i] && event.source === source));
+      assert.equal(labels[i][1], 'passed');
+    }
+    assert.equal(labels[8][1], 'idle');
+    assert.ok(!events.some(e => e.node === 'block'));
+  } else {
+    assert.ok(events.some(e => e.node === 'block' && e.result === 'AUTH_FAILED' && e.source === 'client'));
+    assert.ok(!events.some(e => ids.slice(4, 8).includes(e.node)));
+    assert.ok(labels.slice(4, 8).every(row => row[1] === 'idle'));
+    assert.equal(labels[8][1], 'rejected');
+  }
+  const status = await nodes.locator('.node-state').allTextContents();
+  // Record the known teaching-label gaps separately from transport success.
+  result.pendingHandshakeLabel = kind === 'extended' && status[1] === '协商中';
+  result.clearedPathLabel = kind === 'mismatch' && status.slice(0, 4).every(s => s === '未发生');
+  if (process.env.SGL_CHAT_NODE_PROOF === '1') {
+    const safe = new Set(['未发生', '未观测', '战术通讯', '协商中', '已派生', '已确认', '已写出',
+      '已写完', '已交付', '已转发', '已发出', '通过', '认证失败', '已协商', '已结束', '记录已清除']);
+    const owners = new Set(['客户端', '发送方', '中继', '接收方', '客户端 / 发送方 / 中继 / 接收方']);
+    const sources = await nodes.locator('.node-source').allTextContents();
+    assert.ok(status.length === 9 && sources.length === 9 && status.every(s => safe.has(s)) &&
+      sources.every(s => owners.has(s)));
+    const allowed = [...labels.map(row => row[2]), ...status, ...sources];
+    const texts = await nodes.evaluate(root => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const words = [];
+      while (walker.nextNode()) if (walker.currentNode.textContent.trim()) words.push(walker.currentNode.textContent.trim());
+      return words;
+    });
+    assert.ok(texts.every(s => allowed.includes(s)));
+    const png = await nodes.screenshot({ animations: 'disabled',
+      style: 'body * {visibility:hidden!important} #chat-trace-nodes, #chat-trace-nodes * {visibility:visible!important}' });
+    const dir = resolve('artifacts/a-chat');
+    await mkdir(dir, { recursive: true });
+    await writeFile(resolve(dir, kind + '.png'), png);
+  }
+  result.checkedNodes = labels.length;
+  return events;
 }
 
 async function checkExport(host, both, views, code, afterClose = false) {
@@ -271,6 +327,7 @@ async function exercise(browser) {
       await verify(host, (a[0] === '0' ? '1' : '0') + a.slice(1));
       await sleep(750);
       await locked();
+      await nodeEvidence(host, 'mismatch');
       await play();
       return;
     }
@@ -360,7 +417,12 @@ async function exercise(browser) {
     if (mode === 'extended') {
       await keyboard(host, guest);
       await checkExport(host, both, views, a);
+      const events = await nodeEvidence(host, 'extended');
+      const previous = commits(await readExport(host));
       for (const speed of ['1', '2', '4']) await replay(host, speed);
+      const afterReplay = await readExport(host);
+      assert.deepEqual(afterReplay.chat_events, events);
+      assert.equal(commits(afterReplay), previous);
       result.speeds = [1, 2, 4];
     }
   }
