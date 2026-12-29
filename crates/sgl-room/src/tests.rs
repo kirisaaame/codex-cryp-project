@@ -422,6 +422,113 @@ async fn lobby_join_ready_start_and_full() {
 }
 
 #[tokio::test]
+async fn started_room_rejects_new_join() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let (guest, mut guest_rx) = mock();
+    let (late, mut late_rx) = mock();
+
+    let created = join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+    let joined = join(
+        &service,
+        &guest,
+        &mut guest_rx,
+        Uuid::new_v4(),
+        Some(room),
+        "乙",
+    )
+    .await;
+    assert_eq!(status(&joined), "applied");
+    push(&mut host_rx, "joined").await;
+
+    assert_eq!(
+        status(&ready(&service, &guest, &mut guest_rx, room, true).await),
+        "applied"
+    );
+    assert_eq!(
+        status(&ready(&service, &host, &mut host_rx, room, true).await),
+        "applied"
+    );
+    assert_eq!(
+        status(&start(&service, &host, &mut host_rx, room).await),
+        "applied"
+    );
+    push(&mut guest_rx, "battle_started").await;
+
+    let late_id = Uuid::new_v4();
+    service.test_submit(
+        &late,
+        cmd(late_id, None, None, None, join_action(Some(room), "丙")),
+    );
+    let refused = reply(&mut late_rx, late_id).await;
+    assert_eq!(status(&refused), "rejected");
+    // 两席房开战后必然满员，满员判定先于阶段判定拦下请求；
+    // 无论拒绝码落在满员还是阶段不符，都不占席、不回快照。
+    assert!(matches!(code(&refused), "ROOM_FULL" | "INVALID_PHASE"));
+    assert!(payload(&refused)["player_id"].is_null());
+    assert!(payload(&refused)["snapshot"].is_null());
+
+    let probe_id = Uuid::new_v4();
+    service.test_submit(&late, cmd(probe_id, None, None, None, Action::SyncState {}));
+    let probe = reply(&mut late_rx, probe_id).await;
+    assert_eq!(probe["type"], "ProtocolError");
+    assert_eq!(code(&probe), "NOT_JOINED");
+
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 2);
+}
+
+#[tokio::test]
+async fn last_seat_goes_to_one_of_two_concurrent_joins() {
+    let service = RoomService::spawn(RoomConfig::default());
+    let (host, mut host_rx) = mock();
+    let (alpha, mut alpha_rx) = mock();
+    let (beta, mut beta_rx) = mock();
+
+    let created = join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await;
+    assert_eq!(status(&created), "applied");
+    let room = room_of(&created);
+
+    // 两个申请在同一轮送出，房间层按 actor 顺序裁决，只有一人拿到第二席。
+    let alpha_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
+    service.test_submit(
+        &alpha,
+        cmd(alpha_id, None, None, None, join_action(Some(room), "乙")),
+    );
+    service.test_submit(
+        &beta,
+        cmd(beta_id, None, None, None, join_action(Some(room), "丙")),
+    );
+
+    let alpha_reply = reply(&mut alpha_rx, alpha_id).await;
+    let beta_reply = reply(&mut beta_rx, beta_id).await;
+    let applied = [&alpha_reply, &beta_reply]
+        .iter()
+        .filter(|value| status(value) == "applied")
+        .count();
+    let full = [&alpha_reply, &beta_reply]
+        .iter()
+        .filter(|value| status(value) == "rejected" && code(value) == "ROOM_FULL")
+        .count();
+    assert_eq!(applied, 1);
+    assert_eq!(full, 1);
+
+    if status(&alpha_reply) == "applied" {
+        assert_eq!(seat(&alpha_reply), 2);
+    } else {
+        assert_eq!(seat(&beta_reply), 2);
+    }
+
+    let metrics = service.metrics();
+    assert_eq!(metrics.rooms, 1);
+    assert_eq!(metrics.bindings, 2);
+}
+
+#[tokio::test]
 async fn join_dedup_and_conflict() {
     let service = RoomService::spawn(RoomConfig::default());
     let (host, mut host_rx) = mock();
