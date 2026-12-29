@@ -678,6 +678,53 @@ async fn no_hello_times_out_without_input() -> Result<()> {
 }
 
 #[tokio::test]
+async fn rejected_join_is_retryable_until_stop_then_gets_fin_without_client_eof() -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        let mut lab = Lab::start(0)?;
+        let mut stale = lab.connect().await?;
+        for seq in 2..=3 {
+            let id = Uuid::new_v4();
+            let peer = lab.submit(&mut stale, example(2, id)).await?;
+            peer.send(
+                Some(id),
+                Body::JoinRoomResult(sgl_protocol::JoinRoomResult {
+                    status: Status::Rejected,
+                    code: Some("ROOM_NOT_FOUND".into()),
+                    player_id: None,
+                    snapshot: None,
+                }),
+            )?;
+            receive(&mut stale.rx, seq, id, "ROOM_NOT_FOUND").await;
+        }
+        // The rejected peer deliberately keeps its send side open. An
+        // independent joined peer must still receive its own last reply.
+        let mut other = lab.connect().await?;
+        let joined = lab.admit(&mut other).await?;
+        let id = Uuid::new_v4();
+        joined.send_and_finish(Some(id), busy())?;
+        lab.stop.send(()).unwrap();
+        receive(&mut other.rx, 2, id, "SERVER_BUSY").await;
+        assert!(frame::read(&mut other.rx).await?.is_none());
+        assert!(frame::read(&mut stale.rx).await?.is_none());
+        lab.task.await??;
+        let mut expected = vec![stale.ctx, other.ctx];
+        while let Some(event) = lab.seen.recv().await {
+            let Event::Closed(ctx) = event else {
+                panic!("extra request")
+            };
+            let index = expected
+                .iter()
+                .position(|x| *x == ctx)
+                .expect("unexpected disconnect");
+            expected.swap_remove(index);
+        }
+        assert!(expected.is_empty());
+        Lab::start(lab.port)?.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn rejected_join_does_not_extend_ten_second_deadline() -> Result<()> {
     timeout(Duration::from_secs(13), async {
         let mut lab = Lab::start(0)?;
@@ -753,7 +800,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         let mut lab = Lab::start(0)?;
         let mut healthy = lab.connect().await?;
         let peer = lab.admit(&mut healthy).await?;
-        let hello = lab.connect().await?;
+        let mut hello = lab.connect().await?;
         let mut stalled = Vec::new();
         for _ in 0..2 {
             let mut stream = lab.connect().await?;
@@ -772,7 +819,20 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         stop.send(()).unwrap();
         receive(&mut healthy.rx, 2, id, "SERVER_BUSY").await;
         assert!(frame::read(&mut healthy.rx).await?.is_none());
-        lab.closed(healthy.ctx).await;
+        // Both responsive streams finish before the stalled writers. Their
+        // independent QUIC acknowledgements can arrive in either order.
+        assert!(frame::read(&mut hello.rx).await?.is_none());
+        let mut responsive = vec![healthy.ctx, hello.ctx];
+        while !responsive.is_empty() {
+            let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
+                panic!("missing responsive disconnect")
+            };
+            let i = responsive
+                .iter()
+                .position(|c| *c == ctx)
+                .expect("unexpected early disconnect");
+            responsive.swap_remove(i);
+        }
         assert!(start.elapsed() < Duration::from_secs(1));
         // No new handshake may reach the application during the drain.
         assert!(
@@ -780,7 +840,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
                 .await
                 .is_err()
         );
-        let mut pending = vec![hello.ctx, stalled[0].ctx, stalled[1].ctx];
+        let mut pending = vec![stalled[0].ctx, stalled[1].ctx];
         while !pending.is_empty() {
             let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
                 panic!("missing disconnect")
@@ -819,4 +879,48 @@ async fn failed_stop_still_finishes_pending_output_and_releases_port() -> Result
         Lab::start(lab.port)?.shutdown().await
     })
     .await?
+}
+
+#[test]
+fn stop_between_loopback_steps_releases_partial_endpoints() -> Result<()> {
+    let identity = Identity::self_signed(["localhost"])?;
+    for target in ["v4_bound", "v6_bind_start", "v6_bound"] {
+        let mut port = None;
+        let mut stages = Vec::new();
+        // The isolated process drops its current-thread runtime on exit.
+        // Include the QUIC driver tasks in the release check.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            Server::bind_endpoints(
+                0,
+                |addr| {
+                    config_with_key(
+                        addr,
+                        Duration::from_secs(30),
+                        CertificateDer::from(
+                            identity.certificate_chain().as_slice()[0].der().to_vec(),
+                        ),
+                        PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec())
+                            .unwrap(),
+                        true,
+                    )
+                },
+                |stage, observed| {
+                    stages.push(stage);
+                    port = port.or(observed);
+                    anyhow::ensure!(stage != target, "cancelled");
+                    Ok(())
+                },
+            )
+        });
+        assert_eq!(result.err().unwrap().to_string(), "cancelled");
+        assert_eq!(stages.last(), Some(&target));
+        drop(runtime);
+        let port = port.unwrap();
+        let _v4 = std::net::UdpSocket::bind(("127.0.0.1", port))?;
+        let _v6 = std::net::UdpSocket::bind(("::1", port))?;
+    }
+    Ok(())
 }

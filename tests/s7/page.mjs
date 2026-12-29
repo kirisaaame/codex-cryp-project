@@ -66,7 +66,7 @@ async function attempt(host) {
   return { outcome: rows.find(r => r.event === 'failure_kind')?.data, elapsed_ms };
 }
 
-export async function certificate(browser, run, lines, stop) {
+export async function certificate(browser, run, lines, stop, inspect) {
   const { ctx, host, counts } = await open(browser, run);
   try {
     const diagnostic = diagnose(run.fixture);
@@ -75,6 +75,7 @@ export async function certificate(browser, run, lines, stop) {
       await expect(host.locator('#connection-summary')).toContainText('尚未判定证书');
     }
     await expect.poll(() => lines.includes('session=1 event=closed')).toBe(true);
+    await inspect?.(host, run);
     await stop();
     check(!Object.values(counts).some(Boolean), 'fallback');
     return { ...verifyFailure(run, lines, result.outcome, diagnostic), elapsed_ms: result.elapsed_ms };
@@ -100,7 +101,7 @@ export async function offline(browser, run, stop) {
   } finally { await ctx.close(); }
 }
 
-export async function game(browser, run) {
+export async function game(browser, run, inspect) {
   const { ctx, host, counts } = await open(browser, run);
   const standard = run.origin === 'https://localhost:3000' && run.udpPort === 4433;
   if (!standard) {
@@ -137,6 +138,7 @@ export async function game(browser, run) {
       check(await playOne(host), 'play');
       views.push(await synchronized(6));
       await host.waitForFunction(() => window.b16.sessions.at(-1).rows.some(r => r.event === 'animation'));
+      await inspect?.(host, run);
       const stopped = await stop();
       for (const p of pages) await expect(p.locator('#phase-pill')).toHaveText('连接已断开');
       const clients = await Promise.all(pages.map(capture));

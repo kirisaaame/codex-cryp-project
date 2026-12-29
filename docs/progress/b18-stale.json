@@ -1,0 +1,368 @@
+{
+  "before": {
+    "run": "B163-b802472e3d3ce8544a91",
+    "mode": "held",
+    "cancelled": 1,
+    "clients": [
+      {
+        "client": "C3",
+        "fin": null,
+        "steps": [
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "drain_start",
+          "drain_limit",
+          "disconnected"
+        ],
+        "disconnected": 63,
+        "udp": null,
+        "closed": null
+      },
+      {
+        "client": "C4",
+        "fin": 53,
+        "disconnected": 54,
+        "udp": 55,
+        "closed": 56
+      },
+      {
+        "client": "C5",
+        "fin": 59,
+        "disconnected": 60,
+        "udp": 61,
+        "closed": 62
+      }
+    ]
+  },
+  "single": {
+    "commit": "6fb88bf31122f2b406a275005f2128402720116f",
+    "pair": [
+      {
+        "run": "B163-156b0a0bc68c0bb48ddf",
+        "mode": "closed",
+        "oldRoom": "ROOM_NOT_FOUND",
+        "leaveMs": 60,
+        "negatives": 21,
+        "steps": [
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "input_eof",
+          "fin_pending",
+          "fin",
+          "disconnected",
+          "udp",
+          "closed",
+          "stop_ready",
+          "drain_start"
+        ],
+        "cleanup": [
+          {
+            "alias": "C3",
+            "fin": 13,
+            "disconnected": 14,
+            "udp": 15,
+            "closed": 16
+          },
+          {
+            "alias": "C4",
+            "fin": 57,
+            "disconnected": 58,
+            "udp": 59,
+            "closed": 60
+          },
+          {
+            "alias": "C5",
+            "fin": 63,
+            "disconnected": 64,
+            "udp": 65,
+            "closed": 66
+          }
+        ],
+        "drained": 67,
+        "cancelled": 0
+      },
+      {
+        "run": "B163-1c32c3f2ec52a4d18828",
+        "mode": "held",
+        "oldRoom": "ROOM_NOT_FOUND",
+        "leaveMs": 65,
+        "negatives": 21,
+        "steps": [
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "stop_ready",
+          "drain_start",
+          "unjoined_stop",
+          "fin_pending",
+          "fin",
+          "disconnected",
+          "udp",
+          "closed"
+        ],
+        "cleanup": [
+          {
+            "alias": "C3",
+            "fin": 59,
+            "disconnected": 60,
+            "udp": 61,
+            "closed": 62
+          },
+          {
+            "alias": "C4",
+            "fin": 53,
+            "disconnected": 54,
+            "udp": 55,
+            "closed": 56
+          },
+          {
+            "alias": "C5",
+            "fin": 63,
+            "disconnected": 64,
+            "udp": 65,
+            "closed": 66
+          }
+        ],
+        "drained": 67,
+        "cancelled": 0
+      }
+    ],
+    "duringBuild": {
+      "run": "B163-46cd2658498703c79f9a",
+      "mode": "closed",
+      "oldRoom": "ROOM_NOT_FOUND",
+      "leaveMs": 89,
+      "negatives": 21,
+      "steps": [
+        "waiting_output",
+        "waiting_join",
+        "written",
+        "waiting_output",
+        "waiting_join",
+        "written",
+        "waiting_output",
+        "input_eof",
+        "fin_pending",
+        "fin",
+        "disconnected",
+        "udp",
+        "closed",
+        "stop_ready",
+        "drain_start"
+      ],
+      "cleanup": [
+        {
+          "alias": "C3",
+          "fin": 13,
+          "disconnected": 14,
+          "udp": 15,
+          "closed": 16
+        },
+        {
+          "alias": "C4",
+          "fin": 57,
+          "disconnected": 58,
+          "udp": 59,
+          "closed": 60
+        },
+        {
+          "alias": "C5",
+          "fin": 63,
+          "disconnected": 64,
+          "udp": 65,
+          "closed": 66
+        }
+      ],
+      "drained": 67,
+      "cancelled": 0
+    },
+    "s7": [
+      {
+        "condition": "c3load",
+        "pid": [
+          {
+            "alias": "B17-15001b79020c595b14f3",
+            "cleanupMs": 109
+          },
+          {
+            "alias": "B17-9506822f4da3f509a150",
+            "cleanupMs": 144
+          },
+          {
+            "alias": "B17-710b591b07384e927b88",
+            "cleanupMs": 143
+          }
+        ],
+        "switchReady": 473,
+        "switchStop": 36,
+        "controls": [
+          [
+            "B17-dfe4aae0a3b9e71f766a",
+            16
+          ],
+          [
+            "B17-540cb658061a5bb8f9bf",
+            16
+          ]
+        ],
+        "defaultExit": 148
+      }
+    ],
+    "lifecycles": 58
+  },
+  "localMerge": {
+    "commit": "5ea69e8ca1ff9705b589e83e0cd24fad7cdadfb7",
+    "pair": [
+      {
+        "run": "B163-80a1e46971cbf26e8fc0",
+        "mode": "closed",
+        "oldRoom": "ROOM_NOT_FOUND",
+        "leaveMs": 101,
+        "negatives": 21,
+        "steps": [
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "input_eof",
+          "fin_pending",
+          "fin",
+          "disconnected",
+          "udp",
+          "closed",
+          "stop_ready",
+          "drain_start"
+        ],
+        "cleanup": [
+          {
+            "alias": "C3",
+            "fin": 13,
+            "disconnected": 14,
+            "udp": 15,
+            "closed": 16
+          },
+          {
+            "alias": "C4",
+            "fin": 57,
+            "disconnected": 58,
+            "udp": 59,
+            "closed": 60
+          },
+          {
+            "alias": "C5",
+            "fin": 63,
+            "disconnected": 64,
+            "udp": 65,
+            "closed": 66
+          }
+        ],
+        "drained": 67,
+        "cancelled": 0
+      },
+      {
+        "run": "B163-c01f5ca8a9cd0838eaba",
+        "mode": "held",
+        "oldRoom": "ROOM_NOT_FOUND",
+        "leaveMs": 136,
+        "negatives": 21,
+        "steps": [
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "waiting_join",
+          "written",
+          "waiting_output",
+          "stop_ready",
+          "drain_start",
+          "unjoined_stop",
+          "fin_pending",
+          "fin",
+          "disconnected",
+          "udp",
+          "closed"
+        ],
+        "cleanup": [
+          {
+            "alias": "C3",
+            "fin": 60,
+            "disconnected": 61,
+            "udp": 62,
+            "closed": 63
+          },
+          {
+            "alias": "C4",
+            "fin": 53,
+            "disconnected": 54,
+            "udp": 55,
+            "closed": 56
+          },
+          {
+            "alias": "C5",
+            "fin": 59,
+            "disconnected": 64,
+            "udp": 65,
+            "closed": 66
+          }
+        ],
+        "drained": 67,
+        "cancelled": 0
+      }
+    ],
+    "s7": [
+      {
+        "condition": "c3combo",
+        "pid": [
+          {
+            "alias": "B17-8b10593ad6cf38d9c7c5",
+            "cleanupMs": 90
+          },
+          {
+            "alias": "B17-3011a807563bbc917763",
+            "cleanupMs": 98
+          },
+          {
+            "alias": "B17-c2773a4331716a961ee5",
+            "cleanupMs": 109
+          }
+        ],
+        "switchReady": 373,
+        "switchStop": 29,
+        "controls": [
+          [
+            "B17-1fc05e1165048ed83eba",
+            16
+          ],
+          [
+            "B17-4f25693df27ff53af0d9",
+            16
+          ]
+        ],
+        "defaultExit": 145
+      }
+    ],
+    "lifecycles": 58,
+    "tree": "7615992f00a7eb13b988dca5eab45b5a85fd39be",
+    "parents": [
+      "5888d6824a7367d9ef8a9cf56bf57fe3b76bae6e",
+      "6fb88bf31122f2b406a275005f2128402720116f"
+    ]
+  }
+}

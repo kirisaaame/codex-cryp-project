@@ -1,0 +1,546 @@
+{
+  "original": {
+    "candidate": "e3b641b8aa7ee9c6a5abc83010326051566b0c23",
+    "count": 16,
+    "tcp": 16,
+    "udp": 13,
+    "pid": [
+      [
+        "B17-9d629e8f1b38e861e1b9",
+        151
+      ],
+      [
+        "B17-b8964826d3046cc0ea27",
+        151
+      ],
+      [
+        "B17-15314b5225e8dbcf98cc",
+        126
+      ]
+    ],
+    "ninth": {
+      "alias": "B17-c03685f47b058588d703",
+      "scenario": "duplicate_request",
+      "fixture": "trusted",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "ready",
+        "spawn_ms": 43,
+        "supervisor_entry_ms": 142,
+        "supervisor_ms": 209,
+        "init_ms": 62,
+        "permit_ms": 16,
+        "popen_ms": 31,
+        "room_entry_ms": 110,
+        "signal_ms": 110,
+        "first_line_ms": 125,
+        "elapsed_ms": 421,
+        "outcome": "ready"
+      },
+      "timeline_ms": {
+        "spawn": 14,
+        "popen_returned": 261,
+        "room_spawned": 263,
+        "room_entered": 376,
+        "room_config": 379,
+        "first_line": 379,
+        "ready": 434,
+        "cleanup_done": 470
+      },
+      "stop_ms": 27,
+      "exit": 0,
+      "room_exit": 0,
+      "forced": false
+    },
+    "peak": {
+      "alias": "B17-e6f8c6b18e01742fdf9f",
+      "scenario": "forged_value",
+      "fixture": "trusted",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "ready",
+        "spawn_ms": 63,
+        "supervisor_entry_ms": 180,
+        "supervisor_ms": 242,
+        "init_ms": 62,
+        "permit_ms": 16,
+        "popen_ms": 31,
+        "room_entry_ms": 141,
+        "signal_ms": 141,
+        "first_line_ms": 141,
+        "elapsed_ms": 486,
+        "outcome": "ready"
+      },
+      "timeline_ms": {
+        "spawn": 14,
+        "popen_returned": 302,
+        "room_spawned": 305,
+        "room_entered": 432,
+        "first_line": 434,
+        "room_config": 434,
+        "ready": 499,
+        "cleanup_done": 551
+      },
+      "stop_ms": 36,
+      "exit": 0,
+      "room_exit": 0,
+      "forced": false
+    },
+    "forced": 0,
+    "exits": {
+      "0/0": 16
+    }
+  },
+  "single": {
+    "summary": {
+      "candidate": "1d643bd44218bdfea68c51e556ac7c0b53c48854",
+      "sha256": "02A7992F0B622A5CDA3C556BDE46088E90E4A3E73481B32067C44D54F9966E3B",
+      "count": 76,
+      "natural": 0,
+      "injected": 4,
+      "forced": 0,
+      "tcp": 76,
+      "udp": 65,
+      "exits": {
+        "0/0": 68,
+        "1/1": 6,
+        "1/skipped": 2
+      }
+    },
+    "switch": {
+      "cold": "B17-120714aa44ce5b299f64",
+      "switched": 11,
+      "cancelled": "B17-8efc6f5027f5022e32bd",
+      "max_ready_ms": 815,
+      "max_stop_ms": 48,
+      "max_supervisor_ms": 466,
+      "max_popen_ms": 126,
+      "max_first_line_ms": 251,
+      "pidCancelled": "B17-982dbb09657d8668c040",
+      "fixedPidCancelled": "B17-fb4a9aa5d4fdf97a4461",
+      "ninth": {
+        "alias": "B17-33ba2f43f2fee2899587",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 194,
+          "popen_return": 226,
+          "pid_received": 228,
+          "rust_before": 325,
+          "rust_after": 325,
+          "entry_read": 325,
+          "entry_received": 327,
+          "stdout_read": 328,
+          "stdout_received": 328
+        },
+        "readiness": "ready",
+        "elapsed_ms": 381,
+        "published": true,
+        "stop_ms": 23,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      },
+      "peak": {
+        "alias": "B17-120714aa44ce5b299f64",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 274,
+          "popen_return": 400,
+          "pid_received": 425,
+          "rust_before": 645,
+          "rust_after": 646,
+          "entry_read": 646,
+          "entry_received": 647,
+          "stdout_read": 652,
+          "stdout_received": 652
+        },
+        "readiness": "ready",
+        "elapsed_ms": 815,
+        "published": true,
+        "stop_ms": 48,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      }
+    },
+    "repeat": {
+      "cold": "B17-b952a6f8406416c25cd2",
+      "switched": 11,
+      "cancelled": "B17-300d60b60b78e1000253",
+      "max_ready_ms": 430,
+      "max_stop_ms": 28,
+      "max_supervisor_ms": 219,
+      "max_popen_ms": 39,
+      "max_first_line_ms": 119,
+      "pidCancelled": "B17-e8710c839ce11b50bf2a",
+      "fixedPidCancelled": "B17-3f5318638a2052ece38c",
+      "ninth": {
+        "alias": "B17-7038d38ec8c14d0e32f9",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 210,
+          "popen_return": 243,
+          "pid_received": 245,
+          "rust_before": 344,
+          "rust_after": 344,
+          "entry_read": 344,
+          "entry_received": 345,
+          "stdout_read": 348,
+          "stdout_received": 347
+        },
+        "readiness": "ready",
+        "elapsed_ms": 412,
+        "published": true,
+        "stop_ms": 25,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      },
+      "peak": {
+        "alias": "B17-62b973d135a70c972a6a",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 214,
+          "popen_return": 251,
+          "pid_received": 254,
+          "rust_before": 367,
+          "rust_after": 367,
+          "entry_read": 367,
+          "entry_received": 368,
+          "stdout_read": 371,
+          "stdout_received": 370
+        },
+        "readiness": "ready",
+        "elapsed_ms": 430,
+        "published": true,
+        "stop_ms": 27,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      }
+    },
+    "pid": [
+      [
+        "B17-fd25192b4f9d50dcf711",
+        116
+      ],
+      [
+        "B17-982dbb09657d8668c040",
+        110
+      ],
+      [
+        "B17-fb4a9aa5d4fdf97a4461",
+        110
+      ],
+      [
+        "B17-e8710c839ce11b50bf2a",
+        113
+      ],
+      [
+        "B17-3f5318638a2052ece38c",
+        117
+      ]
+    ],
+    "injections": [
+      {
+        "alias": "B17-fe0a51daeb3ec5ad3e07",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 307,
+          "popen_return": 356,
+          "pid_received": 365,
+          "rust_before": 489,
+          "rust_after": 489,
+          "entry_read": 867,
+          "entry_received": 868,
+          "stdout_read": 871,
+          "stdout_received": 870
+        },
+        "readiness": "ready",
+        "elapsed_ms": 871,
+        "published": true,
+        "stop_ms": 43,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "injected": "python_readers_500",
+        "timeline_ms": {
+          "spawn": 39,
+          "signal_ready": 907,
+          "stdin_end": 913,
+          "sent_interrupt": 924,
+          "stopped": 926,
+          "cleanup_done": 955
+        }
+      },
+      {
+        "alias": "B17-c04053363ab1ea5a812c",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 308,
+          "popen_return": 354,
+          "pid_received": 358,
+          "rust_before": 469,
+          "rust_after": 469,
+          "entry_read": 8760,
+          "entry_received": 8760,
+          "stdout_read": 8762,
+          "stdout_received": 8762
+        },
+        "readiness": "timeout",
+        "elapsed_ms": 8013,
+        "published": false,
+        "stop_ms": 783,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "injected": "python_readers_8400",
+        "timeline_ms": {
+          "spawn": 27,
+          "ready_timeout": 8039,
+          "stdin_end": 8040,
+          "waiting_signal": 8044,
+          "signal_ready": 8787,
+          "sent_interrupt": 8792,
+          "stopped": 8792,
+          "cleanup_done": 8823
+        }
+      },
+      {
+        "alias": "B17-1e3fae2c52e82607e40f",
+        "scenario": "cert_hostname",
+        "fixture": "hostname",
+        "startup_ms": {},
+        "readiness": "timeout",
+        "elapsed_ms": 8278,
+        "published": false,
+        "stop_ms": 26,
+        "exit": 1,
+        "forced": false,
+        "injected": "delayed_spawn_return",
+        "timeline_ms": {
+          "spawn": 66,
+          "ready_timeout": 8341,
+          "stdin_end": 8344,
+          "spawn_skipped": 8358,
+          "cleanup_done": 8369
+        }
+      },
+      {
+        "alias": "B17-42f8b97fd85ade35f9ac",
+        "scenario": "normal",
+        "fixture": "corrupt",
+        "startup_ms": {},
+        "readiness": "timeout",
+        "elapsed_ms": 8008,
+        "published": false,
+        "stop_ms": 612,
+        "exit": 1,
+        "forced": false,
+        "injected": "late_supervisor",
+        "timeline_ms": {
+          "spawn": 22,
+          "ready_timeout": 8027,
+          "stdin_end": 8029,
+          "spawn_skipped": 8521,
+          "cleanup_done": 8641
+        }
+      },
+      {
+        "alias": "B17-f197c7ba05ded52a1051",
+        "scenario": "cert_untrusted",
+        "fixture": "untrusted",
+        "startup_ms": {
+          "popen_start": 620,
+          "popen_return": 713,
+          "pid_received": 768,
+          "rust_before": 1196,
+          "rust_after": 1196,
+          "entry_read": 1196,
+          "entry_received": 8877,
+          "stdout_read": 1198,
+          "stdout_received": 8878
+        },
+        "readiness": "timeout",
+        "elapsed_ms": 8876,
+        "published": false,
+        "stop_ms": 70,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "injected": "blocked_reader",
+        "timeline_ms": {
+          "spawn": 15,
+          "ready_timeout": 8890,
+          "stdin_end": 8890,
+          "signal_ready": 8892,
+          "sent_interrupt": 8902,
+          "stopped": 8905,
+          "cleanup_done": 8960
+        }
+      }
+    ],
+    "s7": {
+      "serial": "B17-2ac22fb8c0f9a26322f6",
+      "parallel": {
+        "normal": "B17-a0700d4f06b6ea25e47b",
+        "control": "B17-53ea9793f12941026a85",
+        "probe": "B17-d330476e350ae06572dc",
+        "format": "paired",
+        "recoveryChecked": true,
+        "exitMs": 158
+      },
+      "review": "B17-be9f5c425b93cba63f83"
+    },
+    "stale": [
+      {
+        "run": "B163-a1644dcfaaa6772cacda",
+        "mode": "closed",
+        "negatives": 21,
+        "leaveMs": 159
+      },
+      {
+        "run": "B163-2093600d14d47846c587",
+        "mode": "held",
+        "negatives": 21,
+        "leaveMs": 193
+      }
+    ],
+    "firstStaleDuringWorkspaceTests": [
+      {
+        "run": "B163-e560baa4d24ec0392865",
+        "mode": "closed",
+        "negatives": 21,
+        "leaveMs": 73
+      },
+      {
+        "run": "B163-72d7782494c9eb46d4e7",
+        "mode": "held",
+        "negatives": 21,
+        "leaveMs": 92
+      }
+    ]
+  },
+  "combined": {
+    "summary": {
+      "candidate": "e1b1c9a61cf2d07f50cc6f65b544ba1c2a8c65d0",
+      "sha256": "22E6DEF8850A89C7190765C400D296339A97C5149A690A681BF6193329558FAF",
+      "count": 54,
+      "natural": 0,
+      "injected": 0,
+      "forced": 0,
+      "tcp": 54,
+      "udp": 47,
+      "exits": {
+        "0/0": 48,
+        "1/1": 6
+      }
+    },
+    "switch": {
+      "cold": "B17-8e9dacc0a130a97bd3d2",
+      "switched": 11,
+      "cancelled": "B17-072a0b7046fd7b6c5f19",
+      "max_ready_ms": 523,
+      "max_stop_ms": 36,
+      "max_supervisor_ms": 272,
+      "max_popen_ms": 48,
+      "max_first_line_ms": 136,
+      "pidCancelled": "B17-a9f41e722113e894d691",
+      "fixedPidCancelled": "B17-a22535f223a42b9f6d5e",
+      "ninth": {
+        "alias": "B17-00a46bbd3c6eb3f02a06",
+        "scenario": "duplicate_request",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 166,
+          "popen_return": 193,
+          "pid_received": 194,
+          "rust_before": 257,
+          "rust_after": 257,
+          "entry_read": 257,
+          "entry_received": 257,
+          "stdout_read": 260,
+          "stdout_received": 259
+        },
+        "readiness": "ready",
+        "elapsed_ms": 288,
+        "published": true,
+        "stop_ms": 17,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      },
+      "peak": {
+        "alias": "B17-609486b101c114b0778a",
+        "scenario": "forged_value",
+        "fixture": "trusted",
+        "startup_ms": {
+          "popen_start": 271,
+          "popen_return": 306,
+          "pid_received": 307,
+          "rust_before": 439,
+          "rust_after": 439,
+          "entry_read": 439,
+          "entry_received": 440,
+          "stdout_read": 443,
+          "stdout_received": 442
+        },
+        "readiness": "ready",
+        "elapsed_ms": 523,
+        "published": true,
+        "stop_ms": 32,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false
+      }
+    },
+    "pid": [
+      [
+        "B17-e7120780ae28f973719d",
+        168
+      ],
+      [
+        "B17-a9f41e722113e894d691",
+        102
+      ],
+      [
+        "B17-a22535f223a42b9f6d5e",
+        129
+      ]
+    ],
+    "s7": {
+      "serial": "B17-11e818a37d18ed250277",
+      "parallel": {
+        "normal": "B17-def20a9c46d43cb36ceb",
+        "control": "B17-55901528a0078e928b1e",
+        "probe": "B17-c0eddd74c6d62b3b6629",
+        "format": "paired",
+        "recoveryChecked": true,
+        "exitMs": 121
+      },
+      "review": "B17-cf9373f7ee5472aa0f36"
+    },
+    "stale": [
+      {
+        "run": "B163-8a4e1e5b5587a4794da9",
+        "mode": "closed",
+        "negatives": 21,
+        "leaveMs": 66
+      },
+      {
+        "run": "B163-1b525234679b4c4f4ef0",
+        "mode": "held",
+        "negatives": 21,
+        "leaveMs": 133
+      }
+    ],
+    "base": "2561b8ddf7b996c428433e163b3f3b17c36d955e",
+    "tree": "9de471189764cd13cae326b89b440954479f6183"
+  }
+}

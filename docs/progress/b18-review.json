@@ -1,0 +1,75 @@
+{
+  "candidate": {
+    "commit": "66f65bf91b43a2838352365c18890a52574164b8",
+    "dirty": false
+  },
+  "firefox": "142.0.1",
+  "rows": [
+    {
+      "alias": "B17-4ba277a649aa06b10ddc",
+      "scenario": "normal",
+      "key": "state_commit",
+      "outcome": "passed",
+      "status": "applied",
+      "source": "server_runtime",
+      "waiting": [],
+      "teaching": [
+        "transport_protect"
+      ],
+      "missingRejected": true,
+      "screenshot_sha256": "0cff762c038ca755527b958f4653c9de6e12993f749a6cadfc4f6cf9603272a4"
+    },
+    {
+      "alias": "B17-1959f39a5131193acde5",
+      "scenario": "cert_untrusted",
+      "key": "connection_failed",
+      "outcome": "rejected",
+      "status": "failed",
+      "source": "client_runtime",
+      "waiting": [
+        "certificate_verify",
+        "key_exchange",
+        "key_derive"
+      ],
+      "teaching": [],
+      "missingRejected": true,
+      "screenshot_sha256": "040f3924233cd215f7c29b145af05147c69d0fb584ac64208ad9e1b28ff02907"
+    },
+    {
+      "alias": "B17-5ca6358ef4ef2f7186a4",
+      "scenario": "duplicate_request",
+      "key": "dedup",
+      "outcome": "info",
+      "status": "duplicate",
+      "source": "server_runtime",
+      "waiting": [
+        "rule_check",
+        "state_commit"
+      ],
+      "teaching": [
+        "transport_protect"
+      ],
+      "missingRejected": true,
+      "screenshot_sha256": "b8bab3ed9cf82251057722f05fe56c37c195205aa6b87ba5b7088768c6256b20"
+    },
+    {
+      "alias": "B17-829eac4a6f8511794f8e",
+      "scenario": "forged_value",
+      "key": "decode",
+      "outcome": "rejected",
+      "status": "rejected",
+      "source": "server_runtime",
+      "waiting": [
+        "authorize",
+        "dedup",
+        "rule_check",
+        "state_commit"
+      ],
+      "teaching": [
+        "transport_protect"
+      ],
+      "missingRejected": true,
+      "screenshot_sha256": "60cb215fd4fe32ec8264b413870b9e1d142f907419e7a71295a7213815ba6788"
+    }
+  ]
+}

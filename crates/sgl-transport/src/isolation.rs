@@ -34,21 +34,35 @@ fn parse<'a>(spec: &'a str, dir: &Path) -> Result<(u16, Uuid, &'a str, &'a str)>
     Ok((page, run, scenario, fixture))
 }
 
-pub(super) fn bind(spec: &str, dir: &Path, idle: Duration) -> Result<Server> {
+pub(super) fn bind(
+    spec: &str,
+    dir: &Path,
+    idle: Duration,
+    mut checkpoint: impl FnMut(&'static str, Option<u16>) -> Result<()>,
+) -> Result<Server> {
+    checkpoint("isolation_start", None)?;
     let (page, run, scenario, fixture) = parse(spec, dir)?;
+    checkpoint("cert_load_start", None)?;
     let cert = CertificateDer::from_pem_file(dir.join("server.pem")).inspect_err(|_| {
         println!("event=startup_error reason=certificate_io");
     })?;
+    checkpoint("key_load_start", None)?;
     let key = PrivateKeyDer::from_pem_file(dir.join("server-key.pem"))?;
     let fingerprint = digest(&cert);
-    let server = Server::bind_with(0, |addr| {
-        config_with_key(addr, idle, cert.clone(), key.clone_key(), true).inspect_err(|error| {
-            if let Some(rustls::Error::InconsistentKeys(_)) = error.downcast_ref::<rustls::Error>()
-            {
-                println!("event=startup_error reason=key_mismatch");
-            }
-        })
-    })?
+    checkpoint("isolation_ready", None)?;
+    let server = Server::bind_endpoints(
+        0,
+        |addr| {
+            config_with_key(addr, idle, cert.clone(), key.clone_key(), true).inspect_err(|error| {
+                if let Some(rustls::Error::InconsistentKeys(_)) =
+                    error.downcast_ref::<rustls::Error>()
+                {
+                    println!("event=startup_error reason=key_mismatch");
+                }
+            })
+        },
+        checkpoint,
+    )?
     .with_page_port(page)?;
     let port = server.port();
     println!(

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -16,6 +17,8 @@ const load = file => import(pathToFileURL(join(cwd, file)));
 const { serveStatic } = await load('server/static.mjs');
 const { withFirefox } = await load('prototypes/quic-echo/firefox.mjs');
 const run = 'B163-' + randomBytes(10).toString('hex');
+const holdStale = process.argv[3] === '--hold-stale';
+if (process.argv.length > (holdStale ? 4 : 3)) throw new Error('Usage: page.mjs [checkout [--hold-stale]]');
 let step = 'entry';
 function check(ok) { if (!ok) throw new Error('page condition'); }
 async function submit(page) {
@@ -100,13 +103,17 @@ async function exercise(browser, probe) {
     const end = await Promise.all(pages.map(view));
     await peer.close();
     step = 'same port restart';
-    room = await startRoom(cwd, { seen });
+    room = await startRoom(cwd, { seen, spawnRoom(command, args, options) {
+      return spawn(command, args, { ...options, env: { ...options.env, SGL_SESSION_DIAGNOSTICS: '1' } });
+    } });
     const stale = await context.newPage();
     await stale.goto(invite);
     await submit(stale);
     await expect(stale.locator('#notice-text')).toContainText('未找到房间');
     const old = await capture(stale);
-    await stale.close();
+    // Default: close immediately. The control keeps an unbound, responsive
+    // QUIC peer alive without client FIN until this same instance stops.
+    if (!holdStale) await stale.close();
     step = 'second game';
     const other = await duel(host);
     const opening = await synchronized([host, other], 5);
@@ -137,7 +144,14 @@ async function exercise(browser, probe) {
       teammate, after, cancelled, exit, elapsed, counts };
     const result = assess(data);
     const rejected = negatives(data);
-    return { result, rejected, startup, counts };
+    const steps = result.sessions.find(s => s.alias === 'C3').steps;
+    if (holdStale) {
+      const order = ['stop_ready', 'unjoined_stop', 'fin_pending', 'fin', 'disconnected', 'udp', 'closed'];
+      check(!steps.includes('input_eof') && !steps.includes('input_reset') && !steps.includes('drain_limit') &&
+        order.every((s, i) => steps.includes(s) && steps.indexOf(s) === steps.lastIndexOf(s) &&
+          (!i || steps.indexOf(s) > steps.indexOf(order[i - 1]))));
+    }
+    return { result, rejected, startup, counts, staleMode: holdStale ? 'held' : 'closed' };
   } finally {
     await Promise.all([context.close(), room?.stop()]);
   }
@@ -156,7 +170,8 @@ try {
     const path = join('artifacts', 'b163', run);
     await mkdir(path, { recursive: true });
     await writeFile(join(path, 'report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
-    console.log(JSON.stringify({ run, counts: report.counts, startup: report.startup,
+    console.log(JSON.stringify({ run, staleMode: report.staleMode,
+      steps: report.result.sessions.find(s => s.alias === 'C3').steps, counts: report.counts, startup: report.startup,
       negatives: report.rejected.length, shutdown: report.result.shutdown, exit: report.result.exit }));
   });
 } catch (error) {
