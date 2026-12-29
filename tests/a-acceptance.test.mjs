@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rules, secondary } from './a-acceptance/cases.mjs';
 import { template, check } from './a-acceptance/check.mjs';
-import { assessAiStop, assessEmptyStop } from './a-acceptance/ai-shutdown.mjs';
+import { assessAiStop, assessEmptyStop, shutdownFailure } from './a-acceptance/ai-shutdown.mjs';
 import { project } from './a-acceptance/trace.mjs';
 
 const commit = 'a'.repeat(40);
@@ -189,4 +189,16 @@ test('S7 empty process stops once without a client or an AI room', () => {
     [init, 'event=room_enqueued', empty, reclaimed], [init, empty, reclaimed.replace('rooms=0', 'rooms=1')]]) {
     assert.equal(assessEmptyStop(invalid).ok, false);
   }
+});
+
+test('S7 probe reports the launcher alias even before the first room line, without raw errors', () => {
+  const alias = 'B17-0123456789abcdef0123';
+  const timeout = { code: 'ROOM_READY_TIMEOUT', message: '隔离启动超时 ' + alias };
+  assert.equal(shutdownFailure(timeout), 'ROOM_READY_TIMEOUT ' + alias);
+  assert.equal(shutdownFailure(new Error('隔离启动或运行失败 ' + alias)), 'ROOM_FAILED ' + alias);
+  for (const message of ['unrelated ' + alias, timeout.message + ' extra', '隔离启动超时 ../raw',
+    timeout.message + '\nprivate', '隔离启动超时 B17-123']) {
+    assert.equal(shutdownFailure({ ...timeout, name: 'private', message }), 'probe error');
+  }
+  assert.equal(shutdownFailure({ message: timeout.message }), 'probe error');
 });
