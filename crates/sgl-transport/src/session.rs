@@ -21,7 +21,7 @@ pub struct ConnectionContext {
 pub trait Handler: Send + Sync + 'static {
     /// Retain this stream-scoped Peer for replies. Legacy handlers fail closed.
     fn handle_chat(&self, peer: &Peer, _stream: u64, _frame: crate::ChatFrame) {
-        let _ = peer.send_chat(crate::ChatFrame::reject("UNSUPPORTED"));
+        let _ = peer.send_chat(crate::chat::rejection("UNSUPPORTED"));
     }
     fn chat_written(&self, _ctx: ConnectionContext, _stream: u64, _write: crate::ChatWrite) {}
     fn chat_writable(&self, _ctx: ConnectionContext, _stream: u64) {}

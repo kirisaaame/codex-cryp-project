@@ -151,6 +151,7 @@ impl Lab {
                 Duration::from_secs(30),
                 cert.clone(),
                 PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec()).unwrap(),
+                false,
             )
         })?;
         let port = server.port();
@@ -253,6 +254,72 @@ impl Lab {
         );
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn chat_at_allowed_rate_fills_real_window_and_drains_without_commands() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let mut lab = Lab::start(0)?;
+        let mut game = lab.connect_path(CHAT_PATH).await?;
+        lab.admit(&mut game).await?;
+        let (mut tx, mut rx) = game.connection.open_bi().await?.await?;
+        frame::write(&mut tx, r#"{"v":1,"kind":"open","purpose":"tactics"}"#).await?;
+        let Some(ChatEvent::Input(peer, 1, _)) = lab.chat.recv().await else {
+            panic!()
+        };
+        let q = peer.chat.as_ref().unwrap();
+        let send = |seq| {
+            peer.send_chat(ChatFrame::outbound(json!({
+            "v":1,"generation":7,"direction":"r2i","kind":"record","seq":seq,"data":"A".repeat(3000)
+        })).unwrap())
+        };
+        // Confirm uses its own allowance. It consumes most of the 4096-byte
+        // receive window before the first user record can finish.
+        send(1)?;
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Written(1, ChatWrite::Record { seq: 1, .. }))
+        ));
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Writable(1))
+        ));
+        for seq in 2..=17 {
+            send(seq)?;
+            tokio::time::sleep(Duration::from_millis(205)).await;
+        }
+        assert_eq!(send(18), Err(SendError::Full));
+        lab.request(&mut game, 2).await?;
+        assert_eq!(q.sample(), (16, 16, 1, 1));
+        // The only activity from here until all callbacks arrive is reading.
+        for seq in 1..=17 {
+            let text = frame::read(&mut rx).await?.unwrap();
+            let f =
+                sgl_protocol::decode_chat_body(text.as_bytes(), sgl_protocol::ChatSource::Server)?;
+            assert_eq!(f.value()["seq"], seq);
+            if seq > 1 {
+                let receipt = ChatWrite::Record {
+                    generation: 7,
+                    direction: "r2i",
+                    seq,
+                };
+                assert!(
+                    matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt)
+                );
+                assert!(matches!(
+                    lab.chat.recv().await,
+                    Some(ChatEvent::Writable(1))
+                ));
+            }
+        }
+        assert_eq!(q.sample(), (0, 16, 1, 17));
+        drop(tx);
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(1))));
+        game.tx.finish().await?;
+        lab.closed(game.ctx).await;
+        lab.shutdown().await
+    })
+    .await?
 }
 
 #[tokio::test]

@@ -21,22 +21,12 @@ fn check(size: usize) -> io::Result<()> {
 
 // Keep a single read future alive for each frame. Cancelling it ends the stream.
 pub async fn read<R: AsyncRead + Unpin>(rx: &mut R) -> io::Result<Option<String>> {
-    read_bounded(rx, MAX).await
-}
-
-pub(super) async fn read_bounded<R: AsyncRead + Unpin>(
-    rx: &mut R,
-    max: usize,
-) -> io::Result<Option<String>> {
     let mut header = [0; 4];
     if rx.read(&mut header[..1]).await? == 0 {
         return Ok(None);
     }
     timeout(LIMIT, rx.read_exact(&mut header[1..])).await??;
     let size = u32::from_be_bytes(header) as usize;
-    if size > max {
-        return Err(io::Error::new(ErrorKind::InvalidData, "FRAME_LENGTH"));
-    }
     check(size)?;
     let mut payload = vec![0; size];
     // Start immediately. A complete header with no body must also expire.

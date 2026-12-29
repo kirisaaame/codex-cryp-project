@@ -66,6 +66,16 @@ pub struct Server {
 impl Server {
     /// Listen on both loopback addresses. Port zero selects a shared ephemeral port.
     pub fn bind(port: u16, dir: &Path, idle: Duration) -> Result<Self> {
+        if let Some(spec) = std::env::var_os("SGL_QUIC_ISOLATION") {
+            ensure!(port == 0, "isolated UDP port must be ephemeral");
+            return crate::isolation::bind(
+                &spec
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("invalid isolation"))?,
+                dir,
+                idle,
+            );
+        }
         Self::bind_with(port, |addr| server_config(addr, dir, idle))
     }
 

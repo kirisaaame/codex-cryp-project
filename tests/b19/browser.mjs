@@ -7,6 +7,11 @@ import { origin, serveHttps } from '../../server/loopback-https.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { startRoom } from '../s6/room-process.mjs';
 
+// Select the contract before connecting. A mismatched build must fail the check.
+const wired = process.argv.length === 3 && process.argv[2] === '--wired';
+if (!wired && process.argv.length !== 2) throw new Error('Usage: node tests/b19/browser.mjs [--wired]');
+const expectedReject = wired ? 'NOT_ELIGIBLE' : 'UNSUPPORTED';
+
 const files = new Map([
   ['/noise/worker.mjs', 'prototypes/chat-noise/worker.mjs'],
   ['/noise/chat_noise.js', 'target/b19/pkg/chat_noise.js'],
@@ -112,15 +117,18 @@ async function transport(page) {
     try {
       const hello = await s.connect();
       const result = Promise.withResolvers();
-      await s.openChat({ onFrame: f => result.resolve(f.reason), onClose: code => result.resolve(code) });
+      await s.openChat({
+        onFrame: f => result.resolve(f.kind === 'reject' ? f.reason : 'unexpected frame'),
+        onClose: () => result.resolve('closed without reject'),
+      });
       const reason = await Promise.race([result.promise, new Promise(resolve => setTimeout(resolve, 6000))]);
       const join = await s.request(s.command('JoinRoom', null, { mode: 'create', display_name: 'B19',
         target_room_id: null, experiment_run_id: null }));
       return [hello.type, reason, join.type, join.payload.status];
     } finally { s.disconnect(); }
   });
-  assert.deepEqual(proof, ['HelloAck','UNSUPPORTED','JoinRoomResult','applied']);
-  console.log('WebTransport: Hello, unsupported chat handler, game join on same connection passed');
+  assert.deepEqual(proof, ['HelloAck', expectedReject, 'JoinRoomResult', 'applied']);
+  console.log('WebTransport: Hello, ' + expectedReject + ', game join on same connection passed');
 }
 
 let room;
@@ -137,5 +145,7 @@ try {
     await transport(pages[0]);
   });
 } finally {
-  try { await room?.stop(); } finally { await stop(); }
+  try {
+    if (room) console.log('Room shutdown', (await room.stop()).shutdown);
+  } finally { await stop(); }
 }

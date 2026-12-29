@@ -1,6 +1,8 @@
+mod chat;
 mod replies;
 mod strict;
 
+pub use chat::*;
 pub use replies::*;
 
 use jsonschema::{Validator, error::ValidationErrorKind};
@@ -8,11 +10,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 pub use uuid::Uuid;
-
-/// Shared JSON syntax check for integer-only wire contracts. No error excerpts.
-pub fn parse_integer_json(text: &str) -> Option<Value> {
-    strict::parse(text).ok().filter(strict::integers)
-}
 
 fn contract(source: &str) -> Validator {
     jsonschema::validator_for(&serde_json::from_str(source).expect("bundled JSON"))

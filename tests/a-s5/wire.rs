@@ -8,8 +8,13 @@ use wtransport::{
     ClientConfig, Connection, Endpoint, RecvStream, SendStream, endpoint::ConnectOptions,
 };
 
+type ClientEndpoint = Endpoint<wtransport::endpoint::endpoint_side::Client>;
+
+#[path = "resume.rs"]
+mod resume;
+
 struct Wire {
-    _endpoint: Endpoint<wtransport::endpoint::endpoint_side::Client>,
+    _endpoint: Arc<ClientEndpoint>,
     conn: Connection,
     tx: SendStream,
     rx: RecvStream,
@@ -18,18 +23,27 @@ struct Wire {
 }
 impl Wire {
     async fn connect(port: u16) -> Result<Self> {
+        Self::open(port, Self::endpoint(None)?).await
+    }
+    fn endpoint(resumption: Option<rustls::client::Resumption>) -> Result<Arc<ClientEndpoint>> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(CertificateDer::from_pem_file(
             Path::new(env!("A_S5_CERTS")).join("ca.pem"),
         )?)?;
         let mut tls = wtransport::tls::client::build_default_tls_config(Arc::new(roots), None);
         tls.enable_early_data = false;
+        if let Some(store) = resumption {
+            tls.resumption = store;
+        }
         let endpoint = Endpoint::client(
             ClientConfig::builder()
                 .with_bind_default()
                 .with_custom_tls(tls)
                 .build(),
         )?;
+        Ok(Arc::new(endpoint))
+    }
+    async fn open(port: u16, endpoint: Arc<ClientEndpoint>) -> Result<Self> {
         let url = format!("https://localhost:{port}{PATH}");
         let conn = endpoint
             .connect(

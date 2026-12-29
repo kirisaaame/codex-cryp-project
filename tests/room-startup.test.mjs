@@ -77,6 +77,29 @@ test('original page launcher accepts the current ordinary CLI sequence', async (
   const result = await room.stop();
   assert.equal(result.pid, 42);
   assert.deepEqual(result.lines, [...normal, 'event=stopped']);
+  assert.equal(result.shutdown.code, 0);
+  assert.equal(result.shutdown.tail.at(-1), 'stopped');
+  assert.equal(result.shutdown.forced, false);
+});
+
+test('shutdown failure keeps exit status and event categories without raw output', async () => {
+  const { child, spawnRoom } = fake(normal);
+  child.stderr = new PassThrough();
+  const room = await startRoom('.', { spawnRoom });
+  child.stderr.write('supervisor=stop_timeout\nsupervisor=private\n');
+  child.stdout.write('event=chat_transport private\nevent=unknown_private\nevent=forced\n');
+  child.exitCode = 7;
+  child.stdout.end();
+  child.stderr.end();
+  child.emit('close', 7);
+  await assert.rejects(room.stop(), err => {
+    assert.match(err.message, /room shutdown failure/);
+    assert.match(err.message, /"code":7/);
+    assert.match(err.message, /"forced":true/);
+    assert.match(err.message, /"chat_transport","other","forced"/);
+    assert.doesNotMatch(err.message, /private|server_instance_id|https:/);
+    return true;
+  });
 });
 
 const change = (index, from, to) => normal.map((s, i) => i === index ? s.replace(from, to) : s);

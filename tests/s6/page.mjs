@@ -9,6 +9,7 @@ import { startRoom } from './room-process.mjs';
 import { missingCerts } from './missing-certs.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { assess, negatives } from './page-check.mjs';
+import { roomFormat } from '../room-shutdown.mjs';
 
 const cwd = resolve(process.argv[2] ?? '.');
 const load = file => import(pathToFileURL(join(cwd, file)));
@@ -126,11 +127,13 @@ async function exercise(browser, probe) {
     check(!left.connected && !left.snapshot && !left.busy && elapsed <= 3000);
     await expect(other.locator('#phase-pill')).toHaveText('战斗中止');
     const exit = await capture(host);
-    await other.close();
+    // Keep one bound client through shutdown so this generation has an
+    // unambiguous resource count, independent of disconnect timing.
     const second = await room.stop();
+    await other.close();
     step = 'correlation';
     for (const key of Object.keys(counts)) counts[key] += probe.counts[key];
-    const data = { run, first, second, offline: probe.offline, control, views, clients, end, old, opening, current,
+    const data = { run, first, second, format: roomFormat(cwd), offline: probe.offline, control, views, clients, end, old, opening, current,
       teammate, after, cancelled, exit, elapsed, counts };
     const result = assess(data);
     const rejected = negatives(data);
@@ -157,7 +160,8 @@ try {
       negatives: report.rejected.length, shutdown: report.result.shutdown, exit: report.result.exit }));
   });
 } catch (error) {
-  const reason = /^(B163: |S6 evidence: )/.test(error.message) ? error.message : error.name;
-  console.error('B-16.3 failed:', step, reason, error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
+  const reason = /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
+  console.error('B-16.3 failed:', run, new Date().toISOString(), step, reason,
+    error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
   process.exitCode = 1;
 } finally { await close(); }

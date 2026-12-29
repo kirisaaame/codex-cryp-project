@@ -5,7 +5,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-if (process.argv.length !== 3) throw new Error('Usage: node tests/a-acceptance/chat-room.mjs <candidate>');
+const extended = process.argv.length === 4 && process.argv[3] === '--extended';
+if (process.argv.length !== 3 && !extended) {
+  throw new Error('Usage: node tests/a-acceptance/chat-room.mjs <candidate> [--extended]');
+}
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const candidate = resolve(process.argv[2]);
 const chat = join(candidate, 'crates/sgl-room/src/chat.rs');
@@ -22,6 +25,8 @@ version = "0.1.0"
 edition = "2024"
 [lib]
 path = "review.rs"
+[features]
+boundaries = []
 [dependencies]
 sgl-domain = { path = ${JSON.stringify(join(candidate, 'crates/sgl-domain'))} }
 serde_json = "1"
@@ -32,6 +37,7 @@ const cases = fileURLToPath(new URL('./chat-room.rs', import.meta.url));
 writeFileSync(join(cwd, 'review.rs'), `#[allow(dead_code)]
 #[path = ${JSON.stringify(chat)}]
 mod chat;
+#[cfg(test)]
 #[path = ${JSON.stringify(cases)}]
 mod cases;
 `);
@@ -40,7 +46,7 @@ const env = {
   A_CHAT_FIXTURES: join(root, 'tests/fixtures'),
   CARGO_TARGET_DIR: resolve(process.env.CARGO_TARGET_DIR || join(base, 'target')),
 };
-const result = spawnSync('cargo', ['test', '--offline', '--lib', '--', '--test-threads=1'], {
+const result = spawnSync('cargo', ['test', '--offline', '--lib', ...(extended ? ['--features', 'boundaries'] : []), '--', '--test-threads=1'], {
   cwd, env, windowsHide: true, stdio: 'inherit',
 });
 if (result.error) throw result.error;
