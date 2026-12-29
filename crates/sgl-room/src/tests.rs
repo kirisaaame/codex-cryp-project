@@ -2,7 +2,7 @@
 //! 因此任何越界投影或事件次序错误都会在这里失败。
 
 use crate::config::RoomConfig;
-use crate::service::{RoomService, Sink};
+use crate::service::{RoomService, ShutdownCounts, Sink};
 use serde_json::Value;
 use sgl_domain::GameState;
 use sgl_protocol::{
@@ -1022,6 +1022,105 @@ async fn shutdown_closes_rooms() {
 }
 
 #[tokio::test]
+async fn shutdown_logs_pending_ai_then_zeros() {
+    // AI 等待行动时停服：第一行保留清理前实测值，第二行四项必须归零。
+    let service = RoomService::spawn(RoomConfig {
+        bot_delay: Duration::from_secs(30),
+        ..RoomConfig::default()
+    });
+    let (human, mut rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit_web(
+        &human,
+        Control::QuickStart {
+            web_demo_version: 1,
+            command_id: id,
+            scenario: "normal".to_string(),
+            display_name: "旅人".to_string(),
+        },
+    );
+    assert_eq!(status(&reply(&mut rx, id).await), "applied");
+    let started = push(&mut rx, "battle_started").await;
+    let snapshot = &payload(&started)["snapshot"];
+    let room = Uuid::parse_str(snapshot["room_id"].as_str().unwrap()).unwrap();
+    let battle = Uuid::parse_str(snapshot["battle_id"].as_str().unwrap()).unwrap();
+    let round = snapshot["round"].as_u64().unwrap() as u32;
+
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &human,
+        cmd(
+            end,
+            Some(room),
+            Some(battle),
+            Some(round),
+            Action::EndTurn {},
+        ),
+    );
+    assert_eq!(status(&reply(&mut rx, end).await), "applied");
+    let pending = service.metrics();
+    assert_eq!(pending.ai_tasks, 1, "AI 行动应仍挂在任务表里");
+    assert_eq!(pending.cache_entries, 2, "开战与结束回合的裁决应已进缓存");
+
+    let report = service.shutdown().await.expect("首次停服必须返回报告");
+    assert_eq!(
+        report.at_stop,
+        ShutdownCounts {
+            rooms: 1,
+            bindings: 1,
+            cache_entries: 2,
+            ai_tasks: 1,
+        },
+        "清理前的四项资源量必须非零"
+    );
+    assert_eq!(
+        report.reclaimed,
+        ShutdownCounts::default(),
+        "回收后四项必须归零"
+    );
+    assert_eq!(report.connections, 1);
+    assert_eq!(
+        report.lines(),
+        [
+            "event=room_shutdown rooms=1 connections=1 bindings=1 cache_entries=2 ai_tasks=1"
+                .to_string(),
+            "event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0".to_string(),
+        ],
+        "两行日志的字段顺序与取值必须稳定"
+    );
+    // 重复调用不得再产出报告：进程输出每组实例只有一对停服日志。
+    assert!(
+        service.shutdown().await.is_none(),
+        "第二次停服必须返回 None，不能再打一组"
+    );
+    let closed = until(&mut rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "server_shutdown");
+}
+
+#[tokio::test]
+async fn shutdown_empty_instance_prints_one_pair() {
+    // 空房停服也必须只产出一对日志：首行四项为零，次行仍为零，且不能因此不打。
+    let service = RoomService::spawn(RoomConfig::default());
+    let report = service.shutdown().await.expect("空房停服同样要返回报告");
+    assert_eq!(report.connections, 0, "没有连接可通知");
+    assert_eq!(report.at_stop, ShutdownCounts::default(), "空房四项本为零");
+    assert_eq!(report.reclaimed, ShutdownCounts::default());
+    assert_eq!(
+        report.lines(),
+        [
+            "event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0"
+                .to_string(),
+            "event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0".to_string(),
+        ],
+        "空房也只输出这两行"
+    );
+    assert!(
+        service.shutdown().await.is_none(),
+        "重复停服返回 None，不得再打一组"
+    );
+}
+
+#[tokio::test]
 async fn noop_ready_keeps_revision() {
     let service = RoomService::spawn(RoomConfig::default());
     let (host, mut host_rx) = mock();
@@ -1186,11 +1285,11 @@ async fn experiment_duplicate_request_three_summaries() {
     // 重发同样走到裁决（decided 计 2），但没有第二次提交：revision 仍是 6。
     assert_eq!(service.metrics().decided, 2);
 
-    // 伪造数值在解码层逐个被拒：只加一个未知字段，伤害、能量、生命各试一次，
+    // 伪造数值在解码层逐个被拒：只加一个未知字段，目标伤害、顶层伤害、能量、生命各试一次，
     // 每次拒绝后都用合法 SyncState 回读，证明拒绝没有改动状态、也没有进入裁决。
     let frames = [
         (
-            "damage",
+            "target.damage",
             serde_json::json!({
                 "protocol_version": 1,
                 "command_id": Uuid::new_v4().to_string(),
@@ -1201,6 +1300,22 @@ async fn experiment_duplicate_request_three_summaries() {
                 "payload": {
                     "card_instance_id": card.to_string(),
                     "target": {"kind": "enemy", "entity_id": enemy.to_string(), "damage": 9999}
+                }
+            }),
+        ),
+        (
+            "payload.damage",
+            serde_json::json!({
+                "protocol_version": 1,
+                "command_id": Uuid::new_v4().to_string(),
+                "room_id": room.to_string(),
+                "battle_id": battle.to_string(),
+                "round": 1,
+                "type": "PlayCard",
+                "payload": {
+                    "card_instance_id": card.to_string(),
+                    "damage": 9999,
+                    "target": {"kind": "enemy", "entity_id": enemy.to_string()}
                 }
             }),
         ),
