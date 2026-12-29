@@ -68,10 +68,19 @@ async function execute(config, signal, publish, seen, observe) {
   await mkdir(base, { recursive: true });
   await mkdir(dir);
   const temp = {};
-  const report = { alias, scenario, fixture, published: false, stopped: false, forced: false };
+  const report = { alias, scenario, fixture, published: false, stopped: false, forced: false, timeline: [] };
+  const epoch = performance.now();
+  // Only fixed names and monotonic offsets. Never persist a line, an exception
+  // message, an abort reason, a PID, or temporary paths.
+  const mark = stage => report.timeline.push({ stage, ms: Math.ceil(performance.now() - epoch) });
+  mark('prepare');
   let page, child, exit, published = false, requested = false;
   const cancel = Promise.withResolvers();
-  signal.addEventListener('abort', cancel.resolve, { once: true });
+  const abort = () => {
+    mark(published ? 'stop_requested' : 'startup_cancelled');
+    cancel.resolve();
+  };
+  signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
     const certDir = 'local-data/certs/' + labDirectory + '/' + fixture;
@@ -82,63 +91,91 @@ async function execute(config, signal, publish, seen, observe) {
       new X509Certificate(leaf).fingerprint256.replaceAll(':', '').toLowerCase();
     report.fingerprint = fingerprint;
     page = await listen();
+    mark('https_bound');
     report.tcpPort = page.port;
     const gate = roomGate(config, page.port, fingerprint, seen);
     const ready = Promise.withResolvers();
     const env = { ...process.env, SGL_QUIC_ISOLATION: [page.port, run_id, scenario, fixture].join(',') };
     delete env.SSLKEYLOGFILE;
     signal.throwIfAborted();
+    mark('spawn');
     child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-u', helper, ...args],
-      { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    exit = new Promise(resolve => child.once('close', resolve));
+      { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    createInterface({ input: child.stderr }).on('line', line => {
+      const tag = /^supervisor=(interrupt_failed|stop_timeout|sent_interrupt|child_exit)$/.exec(line)?.[1];
+      if (tag) mark(tag);
+      else if (!report.supervisorError) report.supervisorError = true;
+    });
+    exit = new Promise(resolve => child.once('close', (code, sig) => {
+      mark(sig ? 'supervisor_signal' : 'supervisor_exit');
+      resolve(code);
+    }));
     exit.then(() => ready.reject(new Error('隔离服务就绪前退出')));
-    child.on('error', ready.reject);
-    child.stdin.on('error', ready.reject);
+    child.on('error', error => { mark('spawn_error'); ready.reject(error); });
+    child.stdin.on('error', error => { mark('stdin_error'); ready.reject(error); });
     let fault;
     createInterface({ input: child.stdout }).on('line', line => {
-      if (line === 'event=stopped') report.stopped = true;
-      if (line === 'event=forced') report.forced = true;
+      if (line === 'event=stopped') { report.stopped = true; mark('stopped'); }
+      if (line === 'event=forced') { report.forced = true; mark('forced'); }
       try {
         observe(alias, line);
         // A typed Rust startup failure is already exiting. Let close deliver
         // its own status. Sending Ctrl+C now could replace exit 1 on Windows.
         if (!published && line.startsWith('event=startup_error ')) {
+          mark(/^event=startup_error reason=(certificate_io|key_mismatch)$/.exec(line)?.[1] ?? 'startup_error');
           fault ??= new Error('隔离启动失败');
           return;
         }
         if (!published) {
-          if (gate.observe(line)) setImmediate(ready.resolve);
+          const complete = gate.observe(line);
+          mark(/^event=(room_config|room_init|isolation|room_ready|instance|policy|ready)\b/.exec(line)?.[1] ?? 'room_spawned');
+          if (complete) {
+            report.udpPort = Number(new URL(line.slice('event=ready url='.length)).port);
+            setImmediate(ready.resolve);
+          }
         } else if (/^event=(?:room_config|room_init|room_ready|isolation|instance|ready|policy|startup_error)\b/.test(line)) {
           throw new Error('隔离端点重复发布');
         }
       } catch (error) {
+        if (!fault) mark(published ? 'runtime_error' : 'gate_error');
         fault ??= error;
         cancel.resolve();
       }
     });
-    const timer = setTimeout(() => ready.reject(new Error('隔离启动超时')), 8000);
+    const timer = setTimeout(() => {
+      mark('ready_timeout');
+      ready.reject(new Error('隔离启动超时'));
+    }, 8000);
     try { await Promise.race([ready.promise, cancel.promise]); }
     finally { clearTimeout(timer); }
     signal.throwIfAborted();
     if (fault) throw fault;
     await clear(temp);
     signal.throwIfAborted();
+    if (fault) throw fault;
     const details = gate.confirm(child);
     report.udpPort = details.udpPort;
     page.publish(details.udpPort, experiment);
     report.published = published = true;
+    mark('published');
     publish({ ...config, ...details, alias, experiment: Object.freeze(experiment), fingerprint,
       tcpPort: page.port, origin: 'https://localhost:' + page.port });
     await Promise.race([exit, cancel.promise]);
     requested = signal.aborted && child.exitCode === null;
     if (fault) throw fault;
+  } catch (error) {
+    mark(published ? 'runtime_failed' : 'unpublished');
+    // Give callers even a pre-PID failure alias without exposing the raw cause.
+    if (signal.aborted && error === signal.reason) throw error;
+    throw new Error('隔离启动或运行失败 ' + alias, { cause: error });
   } finally {
-    signal.removeEventListener('abort', cancel.resolve);
+    signal.removeEventListener('abort', abort);
     const start = performance.now();
     // EOF tells the supervisor to signal only its own child and wait for it.
-    child?.stdin.end();
+    if (child && !child.stdin.destroyed) { mark('stdin_end'); child.stdin.end(); }
     const [code] = await Promise.all([exit, page?.close(), clear(temp)]);
     report.exit = code ?? null;
+    mark('cleanup_done');
     report.elapsed_ms = Math.ceil(performance.now() - start);
     report.expected = requested && code === 0 && !report.forced && report.stopped && report.elapsed_ms <= 3000;
     await writeFile(join(dir, 'lifecycle.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });

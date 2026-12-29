@@ -48,13 +48,18 @@ with subprocess.Popen(
         if room.poll() is None:
             try:
                 interrupt(room.pid)
+                print("supervisor=sent_interrupt", file=sys.stderr, flush=True)
                 room.wait(timeout=6)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                room.kill()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                reason = "stop_timeout" if isinstance(error, subprocess.TimeoutExpired) else "interrupt_failed"
+                print("supervisor=" + reason, file=sys.stderr, flush=True)
                 print("event=forced", flush=True)
+                room.kill()
 
     threading.Thread(target=watch, daemon=True).start()
     for line in room.stdout:
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
-    sys.exit(room.wait())
+    code = room.wait()
+    print("supervisor=child_exit", file=sys.stderr, flush=True)
+    sys.exit(code)

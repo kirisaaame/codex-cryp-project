@@ -5,6 +5,7 @@ import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { check, released, safe, save } from './check.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 const candidate = revision('.');
 const records = new Map();
@@ -57,7 +58,8 @@ async function transitions() {
   cancel.abort();
   await Promise.all([launcher.stop(), launcher.stop()]);
   await finish(next);
-  results.push({ stage, alias: previous.alias, interrupted: next.alias });
+  const idle = run => roomShutdown(records.get(run.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
+  results.push({ stage, alias: previous.alias, interrupted: next.alias, resources: [idle(previous), idle(next)] });
   stage = 'abnormal';
   const own = await launcher.start('normal');
   // PID is from the private supervisor pipe, before any browser can enter.
@@ -110,7 +112,8 @@ async function verify(browser) {
     } finally { await owner.stop(); }
   }
   const down = await start('unreachable', launcher, 'normal');
-  await down.record(await offline(browser, down.run, down.stop));
+  await down.record({ ...await offline(browser, down.run, down.stop),
+    resources: roomShutdown(down.lines, { initial: 0, rooms: 0, connections: 0, cache: 0 }) });
   await normal('recovered');
   await startupFailure('corrupt', 'certificate_io');
   await startupFailure('mismatch', 'key_mismatch');
@@ -135,8 +138,8 @@ async function saveSummary(alias, env) {
 try {
   await withFirefox(verify, { dir: labCerts });
 } catch (error) {
-  const detail = /^(S7: |B163: |S6 evidence: )/.test(error.message) ? error.message : error.name;
+  const detail = /^(S7: |B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
   console.error('S7 failed', stage, detail, error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 4),
-    [...records.keys()].at(-1));
+    error.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? [...records.keys()].at(-1));
   process.exitCode = 1;
 } finally { await Promise.all([control.stop(), launcher.stop()]); }
