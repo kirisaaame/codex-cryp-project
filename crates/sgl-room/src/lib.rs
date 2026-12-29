@@ -15,7 +15,8 @@ mod service;
 mod tests;
 
 pub use chat::{
-    ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus, Role,
+    ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, ChatSend, ChatWritten, Direction,
+    RelayStatus, Role,
 };
 pub use config::RoomConfig;
 pub use service::{Metrics, RoomService, ShutdownCounts, ShutdownReport, Sink};

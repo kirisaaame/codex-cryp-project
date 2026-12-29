@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::chat::{
-    Chat, ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus,
-    Role,
+    Chat, ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, ChatSend, ChatWritten,
+    Direction, RelayStatus, Role,
 };
 
 /// 4 字节占位数据，只用来验证外层编码形状，不是任何密码库的测试向量。
@@ -23,7 +23,17 @@ fn feed(
     let mut out = Vec::new();
     chat.submit(state, role, input, now, &mut |_, frame| {
         out.push(frame);
-        true
+        ChatSend::Queued
+    });
+    out
+}
+
+/// 直接驱动“整帧写完”回调：只有记录才产生 `relay(written)`。
+fn written(chat: &mut Chat, event: ChatWritten) -> Vec<ChatOutbound> {
+    let mut out = Vec::new();
+    chat.written(event, &mut |_, frame| {
+        out.push(frame);
+        ChatSend::Queued
     });
     out
 }
@@ -112,7 +122,7 @@ fn seq_of(generation: u32, role: Role, seq: u32) -> ChatInput {
     }
 }
 
-/// `paired` 之后走完 1→2→1 三步握手。
+/// `paired` 之后走完 1→2→1 三步握手，并按传输层口径回报整帧写完。
 fn handshaked(id: &str) -> (Chat, GameState, u32, std::time::Instant) {
     let (mut chat, state, generation, now) = paired(id);
     for (role, step) in [
@@ -128,6 +138,15 @@ fn handshaked(id: &str) -> (Chat, GameState, u32, std::time::Instant) {
             now,
         );
         assert_eq!(count_forward(&out), 1, "第 {step} 步应转发");
+        let done = written(
+            &mut chat,
+            ChatWritten::Handshake {
+                generation,
+                direction: role.direction(),
+                step,
+            },
+        );
+        assert!(done.is_empty(), "控制帧写完不回报 relay");
     }
     (chat, state, generation, now)
 }
@@ -335,7 +354,7 @@ async fn chat_rejects_ineligible_duplicate_and_ai() {
     assert_eq!(service.metrics().chat_bindings, 1, "重复申请不额外消耗代次");
 }
 
-/// 单步握手：对端原样收到这一步，发送端不回报 relay。
+/// 单步握手：对端原样收到这一步，发送端不回报 relay；写完回调只释放占用。
 #[allow(clippy::too_many_arguments)]
 async fn handshake_step(
     service: &RoomService,
@@ -368,6 +387,18 @@ async fn handshake_step(
         "第 {step} 步原样转发"
     );
     assert!(from.take_chat().is_empty(), "握手不回报 relay");
+
+    // 传输层报告整帧写完：控制帧只释放占用，不能派生回执。
+    service.chat_written(
+        from.id,
+        ChatWritten::Handshake {
+            generation,
+            direction,
+            step,
+        },
+    );
+    settle(service, from, from_rx, room).await;
+    assert!(from.take_chat().is_empty(), "控制帧写完也不回报 relay");
 }
 
 /// 走完 1→2→1 三步握手，两端都不留帧，便于后续只核对记录。
@@ -456,7 +487,7 @@ async fn chat_forwards_handshake_and_records() {
     )
     .await;
 
-    // 记录：发送端先看到 queued、写出后看到 written，对端拿到同一条不透明数据。
+    // 记录：发送端先看到 queued，传输层回报整帧写完后才看到 written。
     service.chat(
         &alpha,
         ChatInput::Record {
@@ -469,20 +500,13 @@ async fn chat_forwards_handshake_and_records() {
     settle(&service, &alpha, &mut alpha_rx, room).await;
     assert_eq!(
         alpha.take_chat(),
-        vec![
-            ChatOutbound::Relay {
-                generation,
-                direction: Direction::I2r,
-                seq: 1,
-                status: RelayStatus::Queued,
-            },
-            ChatOutbound::Relay {
-                generation,
-                direction: Direction::I2r,
-                seq: 1,
-                status: RelayStatus::Written,
-            },
-        ]
+        vec![ChatOutbound::Relay {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+            status: RelayStatus::Queued,
+        }],
+        "入队只回报 queued"
     );
     assert_eq!(
         beta.take_chat(),
@@ -493,6 +517,27 @@ async fn chat_forwards_handshake_and_records() {
             data: DATA.to_string(),
         })]
     );
+
+    service.chat_written(
+        alpha.id,
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+    );
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert_eq!(
+        alpha.take_chat(),
+        vec![ChatOutbound::Relay {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+            status: RelayStatus::Written,
+        }],
+        "整帧写完才回报 written"
+    );
+    assert!(beta.take_chat().is_empty(), "写完回调不产生对端帧");
 
     service.chat(
         &beta,
@@ -1151,7 +1196,7 @@ async fn chat_writable_retries_stalled_queue() {
     assert!(beta.take_chat().is_empty());
     assert_eq!(service.metrics().chat_frames, 0);
 
-    // 恢复可写：一次回调把三帧连续写出，发送端才收到 written。
+    // 恢复可写：一次回调把三帧连续交给第二条流，回执仍等写完回调。
     beta.chat_down.store(false, Ordering::Relaxed);
     service.chat_writable(beta.id);
     settle(&service, &beta, &mut beta_rx, room).await;
@@ -1167,6 +1212,21 @@ async fn chat_writable_retries_stalled_queue() {
             .collect::<Vec<_>>(),
         "队首帧按序补齐"
     );
+    assert!(alpha.take_chat().is_empty(), "交给写队列不等于写完");
+    assert_eq!(service.metrics().chat_frames, 3);
+
+    // 传输层逐帧回报整帧写完：每条记录才回一次 written。
+    for seq in 1..=3u32 {
+        service.chat_written(
+            beta.id,
+            ChatWritten::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+            },
+        );
+        settle(&service, &beta, &mut beta_rx, room).await;
+    }
     let relayed = alpha.take_chat();
     assert_eq!(relayed.len(), 3, "每条记录回一次 written: {relayed:?}");
     assert!(
@@ -1177,14 +1237,22 @@ async fn chat_writable_retries_stalled_queue() {
                 ..
             }
         )),
-        "写出成功才回报 written"
+        "写完回调才回报 written"
     );
-    assert_eq!(service.metrics().chat_frames, 3);
+    assert_eq!(service.metrics().chat_frames, 3, "回执不重复计数");
     assert_eq!(service.metrics().decided, 0, "重试不进裁决");
 
     // 未绑定连接的回调直接忽略，不创建房间、不动计数。
     let before = service.metrics();
     service.chat_writable(Uuid::new_v4());
+    service.chat_written(
+        Uuid::new_v4(),
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+    );
     settle(&service, &alpha, &mut alpha_rx, room).await;
     let after = service.metrics();
     assert_eq!(after.rooms, before.rooms);
@@ -1404,7 +1472,212 @@ fn chat_direct_member_change_clears_pending() {
     let now = std::time::Instant::now();
     let _ = feed(&mut chat, &state, Role::Initiator, ChatInput::Open, now);
     assert!(chat.pending_token().is_some(), "先有待定申请");
-    let step = chat.leave(Role::Responder, &mut |_, _| true);
+    let step = chat.leave(Role::Responder, &mut |_, _| ChatSend::Queued);
     assert!(!chat.active(), "成员变更即撤销申请");
     assert!(step.deadline.is_none(), "期限任务随申请一并撤销");
+}
+
+/// 序号上界：`u32::MAX` 是最后一条可转发记录，之后只要求重新申请核验，不回绕。
+#[test]
+fn chat_direct_seq_max_is_last_record() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    chat.set_next_seq(Role::Initiator, u32::MAX);
+
+    let last = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, u32::MAX),
+        now,
+    );
+    assert_eq!(count_forward(&last), 1, "最后一条仍然转发");
+    assert_eq!(
+        count_closed(&last, ChatReason::Limit),
+        0,
+        "不在最后一条上关闭"
+    );
+
+    let exhausted = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, u32::MAX),
+        now,
+    );
+    assert_eq!(count_forward(&exhausted), 0, "用尽后不再转发");
+    assert_eq!(
+        count_closed(&exhausted, ChatReason::Limit),
+        2,
+        "要求重新协商"
+    );
+    assert!(!chat.active(), "用尽即结束本次会话");
+}
+
+/// 容量口径：房间待发与传输已收、等写完的帧合计占用，同一帧只计一次。
+#[test]
+fn chat_direct_capacity_counts_queue_and_inflight_once() {
+    let mut chat = Chat::new(ChatLimits {
+        rate: 64,
+        ..ChatLimits::default()
+    });
+    let state = fixture_named("F-NORMAL");
+    let now = std::time::Instant::now();
+    let _ = open(&mut chat, &state, now);
+    let generation = 1;
+    for (role, step) in [
+        (Role::Initiator, 1),
+        (Role::Responder, 2),
+        (Role::Initiator, 3),
+    ] {
+        let out = feed(
+            &mut chat,
+            &state,
+            role,
+            step_of(generation, role, step),
+            now,
+        );
+        assert_eq!(count_forward(&out), 1, "第 {step} 步应转发");
+        let _ = written(
+            &mut chat,
+            ChatWritten::Handshake {
+                generation,
+                direction: role.direction(),
+                step,
+            },
+        );
+    }
+
+    // 16 帧全部挪到 inflight：第 17 帧按合计口径拒绝，而不是再给 16 帧。
+    for seq in 1..=16u32 {
+        let out = feed(
+            &mut chat,
+            &state,
+            Role::Initiator,
+            seq_of(generation, Role::Initiator, seq),
+            now,
+        );
+        assert_eq!(count_forward(&out), 1, "序号 {seq} 在容量内");
+    }
+    let over = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 17),
+        now,
+    );
+    assert_eq!(count_closed(&over, ChatReason::Limit), 2, "合计满即关闭");
+
+    // 换一场：先写出再回执，回执释放的是同一帧，不额外占额度。
+    let mut chat = Chat::new(ChatLimits {
+        rate: 64,
+        ..ChatLimits::default()
+    });
+    let _ = open(&mut chat, &state, now);
+    for (role, step) in [
+        (Role::Initiator, 1),
+        (Role::Responder, 2),
+        (Role::Initiator, 3),
+    ] {
+        let _ = feed(
+            &mut chat,
+            &state,
+            role,
+            step_of(generation, role, step),
+            now,
+        );
+        let _ = written(
+            &mut chat,
+            ChatWritten::Handshake {
+                generation,
+                direction: role.direction(),
+                step,
+            },
+        );
+    }
+    for seq in 1..=16u32 {
+        let _ = feed(
+            &mut chat,
+            &state,
+            Role::Initiator,
+            seq_of(generation, Role::Initiator, seq),
+            now,
+        );
+    }
+    let done = written(
+        &mut chat,
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+    );
+    assert_eq!(done.len(), 1, "写完回报一次");
+    let next = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 17),
+        now,
+    );
+    assert_eq!(count_forward(&next), 1, "回执腾出的额度可以继续写");
+}
+
+/// 写完回调只认当前代次、方向与队首序号：旧流或乱序回调不能影响新会话。
+#[test]
+fn chat_direct_written_ignores_stale_and_mismatched() {
+    let (mut chat, state, generation, now) = handshaked("F-NORMAL");
+    let _ = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 1),
+        now,
+    );
+
+    for stale in [
+        ChatWritten::Record {
+            generation: generation + 1,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+        ChatWritten::Record {
+            generation,
+            direction: Direction::R2i,
+            seq: 1,
+        },
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 2,
+        },
+        ChatWritten::Handshake {
+            generation,
+            direction: Direction::I2r,
+            step: 1,
+        },
+    ] {
+        assert!(
+            written(&mut chat, stale).is_empty(),
+            "旧代、反向、错号与已完成的回调都不回报: {stale:?}"
+        );
+    }
+
+    let out = written(
+        &mut chat,
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+        },
+    );
+    assert_eq!(
+        out,
+        vec![ChatOutbound::Relay {
+            generation,
+            direction: Direction::I2r,
+            seq: 1,
+            status: RelayStatus::Written,
+        }],
+        "只有匹配队首的记录写完整才回报 written"
+    );
 }

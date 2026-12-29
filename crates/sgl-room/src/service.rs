@@ -4,7 +4,9 @@
 //! 由传输层负责关闭对应连接并回调 `disconnected`。
 
 use crate::cache::fingerprint;
-use crate::chat::{ChatInput, ChatOutbound, ChatReason, ChatTarget, Role, Step};
+use crate::chat::{
+    ChatInput, ChatOutbound, ChatReason, ChatSend, ChatTarget, ChatWritten, Role, Step,
+};
 use crate::config::RoomConfig;
 use crate::project;
 use crate::room::{Entropy, Room, UuidSource, new_player};
@@ -132,8 +134,9 @@ pub trait Sink: Send + Sync {
     fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> bool;
     fn mark_joined(&self) -> bool;
     fn send_web(&self, command_id: Uuid, body: WebBody) -> bool;
-    /// 协作流写出。返回 false 表示本次写不出去，房间层保留队列并只回 `queued`。
-    fn send_chat(&self, frame: ChatOutbound) -> bool;
+    /// 协作流写出。三态：`Queued` 已进第二条流写队列、`Full` 写队列已满、
+    /// `Closed` 该句柄的流已封口。房间层只在 `Queued` 时把帧转记 inflight。
+    fn send_chat(&self, frame: ChatOutbound) -> ChatSend;
 }
 
 impl Sink for Peer {
@@ -157,9 +160,9 @@ impl Sink for Peer {
         Peer::send_web(self, command_id, body).is_ok()
     }
 
-    /// 传输层尚未提供协作流的写出通道；B 接入第二条流后在这里落地。
-    fn send_chat(&self, _frame: ChatOutbound) -> bool {
-        false
+    /// 传输层尚未提供协作流的写出通道；B 接入第二条流后在这里转发三态结果。
+    fn send_chat(&self, _frame: ChatOutbound) -> ChatSend {
+        ChatSend::Closed
     }
 }
 
@@ -179,6 +182,11 @@ enum Event {
     /// 传输层第二条流恢复可写：按连接重试停在队首的协作流帧。
     ChatWritable {
         connection: Uuid,
+    },
+    /// 传输层报告某一帧已整帧写完：只有记录才回 `relay(written)`。
+    ChatWritten {
+        connection: Uuid,
+        written: ChatWritten,
     },
     ChatDeadline {
         room_id: Uuid,
@@ -327,6 +335,22 @@ impl RoomService {
         }
     }
 
+    /// 传输层报告一帧协作流已整帧写完。
+    ///
+    /// 只有记录才向发送端回 `relay(written)`；控制帧只释放占用。旧代次、方向或序号
+    /// 与队首不符的回调一律忽略。未绑定的连接不创建房间、不动计数。
+    pub fn chat_written(&self, connection: Uuid, written: ChatWritten) {
+        let event = Event::ChatWritten {
+            connection,
+            written,
+        };
+        match self.inner.tx.try_send(event) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => println!("event=chat_written result=full"),
+            Err(TrySendError::Closed(_)) => println!("event=chat_written result=closed"),
+        }
+    }
+
     /// 测试专用入口：与 `Handler::handle` 走同一条入队路径。
     #[cfg(test)]
     pub(crate) fn test_submit<S: Sink + 'static>(&self, sink: &Arc<S>, command: Command) {
@@ -451,6 +475,10 @@ impl Actor {
                 }
                 Event::Chat { sink, input } => self.chat(sink, input),
                 Event::ChatWritable { connection } => self.chat_writable(connection),
+                Event::ChatWritten {
+                    connection,
+                    written,
+                } => self.chat_written(connection, written),
                 Event::ChatDeadline { room_id, token } => self.chat_deadline(room_id, token),
                 Event::Disconnected(context) => self.disconnected(context),
                 Event::Bot(room_id) => self.bot(room_id),
@@ -524,9 +552,15 @@ impl Actor {
         };
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = &mut room;
-            let mut write = chat_writer(state, sinks);
+            // 只认当次协作流句柄：入站帧带来的 Peer 就是本次流的写句柄。
+            chat_sinks[role.index()] = Some(sink.clone());
+            let mut write = chat_writer(state, sinks, chat_sinks);
             chat.submit(state, role, input, Instant::now(), &mut write)
         };
         self.settle_chat(room_id, &mut room, step);
@@ -543,9 +577,13 @@ impl Actor {
         };
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = &mut room;
-            let mut write = chat_writer(state, sinks);
+            let mut write = chat_writer(state, sinks, chat_sinks);
             chat.expire_token(token, Instant::now(), &mut write)
         };
         self.settle_chat(room_id, &mut room, step);
@@ -563,10 +601,38 @@ impl Actor {
         };
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = &mut room;
-            let mut write = chat_writer(state, sinks);
+            let mut write = chat_writer(state, sinks, chat_sinks);
             chat.resume(&mut write)
+        };
+        self.settle_chat(room_id, &mut room, step);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// 传输层回报整帧写完：找到连接所在房间，记录帧才向发送端回 `written`。
+    fn chat_written(&mut self, connection: Uuid, written: ChatWritten) {
+        let Some(binding) = self.bindings.get(&connection) else {
+            return;
+        };
+        let room_id = binding.room;
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        let step = {
+            let Room {
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
+            } = &mut room;
+            let mut write = chat_writer(state, sinks, chat_sinks);
+            chat.written(written, &mut write)
         };
         self.settle_chat(room_id, &mut room, step);
         self.rooms.insert(room_id, room);
@@ -576,9 +642,13 @@ impl Actor {
     fn reconcile_chat(&mut self, room_id: Uuid, room: &mut Room) {
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = room;
-            let mut write = chat_writer(state, sinks);
+            let mut write = chat_writer(state, sinks, chat_sinks);
             chat.reconcile(state, &mut write)
         };
         self.settle_chat(room_id, room, step);
@@ -594,9 +664,13 @@ impl Actor {
             .and_then(|entry| Role::of(entry.seat));
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = room;
-            let mut write = chat_writer(state, sinks);
+            let mut write = chat_writer(state, sinks, chat_sinks);
             match role {
                 Some(role) => chat.leave(role, &mut write),
                 None => chat.abort(ChatReason::Ended, &mut write),
@@ -609,9 +683,13 @@ impl Actor {
     fn abort_chat(&mut self, room_id: Uuid, room: &mut Room, reason: ChatReason) {
         let step = {
             let Room {
-                chat, state, sinks, ..
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                ..
             } = room;
-            let mut write = chat_writer(state, sinks);
+            let mut write = chat_writer(state, sinks, chat_sinks);
             chat.abort(reason, &mut write)
         };
         self.settle_chat(room_id, room, step);
@@ -645,11 +723,14 @@ impl Actor {
             self.counters.chat_bindings.fetch_add(1, Ordering::Relaxed);
             println!("event=chat_bound generation={generation}");
         }
-        if step.records > 0 {
+        if step.queued > 0 {
             self.counters
                 .chat_frames
-                .fetch_add(step.records, Ordering::Relaxed);
-            println!("event=chat_forwarded records={}", step.records);
+                .fetch_add(step.queued, Ordering::Relaxed);
+            println!("event=chat_forwarded records={}", step.queued);
+        }
+        if step.written > 0 {
+            println!("event=chat_written records={}", step.written);
         }
         if let Some((generation, reason)) = step.closed {
             self.counters.chat_closed.fetch_add(1, Ordering::Relaxed);
@@ -1329,20 +1410,26 @@ impl Actor {
 
 /// 把房间层决定的协作流动作写到对应座位的连接上。
 ///
-/// 写出失败只让帧留在队列里（发送端只看到 `queued`），不阻塞游戏流；
-/// 未绑定连接由独立分支直接拒绝，不经过这里。
+/// 优先用入站 `handle_chat` 带来的当次流句柄（`chat_sinks`）：换流后旧句柄会回
+/// `Closed`，房间层保留队列等新的入站帧刷新句柄。尚未见过该座位的协作流帧时退回
+/// 房间保存的连接，仍未绑定就按 `Closed` 处理。写不进去只让帧留在队列里（发送端
+/// 只看到 `queued`），不阻塞游戏流；未绑定连接由独立分支直接拒绝，不经过这里。
 fn chat_writer<'a>(
     state: &'a GameState,
     sinks: &'a HashMap<String, Arc<dyn Sink>>,
-) -> impl FnMut(ChatTarget, ChatOutbound) -> bool + 'a {
+    chat_sinks: &'a [Option<Arc<dyn Sink>>; 2],
+) -> impl FnMut(ChatTarget, ChatOutbound) -> ChatSend + 'a {
     move |target, frame| {
         let ChatTarget::Role(role) = target;
+        if let Some(sink) = chat_sinks[role.index()].as_ref() {
+            return sink.send_chat(frame);
+        }
         state
             .players
             .iter()
             .find(|player| player.seat == role.seat())
             .and_then(|player| sinks.get(&player.player_id))
-            .is_some_and(|sink| sink.send_chat(frame))
+            .map_or(ChatSend::Closed, |sink| sink.send_chat(frame))
     }
 }
 

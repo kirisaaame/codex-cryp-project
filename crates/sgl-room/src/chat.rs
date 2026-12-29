@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 pub const RATE: usize = 5;
 /// 限速滚动窗口长度。
 pub const WINDOW: Duration = Duration::from_millis(1000);
-/// 每方向待写帧上限。
+/// 每方向待写帧上限：房间待发 + 传输已收、等写完，同一帧只计一次。
 pub const QUEUE: usize = 16;
 /// 首个合法申请后等待对端同意的上限。
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -105,6 +105,48 @@ impl Direction {
             Self::R2i => "r2i",
         }
     }
+
+    /// 该方向的发送侧：`i2r` 属发起方，`r2i` 属应答方。
+    pub fn sender(self) -> Role {
+        match self {
+            Self::I2r => Role::Initiator,
+            Self::R2i => Role::Responder,
+        }
+    }
+}
+
+/// 房间层把一帧交给第二条流时的三态结果。
+///
+/// `Queued` 只表示进了传输层写队列，帧要等 `ChatWritten` 回调才算写完；
+/// `Full` 表示写队列已满，帧留在房间队首等 `chat_writable`；`Closed` 表示该
+/// 句柄对应的流已封口（换流或断开后的旧句柄），本次不再重试。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatSend {
+    Queued,
+    Full,
+    Closed,
+}
+
+/// 传输层报告“某帧已经整帧写完”。控制帧不派生回执，只有记录才回 `relay(written)`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatWritten {
+    Handshake {
+        generation: u32,
+        direction: Direction,
+        step: u8,
+    },
+    Record {
+        generation: u32,
+        direction: Direction,
+        seq: u32,
+    },
+}
+
+/// 回调对应的已完成帧，用于与队首比对。
+#[derive(Clone, Copy)]
+enum Done {
+    Handshake(u8),
+    Record(u32),
 }
 
 /// `relay` 状态。两者都不能作为对端已读依据。
@@ -249,8 +291,10 @@ pub(crate) struct Step {
     pub bound: Option<u32>,
     /// 本次结束的会话代次与原因。
     pub closed: Option<(u32, ChatReason)>,
-    /// 本次实际写出的记录条数。
-    pub records: u64,
+    /// 本次交给传输层写队列的记录帧数（不含只留在房间队首的帧）。
+    pub queued: u64,
+    /// 本次由传输层回报整帧写完的记录条数。
+    pub written: u64,
 }
 
 struct Pending {
@@ -261,14 +305,16 @@ struct Pending {
 }
 
 struct Side {
-    /// 本方向下一个期望的记录序号，1 起。
-    next_seq: u32,
+    /// 本方向下一个期望的记录序号，1 起；`u32::MAX` 用过后为 `2^32`（已用尽）。
+    next_seq: u64,
     /// 首条记录是确认帧，只占独立配额。
     first: bool,
     /// 滚动窗口内的记录时刻。
     recent: VecDeque<Instant>,
-    /// 待写出的帧，队首写出失败就停在这里。
+    /// 待交给第二条流的帧，队首写不进去就停在这里。
     queue: VecDeque<Queued>,
+    /// 已交给第二条流、等 `ChatWritten` 回调的帧，按写出顺序排列。
+    inflight: VecDeque<Queued>,
 }
 
 impl Default for Side {
@@ -278,6 +324,7 @@ impl Default for Side {
             first: true,
             recent: VecDeque::new(),
             queue: VecDeque::new(),
+            inflight: VecDeque::new(),
         }
     }
 }
@@ -327,6 +374,14 @@ impl Chat {
         self.pending.as_ref().map(|pending| pending.token)
     }
 
+    /// 测试专用：把某方向的期望序号推到指定位置，用于覆盖序号空间边界。
+    #[cfg(test)]
+    pub(crate) fn set_next_seq(&mut self, role: Role, next_seq: u32) {
+        if let Some(session) = self.session.as_mut() {
+            session.sides[role.index()].next_seq = u64::from(next_seq);
+        }
+    }
+
     /// 处理一条已通过外层校验的帧。
     pub(crate) fn submit(
         &mut self,
@@ -334,7 +389,7 @@ impl Chat {
         role: Role,
         input: ChatInput,
         now: Instant,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         self.expire(now, write);
@@ -369,7 +424,7 @@ impl Chat {
         &mut self,
         token: u64,
         now: Instant,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         if self
@@ -390,7 +445,7 @@ impl Chat {
     pub(crate) fn leave(
         &mut self,
         _role: Role,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         self.pending = None;
@@ -405,7 +460,7 @@ impl Chat {
     pub(crate) fn abort(
         &mut self,
         reason: ChatReason,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         self.pending = None;
@@ -413,15 +468,72 @@ impl Chat {
         step
     }
 
-    /// 传输层第二条流可写（或一次写出完成）后重试停在队首的帧。
+    /// 传输层第二条流可写后重试停在队首的帧。
     ///
-    /// 不改变申请与会话状态，只补一次 `flush`：写出成功的帧才出队，仍失败的继续留在队首。
+    /// 不改变申请与会话状态，只补一次 `flush`：进了写队列的帧才移到等写完，
+    /// 记录的回执仍要等 `written` 回调。
     pub(crate) fn resume(
         &mut self,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         self.flush(write, &mut step);
+        step.deadline = self.pending_token();
+        step
+    }
+
+    /// 传输层报告一帧已整帧写完：记录才向发送端回报 `written`，控制帧只释放占用。
+    ///
+    /// 旧代次、方向或序号与队首不符的回调一律忽略：换流后的旧回调不能影响新会话。
+    pub(crate) fn written(
+        &mut self,
+        written: ChatWritten,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+    ) -> Step {
+        let mut step = Step::default();
+        if let Some(session) = self.session.as_mut() {
+            let generation = match written {
+                ChatWritten::Handshake { generation, .. }
+                | ChatWritten::Record { generation, .. } => generation,
+            };
+            if generation == session.generation {
+                let (direction, done) = match written {
+                    ChatWritten::Handshake {
+                        direction,
+                        step: number,
+                        ..
+                    } => (direction, Done::Handshake(number)),
+                    ChatWritten::Record { direction, seq, .. } => (direction, Done::Record(seq)),
+                };
+                let role = direction.sender();
+                let side = &mut session.sides[role.index()];
+                let matched = side
+                    .inflight
+                    .front()
+                    .is_some_and(|frame| match (frame, done) {
+                        (Queued::Handshake { step, .. }, Done::Handshake(number)) => {
+                            *step == number
+                        }
+                        (Queued::Record { seq, .. }, Done::Record(number)) => *seq == number,
+                        _ => false,
+                    });
+                if matched {
+                    let frame = side.inflight.pop_front();
+                    if let Some(Queued::Record { seq, .. }) = frame {
+                        write(
+                            ChatTarget::Role(role),
+                            ChatOutbound::Relay {
+                                generation,
+                                direction,
+                                seq,
+                                status: RelayStatus::Written,
+                            },
+                        );
+                        step.written += 1;
+                    }
+                }
+            }
+        }
         step.deadline = self.pending_token();
         step
     }
@@ -430,7 +542,7 @@ impl Chat {
     pub(crate) fn reconcile(
         &mut self,
         state: &GameState,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
         self.reconcile_into(state, write, &mut step);
@@ -441,7 +553,7 @@ impl Chat {
     fn reconcile_into(
         &mut self,
         state: &GameState,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         let battle = battle(state);
@@ -460,7 +572,11 @@ impl Chat {
         }
     }
 
-    fn expire(&mut self, now: Instant, write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool) {
+    fn expire(
+        &mut self,
+        now: Instant,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+    ) {
         let Some(pending) = &self.pending else {
             return;
         };
@@ -477,7 +593,7 @@ impl Chat {
         state: &GameState,
         role: Role,
         now: Instant,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         if !eligible(state) {
@@ -530,7 +646,7 @@ impl Chat {
     fn cancel(
         &mut self,
         role: Role,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         // 取消与分配交错：以取消为准，两端清理。
@@ -551,7 +667,7 @@ impl Chat {
         &mut self,
         generation: u32,
         reason: ChatReason,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         let Some(session) = &self.session else {
@@ -573,7 +689,7 @@ impl Chat {
         direction: Direction,
         number: u8,
         data: &str,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         let Some(session) = self.session.as_mut() else {
@@ -594,7 +710,9 @@ impl Chat {
             Some(ChatReason::BadOrder)
         } else if !opaque(data) {
             Some(ChatReason::BadFrame)
-        } else if session.sides[index].queue.len() >= self.limits.queue {
+        } else if session.sides[index].queue.len() + session.sides[index].inflight.len()
+            >= self.limits.queue
+        {
             Some(ChatReason::Limit)
         } else {
             None
@@ -620,7 +738,7 @@ impl Chat {
         seq: u32,
         data: &str,
         now: Instant,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         let Some(session) = self.session.as_mut() else {
@@ -636,9 +754,12 @@ impl Chat {
             reason = Some(ChatReason::BadOrder);
         } else if seq == 0 {
             reason = Some(ChatReason::BadFrame);
-        } else if seq > session.sides[index].next_seq {
+        } else if session.sides[index].next_seq > u32::MAX as u64 {
+            // 序号空间已用尽：`u32::MAX` 是最后一条，禁止回绕，要求重新申请核验。
+            reason = Some(ChatReason::Limit);
+        } else if seq as u64 > session.sides[index].next_seq {
             reason = Some(ChatReason::Gap);
-        } else if seq < session.sides[index].next_seq {
+        } else if (seq as u64) < session.sides[index].next_seq {
             // 重复记录：丢弃，不调用解密、不推进计数。
             return;
         } else if !opaque(data) {
@@ -654,8 +775,7 @@ impl Chat {
                 side.recent.pop_front();
             }
             if (!side.first && side.recent.len() >= self.limits.rate)
-                || side.queue.len() >= self.limits.queue
-                || seq == u32::MAX
+                || side.queue.len() + side.inflight.len() >= self.limits.queue
             {
                 reason = Some(ChatReason::Limit);
             }
@@ -665,7 +785,7 @@ impl Chat {
             return;
         }
         let side = &mut session.sides[index];
-        side.next_seq = seq + 1;
+        side.next_seq = seq as u64 + 1;
         if side.first {
             // 首条是确认帧，只占一次独立配额，不进入滚动窗口。
             side.first = false;
@@ -688,8 +808,13 @@ impl Chat {
         self.flush(write, step);
     }
 
-    /// 按方向逐帧写出：写出成功才出队并回报 `written`，失败就停在队首等下一次事件。
-    fn flush(&mut self, write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool, step: &mut Step) {
+    /// 按方向逐帧交给第二条流：`Queued` 才出队并转记 inflight，`Full` / `Closed` 停在队首
+    /// 等下一次事件。记录的回执要等 `written`，这里只报 `queued`。
+    fn flush(
+        &mut self,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+        step: &mut Step,
+    ) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -714,22 +839,17 @@ impl Chat {
                         data: data.clone(),
                     },
                 };
-                if !write(ChatTarget::Role(role.peer()), ChatOutbound::Forward(frame)) {
+                if write(ChatTarget::Role(role.peer()), ChatOutbound::Forward(frame))
+                    != ChatSend::Queued
+                {
                     break;
                 }
                 let _ = side.queue.pop_front();
-                if let Queued::Record { seq, .. } = front {
-                    write(
-                        ChatTarget::Role(role),
-                        ChatOutbound::Relay {
-                            generation,
-                            direction: role.direction(),
-                            seq,
-                            status: RelayStatus::Written,
-                        },
-                    );
-                    step.records += 1;
+                // 同一帧只占一次配额：从待发队列转到等写完，不新增占用。
+                if matches!(front, Queued::Record { .. }) {
+                    step.queued += 1;
                 }
+                side.inflight.push_back(front);
             }
         }
     }
@@ -738,7 +858,7 @@ impl Chat {
     fn end(
         &mut self,
         reason: ChatReason,
-        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
         step: &mut Step,
     ) {
         let Some(session) = self.session.take() else {
@@ -757,7 +877,11 @@ impl Chat {
     }
 }
 
-fn reject(write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool, role: Role, reason: ChatReason) {
+fn reject(
+    write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+    role: Role,
+    reason: ChatReason,
+) {
     write(ChatTarget::Role(role), ChatOutbound::Reject { reason });
 }
 

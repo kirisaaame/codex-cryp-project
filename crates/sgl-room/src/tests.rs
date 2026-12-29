@@ -1,7 +1,7 @@
 //! 房间服务的行为测试。每个 `Sink` 都按服务端契约校验消息，
 //! 因此任何越界投影或事件次序错误都会在这里失败。
 
-use crate::chat::ChatOutbound;
+use crate::chat::{ChatOutbound, ChatSend};
 use crate::config::RoomConfig;
 use crate::service::{RoomService, ShutdownCounts, Sink};
 use serde_json::Value;
@@ -76,12 +76,12 @@ impl Sink for Mock {
         true
     }
 
-    fn send_chat(&self, frame: ChatOutbound) -> bool {
+    fn send_chat(&self, frame: ChatOutbound) -> ChatSend {
         if self.chat_down.load(Ordering::Relaxed) {
-            return false;
+            return ChatSend::Full;
         }
         self.chat.lock().expect("协作流记录可锁").push(frame);
-        true
+        ChatSend::Queued
     }
 }
 
