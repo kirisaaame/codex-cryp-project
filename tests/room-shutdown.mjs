@@ -34,7 +34,7 @@ export function roomShutdown(lines, { initial, rooms, connections, cache, ai = 0
   const entries = Number(match[4]);
   check(rows[1] === prefix + ' bindings=' + connections + ' cache_entries=' + entries + ' ai_tasks=' + ai,
     'rooms, connections, bindings or tasks');
-  check(cache === 'positive' ? entries > 0 : entries === cache, 'cache entries');
+  check(entries === cache, 'cache entries');
   return { format, init, shutdown: { rooms, connections, bindings: connections, cache_entries: entries, ai_tasks: ai },
     reclaimed: { rooms: 0, bindings: 0, cache_entries: 0, ai_tasks: 0 } };
 }
