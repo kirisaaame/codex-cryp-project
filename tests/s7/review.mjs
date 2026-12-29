@@ -91,9 +91,16 @@ async function panel(page, run) {
   const text = nodes.map(n => n.title + n.source + n.symbol).join('');
   check((await holder.textContent()).replace(/\s/g, '') === text.replace(/\s/g, '') &&
     !await holder.locator('img, canvas, video, iframe').count(), 'unexpected panel content');
+  await holder.scrollIntoViewIfNeeded();
   const rect = await holder.boundingBox();
-  check(rect && rect.width > 0 && rect.height > 0, 'panel hidden');
-  const png = await holder.screenshot({ path: 'artifacts/b17/' + alias + '/nodes.png', animations: 'disabled' });
+  const viewport = page.viewportSize();
+  check(rect && rect.width > 0 && rect.height > 0 && rect.x >= 5 &&
+    rect.x + rect.width + 5 <= viewport.width && rect.y >= 0 &&
+    rect.y + rect.height <= viewport.height, 'panel clipped');
+  // Include the focus outline and rightmost glyphs in the panel's horizontal
+  // padding. Do not extend vertically into the header or the controls.
+  const clip = { ...rect, x: rect.x - 5, width: rect.width + 10 };
+  const png = await page.screenshot({ path: 'artifacts/b17/' + alias + '/nodes.png', clip, animations: 'disabled' });
   return { alias, ...row, waiting, teaching: cert ? [] : ['transport_protect'], missingRejected: true,
     screenshot_sha256: createHash('sha256').update(png).digest('hex') };
 }
