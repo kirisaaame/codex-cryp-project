@@ -3,12 +3,14 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { addresses } from './access.mjs';
 import { withPlayer } from './browser.mjs';
-import { hostRoom, joinRoom } from './seat.mjs';
+import { createRoomJoiner, hostRoom } from './seat.mjs';
 
 const messages = {
   INVALID_CODE: '请粘贴完整的 30 位房间码，注意区分大小写。',
   NOT_LOCAL: '未找到同一子网的网卡，请检查两台电脑的网络。',
+  AMBIGUOUS_NETWORK: '有多张网卡匹配房主所在子网，请核对网络后再加入。',
   UNREACHABLE: '未找到房主。请核对房间码、房主网卡和局域网 UDP 连接。',
+  NETWORK: '已找到房主，但无法连接游戏服务。请检查局域网 TCP 连接。',
   IDENTITY: '未能建立可信连接，请核对最新房间码、设备时间和 TCP 连接。',
   NEED_PASSWORD: '该房间设有密码，请输入后加入。',
   PASSWORD_FORMAT: '密码不能全为空白或包含控制字符，最多 128 字节。',
@@ -52,6 +54,7 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
     const form = await shell.newPage({ viewport: headless ? { width: 1040, height: 800 } : null });
     await form.route('**/*', route => route.abort());
     const choices = addresses();
+    const joinRoom = createRoomJoiner();
     const started = Promise.withResolvers();
     form.once('close', () => started.resolve(false));
     await form.exposeBinding('openRoom', async ({ frame }, data) => {

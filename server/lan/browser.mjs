@@ -6,6 +6,16 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { cookieName, privateIP } from './access.mjs';
 
+export function parseIssuer(ca) {
+  const issuer = new X509Certificate(ca);
+  const now = Date.now();
+  if (!issuer.ca || !issuer.verify(issuer.publicKey) ||
+      Date.parse(issuer.validFrom) > now || Date.parse(issuer.validTo) <= now) {
+    throw new Error('邀请证书无效或过期，请向房主索取新文件。');
+  }
+  return issuer.toString();
+}
+
 export function parseInvite(data) {
   const { version, url, ca, token } = data ?? {};
   if (version !== 1 || typeof url !== 'string' || typeof ca !== 'string' ||
@@ -14,11 +24,7 @@ export function parseInvite(data) {
   if (endpoint.origin !== url || endpoint.protocol !== 'https:' || !privateIP(endpoint.hostname)) {
     throw new Error('邀请必须指向局域网 HTTPS 地址。');
   }
-  const issuer = new X509Certificate(ca);
-  if (!issuer.ca || !issuer.verify(issuer.publicKey) || Date.parse(issuer.validTo) <= Date.now()) {
-    throw new Error('邀请证书无效或过期，请向房主索取新文件。');
-  }
-  return { url, token, ca: issuer.toString() };
+  return { url, token, ca: parseIssuer(ca) };
 }
 
 // Install this run's single CA in a disposable browser profile. Never change OS trust.
@@ -66,6 +72,15 @@ export async function requestSeat(url, ca, code, password) {
       contentType: 'text/html', body: '<!doctype html><title>LAN</title>',
     }), { times: 1 });
     await page.goto(local, { timeout: 5000 });
+    // Firefox fetch reports both TLS and TCP failures as TypeError. Only
+    // classify explicit network errors, never infer success or retry.
+    let networkFailure = false;
+    page.on('requestfailed', request => {
+      if (request.url() === url + '/api/lan/seat' &&
+          /^NS_ERROR_(CONNECTION_REFUSED|NET_TIMEOUT|OFFLINE|NET_UNREACHABLE)$/.test(request.failure()?.errorText)) {
+        networkFailure = true;
+      }
+    });
     return page.evaluate(async credentials => {
       const response = await fetch('/api/lan/seat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -74,7 +89,10 @@ export async function requestSeat(url, ca, code, password) {
       });
       if (response.headers.get('content-type') !== 'application/json') throw new Error();
       return response.json();
-    }, { code, password });
+    }, { code, password }).catch(error => {
+      if (networkFailure) return { error: 'NETWORK' };
+      throw error;
+    });
   });
 }
 

@@ -8,7 +8,7 @@ import { withPlayer } from '../server/lan/browser.mjs';
 import { advertise, discover, encodeRoom } from '../server/lan/discovery.mjs';
 import { createIdentity } from '../server/lan/identity.mjs';
 import { enterGame } from '../server/lan/room.mjs';
-import { hostRoom, joinRoom } from '../server/lan/seat.mjs';
+import { createRoomJoiner, hostRoom, joinRoom } from '../server/lan/seat.mjs';
 
 let stage = 'select private IPv4 adapter';
 const secret = () => randomBytes(16).toString('hex');
@@ -20,7 +20,7 @@ async function checkTLS(lan, wrongIP) {
   const other = address === '192.168.7.3' ? '192.168.7.4' : '192.168.7.3';
   const { ca, tlsConfig } = createIdentity(wrongIP ? other : address);
   const issuer = wrongIP ? ca : createIdentity(address).ca;
-  const app = await createApp({ port: 0, lab: false, tlsConfig, lan: { address, token: secret() + secret() } });
+  const app = await createApp({ port: 0, lab: false, tlsConfig, lan: { address, token: randomBytes(32).toString('hex') } });
   let stop;
   try {
     const code = encodeRoom(address, app.server.address().port);
@@ -30,7 +30,7 @@ async function checkTLS(lan, wrongIP) {
     app.server.on('upgrade', () => requests++);
     // A fetch error alone cannot distinguish certificate refusal from timeout.
     const [[failure]] = await Promise.all([
-      once(app.server, 'tlsClientError', { signal: AbortSignal.timeout(20000) }),
+      once(app.server, 'tlsClientError', { signal: AbortSignal.timeout(30000) }),
       assert.rejects(joinRoom(code, secret()), /^Error: IDENTITY$/),
     ]);
     assert.match(failure.reason, /alert (bad certificate|unknown ca|certificate unknown)/i);
@@ -52,19 +52,48 @@ async function socketResult(page) {
   }));
 }
 
-async function checkRestart(address) {
+// Reuse the test's UDP endpoint and code with a different, otherwise valid
+// issuer. A refusal that came from Firefox or HTTP would be too late.
+async function checkConflict(lan, port, code, join) {
+  stage = 'issuer changed after password prompt';
+  const { address } = lan;
+  const { ca, tlsConfig } = createIdentity(address);
+  const app = await createApp({ port, lab: false, tlsConfig, lan: { address, token: randomBytes(32).toString('hex') } });
+  let connections = 0, stop;
+  app.server.on('connection', () => connections++);
+  try {
+    stop = await advertise(code, lan, ca);
+    await assert.rejects(join(code, secret()), /^Error: IDENTITY$/);
+    assert.equal(connections, 0);
+    console.log('PASS issuer changed after password prompt – stopped before TCP.');
+    stage = 'UDP available, TCP closed';
+    await app.close();
+    await assert.rejects(joinRoom(code), /^Error: NETWORK$/);
+    console.log('PASS TCP refusal distinguished from missing host and certificate failure.');
+  } finally {
+    stop?.();
+    if (app.server.listening) await app.close();
+  }
+}
+
+async function checkRestart(lan) {
+  const { address } = lan;
   stage = 'first room';
-  const first = await hostRoom(address, '', 0);
+  const password = secret();
+  const join = createRoomJoiner();
+  const first = await hostRoom(address, password, 0);
   const port = Number(new URL(first.host.url).port);
   let previous;
   try {
     await withPlayer(first.host, async page => {
-      await enterGame(page, { code: first.code, locked: false });
+      await enterGame(page, { code: first.code, locked: true });
       first.publish();
-      previous = await joinRoom(first.code);
+      await assert.rejects(join(first.code), /^Error: NEED_PASSWORD$/);
+      previous = await joinRoom(first.code, password);
     });
   } finally { await first.close(); }
 
+  await checkConflict(lan, port, first.code, join);
   stage = 'same-port restart';
   const second = await hostRoom(address, '', port);
   try {
@@ -77,7 +106,7 @@ async function checkRestart(address) {
       await enterGame(host, { code: second.code, locked: false });
       second.publish();
       stage = 'new seat';
-      const { invite, room } = await joinRoom(second.code);
+      const { invite, room } = await join(second.code);
       assert.ok(invite.token !== previous.invite.token && room !== previous.room);
       await withPlayer(invite, async guest => {
         const context = guest.context();
@@ -104,7 +133,7 @@ try {
   const lan = selectAddress(process.argv[2]);
   await checkTLS(lan, false);
   await checkTLS(lan, true);
-  await checkRestart(lan.address);
+  await checkRestart(lan);
 } catch (error) {
   // Playwright diagnostics may contain the full endpoint or entered text.
   const reason = /Timeout|EADDRINUSE|Executable doesn't exist|OpenSSL|ERR_ASSERTION/

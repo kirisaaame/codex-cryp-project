@@ -44,9 +44,13 @@ async function run(locked, previous) {
       await form.fill('#code', code);
       await form.click('#submit');
       if (locked) {
+        // Each claim starts a fresh Firefox profile. Wait for the launcher to
+        // finish that request before checking its result, as for the final join.
+        await expect(form.locator('#submit')).toBeEnabled({ timeout: 22000 });
         await expect(form.locator('#password')).toBeVisible();
         await form.fill('#password', 'wrong');
         await form.click('#submit');
+        await expect(form.locator('#submit')).toBeEnabled({ timeout: 22000 });
         await expect(form.locator('#msg')).toContainText('密码不正确');
         await expect(form.locator('#password')).toHaveValue('');
         assert.equal(await form.inputValue('#code'), code);

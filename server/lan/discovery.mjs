@@ -17,9 +17,10 @@ export function decodeRoom(code, interfaces = addresses()) {
   const raw = Buffer.from(code, 'base64url');
   const address = raw.subarray(0, 4).join('.'), port = raw.readUInt16BE(4);
   if (raw.toString('base64url') !== code || port < 1024) throw new Error('INVALID_CODE');
-  const local = interfaces.find(entry => sameNetwork(address, entry));
-  if (!local) throw new Error('NOT_LOCAL');
-  return { address, port, local: local.address, key: raw.subarray(6) };
+  const candidates = interfaces.filter(entry => sameNetwork(address, entry));
+  if (!candidates.length) throw new Error('NOT_LOCAL');
+  if (candidates.length !== 1) throw new Error('AMBIGUOUS_NETWORK');
+  return { address, port, local: candidates[0].address, key: raw.subarray(6) };
 }
 
 // UDP carries only a random challenge, a public issuer and HMACs. Authenticate
@@ -62,7 +63,7 @@ export async function discover(code, timeout = 3200) {
         if (!timingSafeEqual(data.subarray(0, 32), tag(key, 'issuer', data.subarray(32)))) {
           reject(new Error('IDENTITY')); return;
         }
-        resolve({ address, port, local, ca: data.subarray(48).toString('ascii') });
+        resolve({ address, port, local, ca: data.subarray(48).toString('utf8') });
       });
       socket.bind(0, local, () => {
         const send = () => socket.send(query, port, address, err => { if (err) fail(); });

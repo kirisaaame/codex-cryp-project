@@ -1,5 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { requestSeat } from './browser.mjs';
+import { parseIssuer, requestSeat } from './browser.mjs';
 import { promisify } from 'node:util';
 import { createApp } from '../index.mjs';
 import { selectAddress } from './access.mjs';
@@ -118,10 +118,29 @@ export async function hostRoom(address, password = '', port = 3443) {
   };
 }
 
-export async function joinRoom(code, password = '', timeout) {
-  if (!validPassword(password)) throw new Error('PASSWORD_FORMAT');
-  const { address, port, ca } = await discover(code, timeout);
-  const url = 'https://' + address + ':' + port;
+// The password prompt and each manual retry share one launcher. Never hand
+// the password to a different issuer for the same code, even after a failure.
+export function createRoomJoiner() {
+  let last;
+  return async (code, password = '', timeout) => {
+    if (!validPassword(password)) throw new Error('PASSWORD_FORMAT');
+    const { address, port, ca } = await discover(code, timeout);
+    let issuer;
+    try { issuer = parseIssuer(ca); }
+    catch { throw new Error('IDENTITY'); }
+    if (issuer.trim() !== ca.trim().replaceAll('\r\n', '\n') ||
+        (last?.code === code && last.issuer !== issuer)) throw new Error('IDENTITY');
+    last = { code, issuer };
+    return claimSeat('https://' + address + ':' + port, issuer, code, password);
+  };
+}
+
+// Standalone checks have no shared launcher state.
+export function joinRoom(code, password, timeout) {
+  return createRoomJoiner()(code, password, timeout);
+}
+
+async function claimSeat(url, ca, code, password) {
   let data;
   try { data = await requestSeat(url, ca, code, password); }
   catch { throw new Error('IDENTITY'); }
