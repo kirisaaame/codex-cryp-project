@@ -1,12 +1,11 @@
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect } from '@playwright/test';
 import { playOne } from '../e2e/actions.mjs';
 import { capture, observe, view } from './page-observer.mjs';
-import { startRoom } from './room-process.mjs';
+import { ordinaryRoom, saveStartup } from './ordinary.mjs';
 import { missingCerts } from './missing-certs.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { assess, negatives } from './page-check.mjs';
@@ -18,6 +17,7 @@ const { serveStatic } = await load('server/static.mjs');
 const { withFirefox } = await load('prototypes/quic-echo/firefox.mjs');
 const run = 'B163-' + randomBytes(10).toString('hex');
 const holdStale = process.argv[3] === '--hold-stale';
+const rooms = [];
 if (process.argv.length > (holdStale ? 4 : 3)) throw new Error('Usage: page.mjs [checkout [--hold-stale]]');
 let step = 'entry';
 function check(ok) { if (!ok) throw new Error('page condition'); }
@@ -80,7 +80,7 @@ async function exercise(browser, probe) {
     await host.goto('https://localhost:3000');
     await expect(host.locator('#transport-tag')).toContainText('QUIC');
     step = 'first game';
-    room = await startRoom(cwd, { seen });
+    room = await ordinaryRoom(cwd, rooms, { seen });
     const peer = await duel(host);
     const pages = [host, peer], invite = peer.url();
     const views = [await synchronized(pages, 5)];
@@ -103,9 +103,7 @@ async function exercise(browser, probe) {
     const end = await Promise.all(pages.map(view));
     await peer.close();
     step = 'same port restart';
-    room = await startRoom(cwd, { seen, spawnRoom(command, args, options) {
-      return spawn(command, args, { ...options, env: { ...options.env, SGL_SESSION_DIAGNOSTICS: '1' } });
-    } });
+    room = await ordinaryRoom(cwd, rooms, { seen });
     const stale = await context.newPage();
     await stale.goto(invite);
     await submit(stale);
@@ -157,7 +155,9 @@ async function exercise(browser, probe) {
   }
 }
 
+const path = join('artifacts', 'b163', run);
 const close = await serveStatic();
+let report;
 try {
   // Firefox can continue a timed-out HTTP/3 handshake in the background.
   // Isolate that failure. The same host page spans the two real games below.
@@ -165,18 +165,27 @@ try {
   await withFirefox(async browser => { probe = await offlineProbe(browser); });
   await withFirefox(async browser => {
     const evidence = await exercise(browser, probe);
-    const report = { run, candidate: revision(cwd), observer: revision('.'), firefox: browser.version(),
+    report = { run, candidate: revision(cwd), observer: revision('.'), firefox: browser.version(),
       node: process.versions.node, platform: process.platform, ...evidence };
-    const path = join('artifacts', 'b163', run);
-    await mkdir(path, { recursive: true });
-    await writeFile(join(path, 'report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
-    console.log(JSON.stringify({ run, staleMode: report.staleMode,
-      steps: report.result.sessions.find(s => s.alias === 'C3').steps, counts: report.counts, startup: report.startup,
-      negatives: report.rejected.length, shutdown: report.result.shutdown, exit: report.result.exit }));
   });
 } catch (error) {
-  const reason = /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
+  const reason = error.code === 'ROOM_READY_TIMEOUT' ? error.code :
+    /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
   console.error('B-16.3 failed:', run, new Date().toISOString(), step, reason,
     error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
   process.exitCode = 1;
-} finally { await close(); }
+} finally {
+  await close();
+  const evidence = { run, candidate: report?.candidate ?? revision(cwd), observer: report?.observer ?? revision('.'),
+    staleMode: holdStale ? 'held' : 'closed', rooms };
+  if (!await saveStartup(path, evidence)) {
+    console.error('B-16.3 port release failed', run);
+    process.exitCode = 1;
+  }
+}
+if (!process.exitCode && report) {
+  await writeFile(join(path, 'report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+  console.log(JSON.stringify({ run, staleMode: report.staleMode,
+    steps: report.result.sessions.find(s => s.alias === 'C3').steps, counts: report.counts, startup: report.startup,
+    negatives: report.rejected.length, shutdown: report.result.shutdown, exit: report.result.exit }));
+}

@@ -6,9 +6,10 @@ import os
 import sys
 
 isolated = "SGL_QUIC_ISOLATION" in os.environ
-if isolated:
-    # Separate interpreter/script startup from the remaining imports. No
-    # permit or process creation until the later prepared handshake.
+ordinary_trace = not isolated and os.environ.get("SGL_S6_STARTUP_TRACE") == "1"
+observed_room = isolated or ordinary_trace
+if observed_room:
+    # Separate interpreter/script startup from the remaining imports.
     print("supervisor=entered", file=sys.stderr, flush=True)
 
 import ctypes
@@ -32,7 +33,7 @@ def diagnostic(line):
 # Same-host offsets from Node's spawn request. Older Windows Python builds
 # use a coarse system clock for time.time_ns(). Use the precise FILETIME
 # variant there. Keep all deadlines and existing durations monotonic.
-stamp = os.environ.get("SGL_SPAWN_MS", "") if isolated else ""
+stamp = os.environ.get("SGL_SPAWN_MS", "") if observed_room else ""
 origin = int(stamp) if re.fullmatch(r"[0-9]{13}", stamp) else None
 
 
@@ -86,26 +87,26 @@ if windows:
     info.wShowWindow = subprocess.SW_HIDE
     options = dict(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
 binary = "target/debug/sgl-room" + (".exe" if windows else "")
-if isolated:
-    # One byte authorizes Popen. If Node timed out or disappeared during
-    # interpreter startup, EOF must not create a room just to kill it.
+if observed_room:
     prepared = time.perf_counter_ns()
     diagnostic(f"supervisor=prepared {(prepared - entered) // 1000000}")
+    signal_ready = threading.Event()
+if isolated:
+    # Only the isolated launcher has a one-byte permit handshake.
     if os.read(sys.stdin.fileno(), 1) != b"1":
         diagnostic("supervisor=spawn_skipped")
         sys.exit(1)
     diagnostic(f"supervisor=permit_ms {(time.perf_counter_ns() - prepared) // 1000000}")
-    signal_ready = threading.Event()
 creating = offset()
 started = time.perf_counter_ns()
 with subprocess.Popen(
     [os.path.abspath(binary), *sys.argv[1:]], **options,
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-    stderr=subprocess.PIPE if isolated else subprocess.DEVNULL,
+    stderr=subprocess.PIPE if observed_room else subprocess.DEVNULL,
 ) as room:
     spawned = time.perf_counter_ns()
     returned = offset()
-    timing = isolated
+    timing = observed_room
     if timing:
         point("popen_start", creating)
         point("popen_return", returned)
@@ -157,7 +158,7 @@ with subprocess.Popen(
                 # A PID is not proof that the child handles Ctrl+C. Never
                 # signal an unconfirmed console. Registration and draining
                 # share one deadline; neither phase restarts the clock.
-                if isolated and windows and not signal_ready.is_set():
+                if observed_room and windows and not signal_ready.is_set():
                     diagnostic("supervisor=waiting_signal")
                     if not signal_ready.wait(max(0, deadline - time.monotonic())):
                         diagnostic("supervisor=signal_unconfirmed")
@@ -186,10 +187,14 @@ with subprocess.Popen(
             point("stdout_read", offset())
             diagnostic(f"supervisor=first_line_ms {(first - spawned) // 1000000}")
             timing = False
+            # Older ordinary binaries have no phase pipe. Their initial
+            # configuration record also follows listener registration.
+            if ordinary_trace and line.startswith((b"event=room_config ", b"event=room_listen ")):
+                signal_ready.set()
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
     code = room.wait()
-    if isolated:
+    if observed_room:
         reader.join()
         diagnostic(f"supervisor=room_exit {code}")
     diagnostic("supervisor=child_exit")

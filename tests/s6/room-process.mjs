@@ -14,6 +14,8 @@ export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000
   const helper = fileURLToPath(new URL('./ctrl_c.py', import.meta.url));
   const env = { ...process.env };
   delete env.SSLKEYLOGFILE;
+  const start = performance.now();
+  const elapsed = () => performance.now() - start;
   const child = spawnRoom(windows ? 'python' : join(cwd, 'target/debug/sgl-room'), windows ? ['-u', helper] : [],
     { cwd, windowsHide: true, env, stdio: ['pipe', 'pipe', windows ? 'pipe' : 'ignore'] });
   const supervisor = [];
@@ -23,6 +25,9 @@ export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000
   });
   const gate = startup({ udp: 4433, seen });
   const lines = [], ready = Promise.withResolvers();
+  const timeout = () => Object.assign(new Error('room timeout'), {
+    code: 'ROOM_READY_TIMEOUT', elapsed_ms: Math.ceil(elapsed()),
+  });
   const closed = new Promise(resolve => child.once('close', resolve));
   child.on('error', ready.reject);
   child.stdin.on('error', ready.reject);
@@ -31,6 +36,7 @@ export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000
   createInterface({ input: child.stdout }).on('line', line => {
     lines.push(line);
     if (started) return;
+    if (elapsed() >= timeoutMs) return ready.reject(timeout());
     try {
       // Drain any queued duplicate, fault or stop before exposing the room.
       if (gate.observe(line)) setImmediate(ready.resolve);
@@ -60,15 +66,28 @@ export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000
       return { lines, pid, shutdown };
     } finally { clearTimeout(timeout); }
   }
-  const timer = setTimeout(() => ready.reject(new Error('room timeout')), timeoutMs);
+  // One budget from the spawn request, including synchronous spawn and
+  // the confirmation turn. A late pipe callback may beat the timer.
+  let timer;
+  function arm() {
+    const left = timeoutMs - elapsed();
+    if (left <= 0) ready.reject(timeout());
+    else timer = setTimeout(arm, Math.ceil(left));
+  }
+  arm();
   try {
     await ready.promise;
+    if (elapsed() >= timeoutMs) throw timeout();
     const id = gate.confirm(child);
     started = true;
     const legacy = lines.some(line => line.startsWith('event=room_listen '));
     return { id, legacy, stop: () => stopping ??= stop() };
   } catch (error) {
-    await stop().catch(() => {});
+    // Preserve the launch failure even when cleanup has its own failure.
+    const failed = elapsed();
+    error.elapsed_ms ??= Math.ceil(failed);
+    await stop().catch(() => { error.cleanupFailed = true; });
+    error.stop_ms = Math.ceil(elapsed() - failed);
     throw error;
   } finally { clearTimeout(timer); }
 }
