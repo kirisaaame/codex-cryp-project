@@ -50,6 +50,16 @@ try {
   });
 } catch (error) {
   console.error('B17', alias, stage, error.name, error.stack?.match(/tests[\\/]s[67][\\/][\w.-]+:\d+/g)?.slice(0, 3));
-  if (error.stderr) console.error(error.stderr.match(/S7 failed [\w-]+|ROOM_READY_TIMEOUT|B17-[0-9a-f]{20}/g));
+  // Preserve the child test location, never the raw Playwright error or URL.
+  if (error.stderr) console.error(error.stderr.match(
+    /S7 failed [\w-]+|ROOM_READY_TIMEOUT|TimeoutError|AssertionError|tests[\\/]s[67][\\/][\w.-]+:\d+|B17-[0-9a-f]{20}/g));
   process.exitCode = 1;
-} finally { await Promise.all([room?.stop(), close?.()]); }
+} finally {
+  const start = performance.now();
+  await Promise.all([room?.stop(), close?.()]);
+  if (process.exitCode && room) {
+    const elapsed = Math.ceil(performance.now() - start);
+    await released({ tcpPort: 3000, udpPort: 4433 });
+    console.error('ordinary cleanup', alias, 'released', elapsed, 'ms');
+  }
+}
