@@ -134,7 +134,7 @@ test('supervisor diagnostic parser only grants once and never stores unexpected 
     'supervisor=interrupt_failed console_attach_failed private', 'room_phase=signal_closed 15',
     'supervisor=spawn_skipped']) read(line);
   assert.equal(permits, 1);
-  assert.deepEqual(marks, ['supervisor_prepared', 'spawn_skipped']);
+  assert.deepEqual(marks, ['supervisor_prepared', 'signal_closed', 'spawn_skipped']);
   assert.deepEqual(report, { readiness: { supervisor_ms: 8150, init_ms: 25 },
     supervisorError: true, room_ms: { signal_closed: 15 } });
 });
@@ -200,4 +200,14 @@ test('cancellation, failure and ready stay distinct from timeout', async () => {
     gate.cancel();
     assert.equal(gate.report.outcome, outcome);
   }
+});
+
+test('partial bind diagnostics retain only the first port and known phase offsets without granting readiness', () => {
+  const report = { readiness: { last: 'room_init' } }, stages = [];
+  const read = supervisorReader(report, stage => stages.push(stage), assert.fail, assert.fail);
+  for (const line of ['room_udp_port=43001', 'room_phase=v4_bound 10', 'room_phase=v6_bind_start 11',
+    'room_phase=v4_bound 500', 'room_udp_port=43002', 'room_phase=unknown 12', 'room_phase=v6_bound 99 private']) read(line);
+  assert.deepEqual(stages, ['v4_bound', 'v6_bind_start']);
+  assert.deepEqual(report, { readiness: { last: 'room_init' }, boundUdpPort: 43001,
+    room_ms: { v4_bound: 10, v6_bind_start: 11 }, supervisorError: true });
 });

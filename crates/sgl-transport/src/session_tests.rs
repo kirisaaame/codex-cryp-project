@@ -663,3 +663,47 @@ async fn failed_stop_still_finishes_pending_output_and_releases_port() -> Result
     })
     .await?
 }
+
+#[test]
+fn stop_between_loopback_steps_releases_partial_endpoints() -> Result<()> {
+    let identity = Identity::self_signed(["localhost"])?;
+    for target in ["v4_bound", "v6_bind_start", "v6_bound"] {
+        let mut port = None;
+        let mut stages = Vec::new();
+        // The isolated process drops its current-thread runtime on exit.
+        // Include the QUIC driver tasks in the release check.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            Server::bind_endpoints(
+                0,
+                |addr| {
+                    config_with_key(
+                        addr,
+                        Duration::from_secs(30),
+                        CertificateDer::from(
+                            identity.certificate_chain().as_slice()[0].der().to_vec(),
+                        ),
+                        PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec())
+                            .unwrap(),
+                        true,
+                    )
+                },
+                |stage, observed| {
+                    stages.push(stage);
+                    port = port.or(observed);
+                    anyhow::ensure!(stage != target, "cancelled");
+                    Ok(())
+                },
+            )
+        });
+        assert_eq!(result.err().unwrap().to_string(), "cancelled");
+        assert_eq!(stages.last(), Some(&target));
+        drop(runtime);
+        let port = port.unwrap();
+        let _v4 = std::net::UdpSocket::bind(("127.0.0.1", port))?;
+        let _v6 = std::net::UdpSocket::bind(("::1", port))?;
+    }
+    Ok(())
+}

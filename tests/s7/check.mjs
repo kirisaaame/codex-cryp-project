@@ -26,7 +26,9 @@ export function checkParallelLink({ alias, suite, candidate }, manifest, control
     control.lifecycle.scenario === 'normal' && control.lifecycle.expected === true, 'parallel control result');
 }
 
-export async function released({ tcpPort, udpPort }) {
+export async function released({ tcpPort, udpPort, boundUdpPort }) {
+  check(!boundUdpPort || !udpPort || udpPort === boundUdpPort, 'observed UDP port');
+  udpPort ??= boundUdpPort;
   for (const host of ['127.0.0.1', '::1']) {
     for (const [tcp, port] of [[true, tcpPort], [false, udpPort]]) {
       if (!port) continue;

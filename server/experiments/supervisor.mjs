@@ -1,3 +1,11 @@
+const phases = new Set([
+  'entered', 'signal_ready', 'runtime_build_start', 'runtime_ready',
+  'config_start', 'fixture_start', 'fixture_read', 'config_ready', 'bind_start',
+  'isolation_start', 'cert_load_start', 'key_load_start', 'isolation_ready',
+  'v4_config_start', 'v4_bind_start', 'v4_bound', 'v6_config_start', 'v6_bind_start', 'v6_bound',
+  'bound', 'startup_stopping', 'interrupted', 'signal_closed',
+]);
+
 // Record late observations for diagnosis without granting a second launch.
 // Node offsets include pipe delivery. Python and Rust durations are local.
 export function supervisorReader(report, mark, elapsed, permit) {
@@ -16,12 +24,18 @@ export function supervisorReader(report, mark, elapsed, permit) {
       permit();
       return;
     }
-    const phase = /^room_phase=(entered|runtime_ready|signal_ready|bind_start|bound|interrupted|signal_closed) (\d{1,9})$/.exec(line);
-    if (phase) {
+    // An ephemeral IPv4 socket can exist even if IPv6 never binds. Record
+    // it for release checks only. Endpoint publication still requires stdout.
+    const socket = /^room_udp_port=([1-9]\d{0,4})$/.exec(line);
+    if (socket && +socket[1] <= 65535 && report.boundUdpPort === undefined) {
+      report.boundUdpPort = Number(socket[1]);
+      return;
+    }
+    const phase = /^room_phase=([a-z0-9_]+) (\d{1,9})$/.exec(line);
+    if (phase && phases.has(phase[1]) && report.room_ms?.[phase[1]] === undefined) {
       report.room_ms ??= {};
       report.room_ms[phase[1]] = Number(phase[2]);
-      if (phase[1] === 'entered') mark('room_entered');
-      if (phase[1] === 'signal_ready' || phase[1] === 'runtime_ready') mark(phase[1]);
+      mark(phase[1] === 'entered' ? 'room_entered' : phase[1]);
       return;
     }
     const status = /^supervisor=room_exit (-?\d{1,10})$/.exec(line);

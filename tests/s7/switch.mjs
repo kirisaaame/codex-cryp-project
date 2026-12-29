@@ -24,13 +24,13 @@ const summary = [];
 async function cancelOnPid(scenario) {
   const controller = new AbortController();
   activeAlias = undefined;
-  let udpPort;
+  const lines = [];
   const early = createLauncher((key, line) => {
     activeAlias = key;
+    lines.push(line);
     if (line.startsWith('room_pid=')) {
       controller.abort();
     }
-    if (line.startsWith('event=isolation ')) udpPort = Number(/ udp_port=(\d+) /.exec(line)?.[1]);
   });
   try {
     await assert.rejects(early.start(scenario, { signal: controller.signal }), error => {
@@ -38,14 +38,25 @@ async function cancelOnPid(scenario) {
       return true;
     });
     const life = await lifecycle(activeAlias);
-    await released({ tcpPort: life.tcpPort, udpPort });
+    await released(life);
     const stages = life.timeline.map(t => t.stage);
     check(life.alias === activeAlias && life.scenario === scenario && life.readiness.outcome === 'cancelled' &&
       !life.published && !life.forced && !life.interrupt_failure && !life.supervisorError &&
       life.elapsed_ms <= 3000 && stages.includes('startup_cancelled') && stages.includes('sent_interrupt') &&
       !stages.some(s => ['published', 'stop_timeout', 'signal_unconfirmed'].includes(s)), 'PID cancellation');
     if (process.platform === 'win32') {
-      check(udpPort && life.stopped && life.exit === 0 && life.room_exit === 0 &&
+      const socket = lines.find(line => line.startsWith('event=isolation '));
+      if (socket) check(life.boundUdpPort === Number(/ udp_port=(\d+) /.exec(socket)?.[1]), 'PID socket');
+      check(Boolean(life.boundUdpPort) === stages.includes('v4_bound'), 'partial bind evidence');
+      if (stages.includes('startup_stopping')) {
+        check(!lines.some(l => /^event=(room_ready|ready) /.test(l)) &&
+          lines.at(-1) === 'event=stopped', 'continued startup after cancellation');
+      } else check(socket && life.boundUdpPort, 'missing bind or early stop');
+      if (lines.some(l => l.startsWith('event=room_init '))) {
+        const rooms = Number(scenario !== 'normal');
+        roomShutdown(lines, { initial: rooms, rooms, connections: 0, cache: 0 });
+      }
+      check(life.stopped && life.exit === 0 && life.room_exit === 0 &&
         stages.includes('signal_ready') && stages.indexOf('signal_ready') < stages.indexOf('sent_interrupt') &&
         life.room_ms?.interrupted >= life.room_ms?.signal_ready, 'interrupt before handler');
     }
@@ -65,13 +76,17 @@ async function verify(run) {
     timing.supervisor_ms <= timing.elapsed_ms && timing.room_entry_ms <= timing.signal_ms,
     'startup measurements');
   const names = result.timeline.map(r => r.stage);
-  const startup = process.platform === 'win32' ? ['signal_ready', 'runtime_ready'] : ['runtime_ready', 'signal_ready'];
-  const phases = ['entered', ...startup, 'bind_start', 'bound', 'interrupted'];
-  check(names.indexOf('room_entered') >= 0 && names.indexOf('room_entered') < names.indexOf(startup[0]) &&
-    names.indexOf(startup[0]) < names.indexOf(startup[1]), 'signal and runtime order');
-  check(result.room_exit === 0 && phases.every((name, i) =>
-    Number.isInteger(result.room_ms?.[name]) && (!i || result.room_ms[name] >= result.room_ms[phases[i - 1]])),
-    'room startup and interrupt offsets');
+  const runtime = ['runtime_build_start', 'runtime_ready'];
+  if (process.platform === 'win32') runtime.unshift('signal_ready');
+  else runtime.push('signal_ready');
+  const phases = ['room_entered', ...runtime, 'config_start', 'fixture_start', 'fixture_read', 'config_ready',
+    'bind_start', 'isolation_start', 'cert_load_start', 'key_load_start', 'isolation_ready',
+    'v4_config_start', 'v4_bind_start', 'v4_bound', 'v6_config_start', 'v6_bind_start', 'v6_bound',
+    'bound', 'interrupted'];
+  const times = phases.map(name => result.room_ms?.[name === 'room_entered' ? 'entered' : name]);
+  check(result.room_exit === 0 && run.udpPort === result.boundUdpPort &&
+    phases.every((name, i) => names.includes(name) && (!i || names.indexOf(name) > names.indexOf(phases[i - 1]))) &&
+    times.every((ms, i) => Number.isInteger(ms) && (!i || ms >= times[i - 1])), 'room startup and interrupt offsets');
   check(result.expected && !result.supervisorError && result.exit === 0 && !result.forced &&
     ['spawn', 'spawn_returned', 'supervisor_prepared', 'supervisor_ready', 'room_spawned',
       'room_ready', 'ready', 'published', 'stop_requested', 'stdin_end', 'stopped', 'supervisor_exit',

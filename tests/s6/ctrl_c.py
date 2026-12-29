@@ -85,7 +85,16 @@ with subprocess.Popen(
 
         def phases():
             for record in room.stderr:
-                phase = re.fullmatch(rb"room_phase=(entered|runtime_ready|signal_ready|bind_start|bound|interrupted|signal_closed) [0-9]{1,9}\r?\n", record)
+                port = re.fullmatch(rb"room_udp_port=([1-9][0-9]{0,4})\r?\n", record)
+                if port and int(port[1]) <= 65535:
+                    diagnostic(record.rstrip().decode("ascii"))
+                    continue
+                phase = re.fullmatch(
+                    rb"room_phase=(entered|signal_ready|runtime_build_start|runtime_ready|"
+                    rb"config_start|fixture_start|fixture_read|config_ready|bind_start|"
+                    rb"isolation_start|cert_load_start|key_load_start|isolation_ready|"
+                    rb"v4_config_start|v4_bind_start|v4_bound|v6_config_start|v6_bind_start|v6_bound|"
+                    rb"bound|startup_stopping|interrupted|signal_closed) [0-9]{1,9}\r?\n", record)
                 if not phase:
                     continue
                 # Local offsets from Popen return include pipe delivery and

@@ -66,6 +66,18 @@ pub struct Server {
 impl Server {
     /// Listen on both loopback addresses. Port zero selects a shared ephemeral port.
     pub fn bind(port: u16, dir: &Path, idle: Duration) -> Result<Self> {
+        Self::bind_observed(port, dir, idle, |_, _| Ok(()))
+    }
+
+    /// Isolated launches can stop between synchronous steps. The only port
+    /// observation is the ephemeral IPv4 socket, before attempting IPv6.
+    /// Returning an error drops any endpoints and skips the ready records.
+    pub fn bind_observed(
+        port: u16,
+        dir: &Path,
+        idle: Duration,
+        checkpoint: impl FnMut(&'static str, Option<u16>) -> Result<()>,
+    ) -> Result<Self> {
         if let Some(spec) = std::env::var_os("SGL_QUIC_ISOLATION") {
             ensure!(port == 0, "isolated UDP port must be ephemeral");
             return crate::isolation::bind(
@@ -74,6 +86,7 @@ impl Server {
                     .map_err(|_| anyhow::anyhow!("invalid isolation"))?,
                 dir,
                 idle,
+                checkpoint,
             );
         }
         Self::bind_with(port, |addr| server_config(addr, dir, idle))
@@ -83,10 +96,29 @@ impl Server {
         port: u16,
         config: impl Fn(SocketAddr) -> Result<ServerConfig>,
     ) -> Result<Self> {
-        let bind = |addr| Endpoint::server(config(addr)?).with_context(|| format!("bind {addr}"));
-        let v4 = bind((Ipv4Addr::LOCALHOST, port).into())?;
+        Self::bind_endpoints(port, config, |_, _| Ok(()))
+    }
+
+    pub(super) fn bind_endpoints(
+        port: u16,
+        config: impl Fn(SocketAddr) -> Result<ServerConfig>,
+        mut checkpoint: impl FnMut(&'static str, Option<u16>) -> Result<()>,
+    ) -> Result<Self> {
+        let bind = |addr, config| Endpoint::server(config).with_context(|| format!("bind {addr}"));
+        let addr = (Ipv4Addr::LOCALHOST, port).into();
+        checkpoint("v4_config_start", None)?;
+        let v4_config = config(addr)?;
+        checkpoint("v4_bind_start", None)?;
+        let v4 = bind(addr, v4_config)?;
         let port = v4.local_addr()?.port();
-        let v6 = bind((Ipv6Addr::LOCALHOST, port).into())?;
+        checkpoint("v4_bound", Some(port))?;
+
+        let addr = (Ipv6Addr::LOCALHOST, port).into();
+        checkpoint("v6_config_start", None)?;
+        let v6_config = config(addr)?;
+        checkpoint("v6_bind_start", None)?;
+        let v6 = bind(addr, v6_config)?;
+        checkpoint("v6_bound", None)?;
         Ok(Self {
             v4,
             v6,
