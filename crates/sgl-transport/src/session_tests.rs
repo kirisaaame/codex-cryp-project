@@ -521,6 +521,53 @@ async fn no_hello_times_out_without_input() -> Result<()> {
 }
 
 #[tokio::test]
+async fn rejected_join_is_retryable_until_stop_then_gets_fin_without_client_eof() -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        let mut lab = Lab::start(0)?;
+        let mut stale = lab.connect().await?;
+        for seq in 2..=3 {
+            let id = Uuid::new_v4();
+            let peer = lab.submit(&mut stale, example(2, id)).await?;
+            peer.send(
+                Some(id),
+                Body::JoinRoomResult(sgl_protocol::JoinRoomResult {
+                    status: Status::Rejected,
+                    code: Some("ROOM_NOT_FOUND".into()),
+                    player_id: None,
+                    snapshot: None,
+                }),
+            )?;
+            receive(&mut stale.rx, seq, id, "ROOM_NOT_FOUND").await;
+        }
+        // The rejected peer deliberately keeps its send side open. An
+        // independent joined peer must still receive its own last reply.
+        let mut other = lab.connect().await?;
+        let joined = lab.admit(&mut other).await?;
+        let id = Uuid::new_v4();
+        joined.send_and_finish(Some(id), busy())?;
+        lab.stop.send(()).unwrap();
+        receive(&mut other.rx, 2, id, "SERVER_BUSY").await;
+        assert!(frame::read(&mut other.rx).await?.is_none());
+        assert!(frame::read(&mut stale.rx).await?.is_none());
+        lab.task.await??;
+        let mut expected = vec![stale.ctx, other.ctx];
+        while let Some(event) = lab.seen.recv().await {
+            let Event::Closed(ctx) = event else {
+                panic!("extra request")
+            };
+            let index = expected
+                .iter()
+                .position(|x| *x == ctx)
+                .expect("unexpected disconnect");
+            expected.swap_remove(index);
+        }
+        assert!(expected.is_empty());
+        Lab::start(lab.port)?.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn rejected_join_does_not_extend_ten_second_deadline() -> Result<()> {
     timeout(Duration::from_secs(13), async {
         let mut lab = Lab::start(0)?;

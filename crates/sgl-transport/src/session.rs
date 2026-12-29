@@ -128,6 +128,19 @@ impl Peer {
     }
 }
 
+// Private S6 observation pipe. Session zero denotes a drain boundary.
+pub(super) fn observe(number: u64, stage: &'static str) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ENABLED.get_or_init(|| std::env::var_os("SGL_SESSION_DIAGNOSTICS").is_some()) {
+        println!("session_phase={number} {stage}");
+    }
+}
+
+pub(super) struct Sessions {
+    pub handler: Arc<dyn Handler>,
+    pub stopping: watch::Receiver<bool>,
+}
+
 struct Session {
     number: u64,
     peer: Peer,
@@ -220,6 +233,7 @@ impl Session {
         mut input: mpsc::Receiver<(String, bool)>,
         mut phase: watch::Receiver<Phase>,
         join_limit: Duration,
+        mut stopping: watch::Receiver<bool>,
     ) -> Result<()> {
         let mut errors = 0;
         loop {
@@ -230,10 +244,21 @@ impl Session {
                 Phase::Draining => return Ok(()),
                 Phase::Failed => bail!("output unavailable"),
             };
+            if matches!(current, Phase::WaitingJoin(_)) {
+                observe(self.number, "waiting_join");
+            }
             // Room callbacks may arrive on another task while recv is idle.
             let next = tokio::select! {
                 biased;
                 changed = phase.changed() => { changed?; continue; }
+                // Until shutdown a rejected JoinRoom remains retryable.
+                // On stop, finish the FIFO normally without waiting for
+                // another client frame or the ten-second join deadline.
+                result = stopping.wait_for(|stop| *stop), if matches!(current, Phase::WaitingJoin(_)) => {
+                    result?;
+                    observe(self.number, "unjoined_stop");
+                    return Ok(());
+                }
                 _ = async {
                     match deadline {
                         Some(t) => sleep_until(t).await,
@@ -318,8 +343,14 @@ async fn read_loop(
                     .await
                     .map_err(|_| anyhow::anyhow!("input closed"))?;
             }
-            Ok(None) => return Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => return Ok(()),
+            Ok(None) => {
+                observe(session, "input_eof");
+                return Ok(());
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => {
+                observe(session, "input_reset");
+                return Ok(());
+            }
             Err(err) => {
                 println!("session={session} event=frame_error kind={:?}", err.kind());
                 return Err(err.into());
@@ -338,6 +369,7 @@ async fn write_loop(
     let mut game_seq = 0;
     let mut room_closed = false;
     loop {
+        observe(session, "waiting_output");
         // STOP_SENDING must end even a joined session with no pending writes.
         let next = tokio::select! {
             biased;
@@ -393,6 +425,7 @@ async fn write_loop(
         // Local stream write, not a client acknowledgement.
         println!("session={session} event=written seq={seq}");
     }
+    observe(session, "fin_pending");
     timeout(LIMIT, tx.finish()).await??;
     println!("session={session} event=fin seq={seq}");
     Ok(room_closed)
@@ -404,7 +437,7 @@ pub(crate) fn run(
     conn: Connection,
     instance: Uuid,
     session: u64,
-    handler: Arc<dyn Handler>,
+    sessions: Arc<Sessions>,
     join_limit: Duration,
 ) -> impl Future<Output = Result<()>> {
     let context = ConnectionContext {
@@ -421,7 +454,7 @@ pub(crate) fn run(
     let live = Session {
         number: session,
         peer,
-        handler,
+        handler: sessions.handler.clone(),
     };
     async move {
         let (tx, mut rx) = timeout_at(deadline, conn.accept_bi()).await??;
@@ -435,7 +468,7 @@ pub(crate) fn run(
         // draining a fatal reply sends STOP_SENDING too early for Firefox.
         let exchange = async {
             let process = async {
-                let dispatch = live.process(input, state, join_limit);
+                let dispatch = live.process(input, state, join_limit, sessions.stopping.clone());
                 tokio::pin!(dispatch);
                 tokio::select! {
                     result = read_loop(&mut rx, send, session) => { result?; dispatch.await? }

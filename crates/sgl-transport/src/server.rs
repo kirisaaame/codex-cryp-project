@@ -26,10 +26,12 @@ async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
     let deadline = start + DRAIN_LIMIT;
     let mut result = Ok(());
     let mut cancelled = 0;
+    session::observe(0, "drain_start");
     while !tasks.is_empty() {
         let joined = match timeout_at(deadline, tasks.join_next()).await {
             Ok(joined) => joined,
             Err(_) => {
+                session::observe(0, "drain_limit");
                 tasks.abort_all();
                 break;
             }
@@ -157,6 +159,19 @@ impl Server {
         sgl_protocol::prepare();
         let instance = Uuid::new_v4();
         println!("event=instance server_instance_id={instance}");
+        // The room has sealed its joined writers when stop completes. A
+        // rejected join has no room binding, so wake those sessions here.
+        let (drain, stopping) = tokio::sync::watch::channel(false);
+        let stop = async move {
+            let result = stop.await;
+            session::observe(0, "stop_ready");
+            drain.send_replace(true);
+            result
+        };
+        let handler = session::Sessions {
+            handler: Arc::new(handler),
+            stopping,
+        };
         let join_limit = self.join_limit;
         let handler = Arc::new(handler);
         self.serve_connections(

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import { uuid } from '../../prototypes/quic-echo/evidence/records.mjs';
-import { indexTransport, transportTable } from './correlate.mjs';
+import { indexTransport, shutdownSteps, transportTable } from './correlate.mjs';
 import { roomShutdown } from '../room-shutdown.mjs';
 
 function check(ok, reason) {
@@ -183,6 +183,7 @@ export function assess(d) {
   });
   const shutdowns = d.clients.map((c, i) => shutdown(c, d.views[2][i], d.end[i], tables[i]));
   const old = session(d.old, b, 'C3');
+  old.steps = shutdownSteps(d.second.lines, binding(d.old, b).session);
   const rejected = frames(d.old).at(-1);
   check(events(d.old, 'sent').at(-1).data.payload.target_room_id === d.views[0][0].room_id &&
     rejected.type === 'JoinRoomResult' && rejected.payload.status === 'rejected' &&
