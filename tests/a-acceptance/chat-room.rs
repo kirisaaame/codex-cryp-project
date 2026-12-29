@@ -299,3 +299,7 @@ fn other_member_leaves_while_pending() {
         "pending left behind"
     );
 }
+
+#[cfg(feature = "boundaries")]
+#[path = "chat-boundaries.rs"]
+mod boundaries;

@@ -215,10 +215,23 @@ async fn bound(
     beta_rx: &mut MockReceiver,
     room: Uuid,
 ) -> u32 {
-    service.chat(alpha, ChatInput::Open);
+    bound_on(service, alpha, alpha_rx, beta, beta_rx, room, 1).await
+}
+
+/// 在同一代次口径下换用指定的第二条流编号申请两端，用于覆盖换流与旧流通知。
+async fn bound_on(
+    service: &RoomService,
+    alpha: &Arc<Mock>,
+    alpha_rx: &mut MockReceiver,
+    beta: &Arc<Mock>,
+    beta_rx: &mut MockReceiver,
+    room: Uuid,
+    stream: u64,
+) -> u32 {
+    service.chat(alpha, stream, ChatInput::Open);
     settle(service, alpha, alpha_rx, room).await;
     assert!(alpha.take_chat().is_empty(), "单侧申请不产生任何帧");
-    service.chat(beta, ChatInput::Open);
+    service.chat(beta, stream, ChatInput::Open);
     settle(service, beta, beta_rx, room).await;
     let frames = alpha.take_chat();
     assert_eq!(frames.len(), 1, "发起方只收到一条 bound: {frames:?}");
@@ -243,7 +256,7 @@ async fn chat_binds_after_both_sides_open() {
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
     let before = service.metrics();
 
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     assert_eq!(
         service.metrics().enqueued,
         before.enqueued,
@@ -254,7 +267,7 @@ async fn chat_binds_after_both_sides_open() {
     assert!(beta.take_chat().is_empty(), "另一端的聊天视图不受影响");
     assert_eq!(service.metrics().chat_active, 1, "等待同意也算占用资源");
 
-    service.chat(&beta, ChatInput::Open);
+    service.chat(&beta, 1, ChatInput::Open);
     settle(&service, &beta, &mut beta_rx, room).await;
     assert_eq!(
         alpha.take_chat(),
@@ -286,7 +299,7 @@ async fn chat_rejects_ineligible_duplicate_and_ai() {
     let (host, mut host_rx) = mock();
     let created = join(&service, &host, &mut host_rx, Uuid::new_v4(), None, "甲").await;
     let room = room_of(&created);
-    service.chat(&host, ChatInput::Open);
+    service.chat(&host, 1, ChatInput::Open);
     let _ = sync(&service, &host, &mut host_rx, room).await;
     assert_eq!(
         host.take_chat(),
@@ -311,7 +324,7 @@ async fn chat_rejects_ineligible_duplicate_and_ai() {
         "旅人",
     )
     .await;
-    service.chat(&human, ChatInput::Open);
+    service.chat(&human, 1, ChatInput::Open);
     let _ = sync(&service, &human, &mut human_rx, room).await;
     assert_eq!(
         human.take_chat(),
@@ -324,9 +337,9 @@ async fn chat_rejects_ineligible_duplicate_and_ai() {
     // 同一端重复申请只拒绝，不影响已有申请。
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     settle(&service, &alpha, &mut alpha_rx, room).await;
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     settle(&service, &alpha, &mut alpha_rx, room).await;
     assert_eq!(
         alpha.take_chat(),
@@ -334,7 +347,7 @@ async fn chat_rejects_ineligible_duplicate_and_ai() {
             reason: ChatReason::AlreadyOpen,
         }]
     );
-    service.chat(&beta, ChatInput::Open);
+    service.chat(&beta, 1, ChatInput::Open);
     settle(&service, &beta, &mut beta_rx, room).await;
     assert_eq!(
         alpha.take_chat(),
@@ -368,6 +381,7 @@ async fn handshake_step(
 ) {
     service.chat(
         from,
+        1,
         ChatInput::Handshake {
             generation,
             direction,
@@ -490,6 +504,7 @@ async fn chat_forwards_handshake_and_records() {
     // 记录：发送端先看到 queued，传输层回报整帧写完后才看到 written。
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -541,6 +556,7 @@ async fn chat_forwards_handshake_and_records() {
 
     service.chat(
         &beta,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::R2i,
@@ -588,13 +604,13 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
         seq: 1,
         data: DATA.to_string(),
     };
-    service.chat(&alpha, record.clone());
+    service.chat(&alpha, 1, record.clone());
     settle(&service, &alpha, &mut alpha_rx, room).await;
     let _ = alpha.take_chat();
     let _ = beta.take_chat();
 
     // 重复投递：不转发、不回报、不关闭。
-    service.chat(&alpha, record);
+    service.chat(&alpha, 1, record);
     settle(&service, &alpha, &mut alpha_rx, room).await;
     assert!(alpha.take_chat().is_empty(), "重复记录不占序号");
     assert!(beta.take_chat().is_empty(), "重复记录不展示");
@@ -603,6 +619,7 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
     // 缺号：关闭本次聊天并要求重新核验。
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -630,6 +647,7 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
     assert_eq!(next, generation + 1, "代次只增不复用");
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -639,6 +657,7 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
     );
     service.chat(
         &alpha,
+        1,
         ChatInput::Close {
             generation,
             reason: ChatReason::Ended,
@@ -652,6 +671,7 @@ async fn chat_drops_repeat_and_stale_and_closes_gap() {
     // 新代次的正常关闭对两端各生效一次。
     service.chat(
         &beta,
+        1,
         ChatInput::Close {
             generation: next,
             reason: ChatReason::Ended,
@@ -687,6 +707,7 @@ async fn chat_limits_rate_and_queue() {
     for seq in 1..=6u32 {
         service.chat(
             &alpha,
+            1,
             ChatInput::Record {
                 generation,
                 direction: Direction::I2r,
@@ -704,6 +725,7 @@ async fn chat_limits_rate_and_queue() {
     );
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -747,6 +769,7 @@ async fn chat_limits_rate_and_queue() {
     for seq in 1..=16u32 {
         service.chat(
             &alpha,
+            1,
             ChatInput::Record {
                 generation,
                 direction: Direction::I2r,
@@ -771,6 +794,7 @@ async fn chat_limits_rate_and_queue() {
     assert!(beta.take_chat().is_empty(), "对端一帧也没收到");
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -795,25 +819,25 @@ async fn chat_cancel_before_and_after_bind() {
     let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
 
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     settle(&service, &alpha, &mut alpha_rx, room).await;
-    service.chat(&alpha, ChatInput::Cancel);
+    service.chat(&alpha, 1, ChatInput::Cancel);
     settle(&service, &alpha, &mut alpha_rx, room).await;
     assert_eq!(service.metrics().chat_active, 0, "取消后申请不再占用资源");
     assert!(alpha.take_chat().is_empty(), "取消不需要回帧");
     assert!(beta.take_chat().is_empty());
 
     // 取消后对方单独申请仍然只是等待，不会直接绑定。
-    service.chat(&beta, ChatInput::Open);
+    service.chat(&beta, 1, ChatInput::Open);
     settle(&service, &beta, &mut beta_rx, room).await;
     assert!(beta.take_chat().is_empty(), "单侧申请不绑定");
     assert_eq!(service.metrics().chat_bindings, 0);
-    service.chat(&beta, ChatInput::Cancel);
+    service.chat(&beta, 1, ChatInput::Cancel);
     settle(&service, &beta, &mut beta_rx, room).await;
 
     // 取消与分配交错：以取消为准，两端都要清理。
     let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
-    service.chat(&alpha, ChatInput::Cancel);
+    service.chat(&alpha, 1, ChatInput::Cancel);
     settle(&service, &alpha, &mut alpha_rx, room).await;
     for (frames, role) in [
         (alpha.take_chat(), Role::Initiator),
@@ -836,7 +860,7 @@ async fn chat_times_out_and_never_reuses_generation() {
     let service = RoomService::spawn(chat_config(Duration::from_millis(40)));
     let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
 
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     tokio::time::sleep(Duration::from_millis(120)).await;
     settle(&service, &alpha, &mut alpha_rx, room).await;
     assert_eq!(
@@ -852,6 +876,7 @@ async fn chat_times_out_and_never_reuses_generation() {
     assert_eq!(generation, 1, "超时没有分配代次");
     service.chat(
         &alpha,
+        1,
         ChatInput::Close {
             generation,
             reason: ChatReason::Ended,
@@ -985,7 +1010,7 @@ async fn chat_ends_on_leave_disconnect_and_battle_end() {
     assert_eq!(metrics.chat_active, 0);
 
     // 终局后重新申请：不是正常战斗，直接拒绝。
-    service.chat(&alpha, ChatInput::Open);
+    service.chat(&alpha, 1, ChatInput::Open);
     settle(&service, &alpha, &mut alpha_rx, room_id).await;
     assert_eq!(
         alpha.take_chat(),
@@ -1054,6 +1079,7 @@ async fn chat_cross_room_isolation_and_unjoined() {
     // 另一房间用同一代次号发记录：没有绑定，一律丢弃，不影响本房间会话。
     service.chat(
         &second,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -1068,6 +1094,7 @@ async fn chat_cross_room_isolation_and_unjoined() {
     // 本房间的记录仍按自己的绑定转发。
     service.chat(
         &first,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -1088,7 +1115,7 @@ async fn chat_cross_room_isolation_and_unjoined() {
 
     // 未入房的连接只会收到拒绝，不创建房间、不改变任何房间。
     let (ghost, _ghost_rx) = mock();
-    service.chat(&ghost, ChatInput::Open);
+    service.chat(&ghost, 1, ChatInput::Open);
     settle(&service, &first, &mut first_rx, room).await;
     assert_eq!(
         ghost.take_chat(),
@@ -1120,6 +1147,7 @@ async fn chat_counters_stay_separate_and_return_to_baseline() {
     .await;
     service.chat(
         &alpha,
+        1,
         ChatInput::Record {
             generation,
             direction: Direction::I2r,
@@ -1172,6 +1200,7 @@ async fn chat_writable_retries_stalled_queue() {
     for seq in 1..=3u32 {
         service.chat(
             &alpha,
+            1,
             ChatInput::Record {
                 generation,
                 direction: Direction::I2r,
@@ -1287,6 +1316,7 @@ async fn chat_play_applies_while_writes_stall() {
     for seq in 1..=2u32 {
         service.chat(
             &alpha,
+            1,
             ChatInput::Record {
                 generation,
                 direction: Direction::I2r,
@@ -1380,6 +1410,185 @@ async fn chat_play_applies_while_writes_stall() {
     );
 }
 
+/// 当前绑定的协作流关闭即结束本代：队友恰好收一次同代 `close{ENDED}`，游戏连接不受影响。
+#[tokio::test]
+async fn chat_stream_closed_ends_generation_and_notifies_peer() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    let before = service.metrics();
+
+    // 该座位自己的流已经封口：写 `close` 失败只丢弃，不递归收尾。
+    alpha.chat_sealed.store(true, Ordering::Relaxed);
+    service.chat_closed(alpha.id, 1);
+    // 这一步的 `SyncState` 回执同时证明游戏连接照常可用。
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert!(alpha.take_chat().is_empty(), "已封口的端点不再收帧");
+    assert_eq!(
+        beta.take_chat(),
+        vec![ChatOutbound::Close {
+            generation,
+            reason: ChatReason::Ended,
+        }],
+        "仍可写的队友恰好收一次同代 close"
+    );
+    let after = service.metrics();
+    assert_eq!(after.chat_closed, before.chat_closed + 1, "本代只结束一次");
+    assert_eq!(after.chat_active, 0, "旧代清零");
+    assert_eq!(after.chat_frames, before.chat_frames, "中断不产生新转发");
+    assert_eq!(after.decided, before.decided, "聊天中断不进裁决");
+
+    // 换流后重新申请：分配更大的新代次，并在新流上重新握手。
+    alpha.chat_sealed.store(false, Ordering::Relaxed);
+    let next = bound_on(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        2,
+    )
+    .await;
+    assert!(
+        next > generation,
+        "新流分配更大的代次 {next} > {generation}"
+    );
+    service.chat(
+        &alpha,
+        2,
+        ChatInput::Handshake {
+            generation: next,
+            direction: Direction::I2r,
+            step: 1,
+            data: DATA.to_string(),
+        },
+    );
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert!(alpha.take_chat().is_empty(), "握手不回报 relay");
+    assert_eq!(
+        beta.take_chat(),
+        vec![ChatOutbound::Forward(ChatForward::Handshake {
+            generation: next,
+            direction: Direction::I2r,
+            step: 1,
+            data: DATA.to_string(),
+        })],
+        "新代在新流上重新握手核验"
+    );
+}
+
+/// 同一条流的重复通知与迟到的旧流通知都不结束新会话、不重复计数。
+#[tokio::test]
+async fn chat_stream_closed_ignores_stale_and_duplicate_notifications() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    let first = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    service.chat_closed(alpha.id, 1);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(
+        beta.take_chat(),
+        vec![ChatOutbound::Close {
+            generation: first,
+            reason: ChatReason::Ended,
+        }]
+    );
+    alpha.take_chat();
+
+    // 同一条流再报一次：没有会话可结束，不回帧、不计数。
+    let before = service.metrics();
+    service.chat_closed(alpha.id, 1);
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert!(
+        alpha.take_chat().is_empty() && beta.take_chat().is_empty(),
+        "重复通知不再发关闭帧"
+    );
+    assert_eq!(
+        service.metrics().chat_closed,
+        before.chat_closed,
+        "重复通知不重复计数"
+    );
+
+    // 新流绑定更大的代次后，迟到的旧流通知不得动它。
+    let second = bound_on(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        2,
+    )
+    .await;
+    assert!(second > first, "新流分配更大的代次 {second} > {first}");
+    let before = service.metrics();
+    service.chat_closed(alpha.id, 1);
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert!(
+        alpha.take_chat().is_empty() && beta.take_chat().is_empty(),
+        "旧流通知被忽略"
+    );
+    let after = service.metrics();
+    assert_eq!(after.chat_closed, before.chat_closed, "旧流通知不计数");
+    assert_eq!(after.chat_active, 1, "新会话仍在绑定");
+    assert_eq!(after.decided, before.decided, "旧流通知不进裁决");
+}
+
+/// 待定申请失去对应流时立即释放：不回帧、不计结束次数、不分配代次。
+#[tokio::test]
+async fn chat_stream_closed_releases_pending() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    service.chat(&alpha, 1, ChatInput::Open);
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert_eq!(service.metrics().chat_active, 1, "单侧申请留下待定");
+
+    service.chat_closed(alpha.id, 1);
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    assert!(alpha.take_chat().is_empty(), "释放待定申请不回帧");
+    assert_eq!(service.metrics().chat_active, 0, "待定申请已释放");
+    assert_eq!(service.metrics().chat_closed, 0, "没有会话就不计结束");
+
+    // 释放后对端单独申请只是新的等待，不与旧申请配对。
+    service.chat(&beta, 2, ChatInput::Open);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert!(
+        alpha.take_chat().is_empty() && beta.take_chat().is_empty(),
+        "只剩单侧申请"
+    );
+    assert_eq!(service.metrics().chat_active, 1, "对端申请成为新的待定");
+    assert_eq!(service.metrics().chat_bindings, 0, "不分配代次");
+}
+
+/// 队友暂时写不出去时关闭通知留在队首，恢复可写后按序交付恰好一次。
+#[tokio::test]
+async fn chat_stream_closed_keeps_notice_under_backpressure() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+
+    beta.chat_down.store(true, Ordering::Relaxed);
+    service.chat_closed(alpha.id, 1);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert!(beta.take_chat().is_empty(), "写不出去时关闭通知留在队首");
+
+    beta.chat_down.store(false, Ordering::Relaxed);
+    service.chat_writable(beta.id);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(
+        beta.take_chat(),
+        vec![ChatOutbound::Close {
+            generation,
+            reason: ChatReason::Ended,
+        }],
+        "恢复可写后按序交付一次"
+    );
+    service.chat_writable(beta.id);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert!(beta.take_chat().is_empty(), "不再重复交付");
+    assert_eq!(service.metrics().chat_closed, 1, "关闭只计一次");
+}
+
 /// A 的九项复验之一（资格）：实验开局的两端都只能拿到 `NOT_ELIGIBLE`。
 #[tokio::test]
 async fn chat_rejects_experiment_rooms() {
@@ -1422,7 +1631,7 @@ async fn chat_rejects_experiment_rooms() {
             (&alpha, &mut alpha_rx, "座位 1"),
             (&beta, &mut beta_rx, "座位 2"),
         ] {
-            service.chat(sink, ChatInput::Open);
+            service.chat(sink, 1, ChatInput::Open);
             settle(&service, sink, rx, room).await;
             assert_eq!(
                 sink.take_chat(),

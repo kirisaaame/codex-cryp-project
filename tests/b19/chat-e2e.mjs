@@ -25,7 +25,7 @@ const cases = [
   'records_forwarded_with_exactly_one_queued_and_one_written',
   'game_command_during_chat_is_applied_without_chat_budget',
   'duplicate_and_stale_records_are_dropped_silently',
-  'chat_stream_end_keeps_room_and_peer_can_play',
+  'chat_stream_close_ends_generation_and_reopens',
   'backpressure_limit_reject',
 ];
 

@@ -307,7 +307,11 @@ fn open_frame() -> Value {
 }
 
 fn handshake(direction: &str, step: u32) -> Value {
-    json!({"v":1,"kind":"handshake","generation":1,"direction":direction,"step":step,"data":DATA})
+    handshake_at(1, direction, step)
+}
+
+fn handshake_at(generation: u32, direction: &str, step: u32) -> Value {
+    json!({"v":1,"kind":"handshake","generation":generation,"direction":direction,"step":step,"data":DATA})
 }
 
 fn record(generation: u32, direction: &str, seq: u32) -> Value {
@@ -315,8 +319,12 @@ fn record(generation: u32, direction: &str, seq: u32) -> Value {
 }
 
 fn is_handshake(frame: &Value, direction: &str, step: u64) -> bool {
+    is_handshake_at(frame, 1, direction, step)
+}
+
+fn is_handshake_at(frame: &Value, generation: u64, direction: &str, step: u64) -> bool {
     frame["kind"] == "handshake"
-        && frame["generation"] == 1
+        && frame["generation"] == generation
         && frame["direction"] == direction
         && frame["step"] == step
 }
@@ -853,64 +861,105 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()> 
     })
     .await?;
 
-    phase("chat_stream_end_keeps_room_and_peer_can_play", async {
+    phase("chat_stream_close_ends_generation_and_reopens", async {
         let mut notes = Vec::new();
-        // (a) The initiator ends its own second stream at transport level.
+        let closed_before = service.metrics().chat_closed;
+
+        // (a) 发起方在传输层结束自己的第二条流：房间层据此结束本代。
         let mut gone = init.chat.take().context("initiator chat")?;
         gone.finish().await?;
-        sleep(SETTLE).await;
-        ensure!(
-            gone.count(|frame| is_kind(frame, "close")) == 0,
-            "the finished stream saw a close"
-        );
-        ensure!(
-            resp.chat().count(|frame| is_kind(frame, "close")) == 0,
-            "transport FIN alone produced a close: [{}]",
-            describe(&resp.chat().frames())
-        );
-        let metrics = service.metrics();
-        ensure!(
-            metrics.chat_active == 1,
-            "the session died with the stream: active={}",
-            metrics.chat_active
-        );
-        notes.push(
-            "发起方关闭第二条流（transport FIN）后：对端 close=0、会话仍 active=1（chat_closed 只做传输层清理，不发 close）"
-                .to_string(),
-        );
-        // (b) The responder ends the session on its still-open stream.
-        let responder = resp.chat_mut();
-        responder
-            .write(&json!({"v":1,"kind":"close","generation":1,"reason":"ENDED"}))
-            .await?;
         until("responder close", resp.chat(), 1, |frame| is_kind(frame, "close")).await?;
-        ensure!(
-            resp.chat().count(|frame| is_kind(frame, "close")) == 1,
-            "close not delivered exactly once: [{}]",
-            describe(&resp.chat().frames())
-        );
         let close = resp
             .chat()
             .frames()
             .into_iter()
             .find(|frame| is_kind(frame, "close"))
-            .unwrap();
+            .context("responder close frame")?;
         ensure!(
             close["generation"] == 1 && close["reason"] == "ENDED",
             "unexpected close {close}"
         );
+        ensure!(
+            resp.chat().count(|frame| is_kind(frame, "close")) == 1,
+            "close not delivered exactly once: [{}]",
+            describe(&resp.chat().frames())
+        );
+        ensure!(
+            gone.count(|frame| is_kind(frame, "close")) == 0,
+            "已封口的端点不该再收到帧：[{}]",
+            describe(&gone.frames())
+        );
+        sleep(SETTLE).await;
         let metrics = service.metrics();
         ensure!(
-            metrics.chat_closed == 1 && metrics.chat_active == 0,
-            "chat metrics closed={} active={}",
-            metrics.chat_closed,
+            metrics.chat_closed == closed_before + 1,
+            "chat_closed {} -> {}",
+            closed_before,
+            metrics.chat_closed
+        );
+        ensure!(
+            metrics.chat_active == 0,
+            "旧代没有清零：active={}",
             metrics.chat_active
         );
         notes.push(
-            "仍在的应答方发出 close 帧后收到 1 条 close(generation=1, reason=ENDED)；发起方的流已关闭，close 写向它时返回 Closed"
+            "发起方关闭第二条流后：应答方恰好收到 1 条 close(generation=1, reason=ENDED)，已封口端点 0 帧，旧代清零（active=0）"
                 .to_string(),
         );
-        // (c) The room is untouched: state, revision and adjudication still work.
+
+        // (b) 换流重开：两端都在新流上重新 open，分配更大的代次并重新握手。
+        // 终帧写完后传输层会封口旧流（对端写端被 STOP_SENDING），所以两端都要换新流。
+        init.chat = Some(init.chat_stream().await?);
+        resp.chat = Some(resp.chat_stream().await?);
+        init.chat_mut().write(&open_frame()).await?;
+        resp.chat_mut().write(&open_frame()).await?;
+        until("initiator rebind", init.chat(), 1, |frame| {
+            is_kind(frame, "bound") && frame["generation"] == 2
+        })
+        .await?;
+        until("responder rebind", resp.chat(), 1, |frame| {
+            is_kind(frame, "bound") && frame["generation"] == 2
+        })
+        .await?;
+        init.chat_mut().write(&handshake_at(2, "i2r", 1)).await?;
+        until("responder step 1", resp.chat(), 1, |frame| {
+            is_handshake_at(frame, 2, "i2r", 1)
+        })
+        .await?;
+        resp.chat_mut().write(&handshake_at(2, "r2i", 2)).await?;
+        until("initiator step 2", init.chat(), 1, |frame| {
+            is_handshake_at(frame, 2, "r2i", 2)
+        })
+        .await?;
+        init.chat_mut().write(&handshake_at(2, "i2r", 3)).await?;
+        until("responder step 3", resp.chat(), 1, |frame| {
+            is_handshake_at(frame, 2, "i2r", 3)
+        })
+        .await?;
+        init.chat_mut().write(&record(2, "i2r", 1)).await?;
+        until("responder generation 2 record", resp.chat(), 1, |frame| {
+            frame["kind"] == "record" && frame["generation"] == 2 && frame["seq"] == 1
+        })
+        .await?;
+        until("initiator generation 2 written", init.chat(), 1, |frame| {
+            frame["kind"] == "relay"
+                && frame["generation"] == 2
+                && frame["seq"] == 1
+                && frame["status"] == "written"
+        })
+        .await?;
+        let metrics = service.metrics();
+        ensure!(
+            metrics.chat_active == 1,
+            "重开后会话应为 1，实为 {}",
+            metrics.chat_active
+        );
+        notes.push(
+            "两端重新 open：分配 generation=2，bound 到各自新流，握手 1→2→1 各转发一次，记录 seq=1 在新代上转发并回 written"
+                .to_string(),
+        );
+
+        // (c) 换流不影响游戏：状态、版本与裁决照常推进。
         let synced = resp.call("SyncState", json!({})).await?;
         ensure!(synced["reason"] == "sync", "sync");
         ensure!(
@@ -920,7 +969,7 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()> 
         );
         ensure!(
             resp.revision() == play_revision,
-            "revision moved without a command: {} != {play_revision}",
+            "换流把版本推动了：{} != {play_revision}",
             resp.revision()
         );
         let revision = resp.revision();
@@ -933,7 +982,7 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()> 
             "decided {decided_after_play} -> {decided}"
         );
         notes.push(format!(
-            "会话结束后房间仍在：phase=PlayerPhase revision {revision} -> {}，对端出牌 applied，decided {decided_after_play} -> {decided}",
+            "换流后房间仍在：phase=PlayerPhase revision {revision} -> {}，对端出牌 applied，decided {decided_after_play} -> {decided}",
             revision + 1
         ));
         notes.push(format!(
