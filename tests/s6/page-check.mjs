@@ -158,8 +158,11 @@ export function plays(d, wire, tables, expected = 2) {
 export function assess(d) {
   check(d.counts.health === 0 && d.counts.sockets === 0 && d.counts.errors === 0, 'fallback');
   check(equal(d.control, d.views[0]), 'control changed');
-  const a = indexTransport(d.first.lines, d.first.pid, d.run);
-  const b = indexTransport(d.second.lines, d.second.pid, d.run);
+  const connection = client => frames(client).find(m => m.type === 'HelloAck')?.payload.connection_id;
+  const a = indexTransport(d.first.lines, d.first.pid, d.run,
+    { C1: connection(d.clients[0]), C2: connection(d.clients[1]) });
+  const b = indexTransport(d.second.lines, d.second.pid, d.run,
+    { C3: connection(d.old), C4: connection(d.exit), C5: connection(d.teammate) });
   check(a.connections.length === 2 && b.connections.length === 3 && a.id !== b.id && a.port === b.port &&
     a.port === 4433, 'generations');
   const resources = roomShutdown(d.first.lines, { initial: 0, rooms: 1, connections: 2, cache: 5 }, d.format);
@@ -235,7 +238,14 @@ export function negatives(data) {
     const copy = structuredClone(data);
     change(copy);
     let rejected = false;
-    try { assess(copy); } catch (error) { rejected = /^(B163: |S6 evidence: )/.test(error.message); }
+    try { assess(copy); } catch (error) {
+      rejected = /^(B163: |S6 evidence: )/.test(error.message);
+      if (name === 'lostUDP') {
+        const summary = JSON.parse(error.message.slice(error.message.indexOf('{')));
+        check(['C1', 'C2'].every(alias => summary.clients.some(c => c.client === alias && c.udp === null &&
+          c.fin < c.disconnected && c.disconnected < c.closed)), 'missing UDP diagnostic');
+      }
+    }
     check(rejected, 'negative ' + name);
   }
   const dirty = structuredClone(data);

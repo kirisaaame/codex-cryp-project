@@ -161,6 +161,7 @@ try {
   });
 } catch (error) {
   const reason = /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
-  console.error('B-16.3 failed:', step, reason, error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
+  console.error('B-16.3 failed:', run, new Date().toISOString(), step, reason,
+    error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
   process.exitCode = 1;
 } finally { await close(); }

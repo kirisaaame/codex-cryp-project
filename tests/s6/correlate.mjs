@@ -30,12 +30,24 @@ function links(lines, id) {
   return aliases;
 }
 
-export function indexTransport(lines, pid, run) {
+export function indexTransport(lines, pid, run, pageConnections) {
   const rows = lines.filter(l => /^(session=|event=(?!room_))/.test(l)).map(parseObservation);
   const index = traceIndex(run, { room: true });
   for (const row of rows) index.add({ ...row, event: 'rust', pid, run_id: run });
   const summary = index.finish();
-  check(summary.coverage === 'complete' && !summary.failures, 'transport gaps ' + summary.gaps.join(','));
+  if (summary.coverage !== 'complete' || summary.failures) {
+    // Use the same connection as the page's HelloAck, never session order.
+    // Keep only local row numbers. A missing observation is not a zero count.
+    const diagnostic = pageConnections && {
+      cancelled: rows.find(r => r.observation === 'drained')?.cancelled ?? null,
+      clients: summary.connections.map(c => {
+        const key = Object.keys(pageConnections).find(k => c.connection_id && pageConnections[k] === c.connection_id);
+        return { client: /^C[1-5]$/.test(key) ? key : null, fin: c.fin ?? null,
+          disconnected: c.disconnected ?? null, udp: c.udp ?? null, closed: c.closed ?? null };
+      }),
+    };
+    check(false, 'transport gaps ' + summary.gaps.join(',') + (diagnostic ? ' ' + JSON.stringify(diagnostic) : ''));
+  }
   function single(name) {
     const hits = rows.filter(r => r.observation === name);
     check(hits.length === 1, 'missing or duplicate ' + name);
