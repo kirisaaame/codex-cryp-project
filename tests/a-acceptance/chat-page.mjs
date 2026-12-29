@@ -1,5 +1,6 @@
 // Run against a prepared D checkout. Never log Playwright errors, raw events or page data.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,7 +9,7 @@ const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
 // Counts include the two confirmation records once both users have verified.
 const records = new Map(Object.entries({
   default: 0, silent: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
-  retry: 6, stop: 4, disconnect: 4,
+  retry: 6, stop: 4, disconnect: 4, feedback: 0,
 }));
 if (!checkout || !records.has(mode) || rest.length) {
   throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
@@ -25,6 +26,7 @@ const { playOne } = await local('tests/e2e/actions.mjs');
 
 const result = { mode, errors: 0, failures: [] };
 let stage = 'setup', room, stop;
+const startup = [];
 const check = (ok, name) => { if (!ok) result.failures.push(name); };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const snapshot = page => page.evaluate(async () => (await import('/game/view.mjs')).state.snapshot);
@@ -219,6 +221,19 @@ async function exercise(browser) {
     check(data.room_id === views[0].room_id && !('privacy' in data), 'single-export-room');
     check(data.traces.some(t => t.events.some(e => e.source === 'server_runtime' &&
       e.room_id === views[0].room_id)), 'single-export-events');
+    return;
+  }
+  if (mode === 'feedback') {
+    stage = 'isolated page feedback';
+    const { checkChatFeedback } = await import('./chat-feedback.mjs');
+    try { result.localChecks = await host.evaluate(checkChatFeedback); }
+    catch (err) {
+      const reason = /Error: (pending|unlock|display|nodes|auth|format|non-fatal block|locked and cleared|event privacy|重复|过期|旧代)\b/u.exec(err.message);
+      if (reason) stage += ' ' + reason[1];
+      throw err;
+    }
+    assert.equal(result.localChecks, 8);
+    await play();
     return;
   }
   if (mode === 'silent') {
@@ -437,8 +452,14 @@ function counters(lines) {
 }
 
 try {
+  stage = 'https-listen';
   stop = await serveStatic();
-  room = await startRoom(process.cwd());
+  stage = 'room-start';
+  if (existsSync(resolve('tests/s6/ordinary.mjs'))) {
+    const { ordinaryRoom } = await local('tests/s6/ordinary.mjs');
+    room = await ordinaryRoom(process.cwd(), startup);
+  } else room = await startRoom(process.cwd());
+  stage = 'browser-start';
   await withFirefox(mode === 'rooms' ? rooms : exercise);
 } catch {
   result.failures.push(stage);
@@ -448,6 +469,12 @@ try {
   }
   if (stop) {
     try { await stop(); } catch { result.failures.push('static-stop'); }
+  }
+  if (startup.length) {
+    const { readiness, forced, udp_rebound, exit, room_exit } = startup[0];
+    result.startup = { outcome: readiness.outcome, last: readiness.last,
+      ms: readiness.elapsed_ms, forced, udp_rebound, exit, room_exit };
+    check(!forced && udp_rebound && exit === 0 && room_exit === 0, 'room-cleanup');
   }
   check(result.errors === 0, 'page-errors');
   console.log(JSON.stringify(result));
