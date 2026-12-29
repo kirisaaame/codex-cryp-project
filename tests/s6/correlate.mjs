@@ -3,6 +3,7 @@
 import { parseObservation, uuid } from '../../prototypes/quic-echo/evidence/records.mjs';
 import { traceIndex } from '../../prototypes/quic-echo/evidence/trace-index.mjs';
 import { collect } from '../s5/real-evidence.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 function check(ok, reason) {
   if (!ok) throw new Error('S6 evidence: ' + reason);
@@ -29,12 +30,24 @@ function links(lines, id) {
   return aliases;
 }
 
-export function indexTransport(lines, pid, run) {
+export function indexTransport(lines, pid, run, pageConnections) {
   const rows = lines.filter(l => /^(session=|event=(?!room_))/.test(l)).map(parseObservation);
   const index = traceIndex(run, { room: true });
   for (const row of rows) index.add({ ...row, event: 'rust', pid, run_id: run });
   const summary = index.finish();
-  check(summary.coverage === 'complete' && !summary.failures, 'transport gaps ' + summary.gaps.join(','));
+  if (summary.coverage !== 'complete' || summary.failures) {
+    // Use the same connection as the page's HelloAck, never session order.
+    // Keep only local row numbers. A missing observation is not a zero count.
+    const diagnostic = pageConnections && {
+      cancelled: rows.find(r => r.observation === 'drained')?.cancelled ?? null,
+      clients: summary.connections.map(c => {
+        const key = Object.keys(pageConnections).find(k => c.connection_id && pageConnections[k] === c.connection_id);
+        return { client: /^C[1-5]$/.test(key) ? key : null, fin: c.fin ?? null,
+          disconnected: c.disconnected ?? null, udp: c.udp ?? null, closed: c.closed ?? null };
+      }),
+    };
+    check(false, 'transport gaps ' + summary.gaps.join(',') + (diagnostic ? ' ' + JSON.stringify(diagnostic) : ''));
+  }
   function single(name) {
     const hits = rows.filter(r => r.observation === name);
     check(hits.length === 1, 'missing or duplicate ' + name);
@@ -132,7 +145,7 @@ function correlate(c, wire, aliases, observations, restarted) {
     client_fin: fin.order, callback: callback.order, disconnected: c.disconnected, closed: c.closed };
 }
 
-function generation(source, pid, run, restarted) {
+function generation(source, pid, run, restarted, format) {
   const lines = source.split(/\r?\n/);
   const wire = indexTransport(lines, pid, run);
   const aliases = links(lines, wire.id);
@@ -149,23 +162,24 @@ function generation(source, pid, run, restarted) {
     active.rooms === 1 && active.bindings === count && active.decided === (restarted ? 0 : 5) &&
     final.decided === active.decided && final.enqueued === (restarted ? 2 : 7) &&
     final.enqueued === final.dequeued && !final.rooms && !final.bindings && !final.cache_entries &&
-    !final.ai_tasks && lines.includes('event=room_shutdown rooms=1 connections=' + count), 'resource counts');
+    !final.ai_tasks, 'resource counts');
+  const resources = roomShutdown(lines, { initial: 0, rooms: 1, connections: count, cache: active.cache_entries }, format);
   // Order numbers point into two independent lists. No cross-clock comparison.
   const transport = transportTable(wire, aliases);
   const application = observations.map(({ order, event, connection, command, attempt, room,
     battle, seq, revision, commits }) => ({ order, event, connection, command, attempt, room,
     battle, message_seq: frames.has(event) ? seq : undefined, revision, commits }));
   return { id: wire.id, port: wire.port, summary: { instance: restarted ? 'I2' : 'I1',
-    room: restarted ? 'R2' : 'R1', connections, metrics, drain_ms: wire.drain.elapsed_ms,
+    room: restarted ? 'R2' : 'R1', connections, metrics, resources, drain_ms: wire.drain.elapsed_ms,
     transport, application } };
 }
 
-export function summarize(stdout, pid, run) {
+export function summarize(stdout, pid, run, format) {
   const parts = stdout.split(/^b16_generation=(\d+) run=(B16-[0-9a-f]{20})\r?$/m);
   check(parts.length === 7 && parts[1] === '0' && parts[4] === '1' && parts[2] === run &&
     parts[5] === run, 'generation boundaries');
-  const first = generation(parts[3], pid, run, false);
-  const next = generation(parts[6], pid, run, true);
+  const first = generation(parts[3], pid, run, false, format);
+  const next = generation(parts[6], pid, run, true, format);
   check(first.id !== next.id && first.port === next.port, 'restart identity');
   const [a,b] = first.summary.connections;
   const [fresh] = next.summary.connections;

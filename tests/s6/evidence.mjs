@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { revision } from '../s5/evidence.mjs';
 import { summarize } from './correlate.mjs';
 import { checkNegatives } from './negative.mjs';
+import { roomFormat } from '../room-shutdown.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 function persist(dir, file, data) {
@@ -19,7 +20,7 @@ function persist(dir, file, data) {
 export function saveEvidence(root, integration, run, result) {
   if (result.status !== 0 || !result.stdout.includes('test result: ok. 1 passed'))
     throw new Error('RoomService S6 client assertions failed. No evidence published.');
-  const instances = summarize(result.stdout, result.pid, run);
+  const instances = summarize(result.stdout, result.pid, run, roomFormat(integration));
   const negatives = checkNegatives(result.stdout, result.pid, run, instances);
   const [first, second] = instances;
   const [actor, peer] = first.connections;

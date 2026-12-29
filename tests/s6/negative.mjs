@@ -3,6 +3,7 @@ import { summarize } from './correlate.mjs';
 // Mutate copies of the same captured run in memory. No additional commands
 // are sent, and a malformed fixture is never written to the evidence directory.
 export function checkNegatives(stdout, pid, run, baseline) {
+  const format = baseline[0].resources.format;
   const lines = stdout.split(/\r?\n/);
   const find = predicate => {
     const i = lines.findIndex(predicate);
@@ -21,7 +22,7 @@ export function checkNegatives(stdout, pid, run, baseline) {
     const copy = lines.slice();
     copy[index] = replace(copy[index]);
     if (copy[index] === lines[index]) throw new Error('Unchanged S6 fixture: ' + label);
-    try { summarize(copy.join('\n'), pid, run); }
+    try { summarize(copy.join('\n'), pid, run, format); }
     catch { tests.push(label); return; }
     throw new Error('False positive: ' + label);
   }
@@ -48,7 +49,7 @@ export function checkNegatives(stdout, pid, run, baseline) {
   const tainted = lines.slice();
   tainted[received] = tainted[received].replace('{',
     '{"payload":{"self_hand":["SENSITIVE_TEST"]},"private_key":"SENSITIVE_TEST",');
-  if (JSON.stringify(summarize(tainted.join('\n'), pid, run)) !== JSON.stringify(baseline))
+  if (JSON.stringify(summarize(tainted.join('\n'), pid, run, format)) !== JSON.stringify(baseline))
     throw new Error('S6 projection leaked untrusted fields');
   return [...tests, 'sensitive_fields'];
 }

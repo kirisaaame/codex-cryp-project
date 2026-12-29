@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const [checkout, filter] = process.argv.slice(2);
-if (!checkout || process.argv.length > 4 || (filter && !/^S5-(?:0[5-9]|1[0-6])$/.test(filter))) {
-  throw new Error('Usage: node tests/a-s5/run.mjs <room-checkout> [S5-05..S5-16]');
+if (!checkout || process.argv.length > 4 || (filter && !/^(?:S5-(?:0[5-9]|1[0-6])|S7-05)$/.test(filter))) {
+  throw new Error('Usage: node tests/a-s5/run.mjs <room-checkout> [S5-05..S5-16 | S7-05]');
 }
 const room = resolve(checkout);
 const certs = join(room, 'local-data/certs/quic');
@@ -66,7 +66,7 @@ const cases = ['s5_05_resend', 's5_06_lost', 's5_06_fixed_disconnect', 's5_06_li
   'lifecycle::s5_10_late_join', 'lifecycle::s5_11_isolation',
   'lifecycle::s5_12_restart', 'lifecycle::s5_13_budget', 'pressure::s5_14_room_queue',
   'pressure::s5_14_output', 'wire::s5_14_rate', 'lifecycle::s5_15_win', 'lifecycle::s5_15_loss',
-  'wire::s5_16_ai'];
+  'wire::s5_16_ai', 'wire::resume::s7_05_ticket'];
 function revision(cwd) {
   const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' });
   return git.status === 0 ? git.stdout.trim() : null;
@@ -80,7 +80,7 @@ function cargoTests(executable) {
   return list.stdout.split(/\r?\n/).filter(line => line.endsWith(': test')).map(line => line.slice(0, -6));
 }
 assert.deepEqual(inventory.sort(), [...cases].sort(), 'Runner and Rust test list differ');
-for (const name of cases.filter(n => !filter || n.split('::').at(-1).startsWith(filter.toLowerCase().replace('-', '_')))) {
+for (const name of cases.filter(n => !filter ? !n.includes('::s7_') : n.split('::').at(-1).startsWith(filter.toLowerCase().replace('-', '_')))) {
   // Retain raw IDs only in memory for correlating the observed room dequeue order.
   const r = spawnSync(binary, ['--exact', name, '--nocapture', '--test-threads=1'], {
     cwd: work, env, encoding: 'utf8', timeout: 45000, maxBuffer: 4 * 1024 * 1024,
@@ -101,7 +101,11 @@ for (const name of cases.filter(n => !filter || n.split('::').at(-1).startsWith(
   const complete = counts.length === (race || name.endsWith('12_restart') ? 2 : 1)
     && counts.reduce((n, m) => n + Number(m[1]), 0) === dequeued.length + web
     && counts.reduce((n, m) => n + Number(m[2]), 0) === [...r.stdout.matchAll(/event=room_decided /g)].length;
-  const ok = r.status === 0 && r.stdout.includes('test result: ok. 1 passed')
+  const policy = !name.includes('::s7_') ||
+    (/event=policy [^\r\n]+ early_data=0\r?$/m.test(r.stdout) &&
+     [...r.stdout.matchAll(/event=stream early=false /g)].length === 2 &&
+     !r.stdout.includes('event=stream early=true') && notes.includes('offers=1 early_limit=0 hello_ack=2 joins=2'));
+  const ok = policy && r.status === 0 && r.stdout.includes('test result: ok. 1 passed')
     && (r.stdout.match(/event=room_enqueued result=full /g) ?? []).length === (name.endsWith('14_room_queue') ? 1 : 0)
     && ordered && JSON.stringify(dequeued) === JSON.stringify(enqueued.slice(web))
     && (!web || (enqueued.length > 0 && notes.some(line => line.includes('AI_pushes='))))

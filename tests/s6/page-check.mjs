@@ -1,6 +1,7 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import { uuid } from '../../prototypes/quic-echo/evidence/records.mjs';
 import { indexTransport, transportTable } from './correlate.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 function check(ok, reason) {
   if (!ok) throw new Error('B163: ' + reason);
@@ -23,7 +24,7 @@ function summary(client, run, status) {
   one(connection.events, e => e.node === (status === 'failed' ? 'connection_failed' : 'connection_ready'), 'summary outcome');
 }
 
-function paired(pair, revision) {
+export function paired(pair, revision) {
   const [a, b] = pair;
   function visible({ viewer_player_id, self_hand, ...rest }) { return rest; }
   check(a.revision === revision && a.phase === 'PlayerPhase' && uuid(a.room_id) && uuid(a.battle_id) &&
@@ -58,7 +59,7 @@ function transport(wire, clients, start) {
 
 // Numeric references are local to the named server table or client row list.
 // Only fixed names and validated numbers leave the collector.
-function session(client, wire, alias) {
+export function session(client, wire, alias) {
   const c = binding(client, wire);
   const decoded = events(client, 'decoded'), delivered = events(client, 'delivered');
   const sent = events(client, 'sent');
@@ -94,7 +95,7 @@ function session(client, wire, alias) {
     udp: { order: c.udp, rx, tx, rx_bytes, tx_bytes }, closed: c.closed };
 }
 
-function shutdown(client, last, end, table) {
+export function shutdown(client, last, end, table) {
   const notice = one(frames(client), m => m.type === 'RoomClosed', 'notice');
   const fin = single(client, 'fin'), callback = single(client, 'callback');
   const final = table.messages.at(-1);
@@ -108,15 +109,15 @@ function shutdown(client, last, end, table) {
     callback: order(client, callback), personal_view_match: true };
 }
 
-function plays(d, wire, tables) {
+export function plays(d, wire, tables, expected = 2) {
   const [host, peer] = d.clients;
   const { traces } = host.summary;
   const sends = events(host, 'sent').filter(r => r.data.type === 'PlayCard');
   const animations = events(host, 'animation');
   const pushes = frames(peer).filter(m => m.type === 'StateUpdate' && m.payload.reason === 'card_played');
   const connection = binding(host, wire).connection_id;
-  check([traces, sends, animations, pushes, events(host, 'insert')].every(l => l.length === 2) &&
-    new Set(traces.map(t => t.attempt_id)).size === 2 && !events(peer, 'animation').length, 'play count');
+  check([traces, sends, animations, pushes, events(host, 'insert')].every(l => l.length === expected) &&
+    new Set(traces.map(t => t.attempt_id)).size === expected && !events(peer, 'animation').length, 'play count');
   return sends.map(({ data: cmd }, i) => {
     const id = cmd.command_id, t = traces[i], next = d.views[i + 1];
     const reply = one(frames(host), m => m.command_id === id, 'play receipt');
@@ -157,10 +158,15 @@ function plays(d, wire, tables) {
 export function assess(d) {
   check(d.counts.health === 0 && d.counts.sockets === 0 && d.counts.errors === 0, 'fallback');
   check(equal(d.control, d.views[0]), 'control changed');
-  const a = indexTransport(d.first.lines, d.first.pid, d.run);
-  const b = indexTransport(d.second.lines, d.second.pid, d.run);
+  const connection = client => frames(client).find(m => m.type === 'HelloAck')?.payload.connection_id;
+  const a = indexTransport(d.first.lines, d.first.pid, d.run,
+    { C1: connection(d.clients[0]), C2: connection(d.clients[1]) });
+  const b = indexTransport(d.second.lines, d.second.pid, d.run,
+    { C3: connection(d.old), C4: connection(d.exit), C5: connection(d.teammate) });
   check(a.connections.length === 2 && b.connections.length === 3 && a.id !== b.id && a.port === b.port &&
-    a.port === 4433 && d.first.lines.includes('event=room_shutdown rooms=1 connections=2'), 'generations');
+    a.port === 4433, 'generations');
+  const resources = roomShutdown(d.first.lines, { initial: 0, rooms: 1, connections: 2, cache: 5 }, d.format);
+  const restartResources = roomShutdown(d.second.lines, { initial: 0, rooms: 1, connections: 1, cache: 3 }, d.format);
   const [host, peer] = d.clients;
   summary(d.offline, d.run, 'failed');
   check(!frames(d.offline).length && !events(d.offline, 'sent').length, 'offline');
@@ -193,11 +199,11 @@ export function assess(d) {
   check(leave.data.room_id === d.opening[0].room_id && receipt.command_id === leave.data.command_id &&
     receipt.type === 'LeaveRoomResult' && receipt.payload.status === 'applied' && d.elapsed <= 3000 &&
     binding(d.teammate, b) && equal(frames(d.teammate).at(-1).payload.snapshot, d.opening[1]), 'exit');
-  return { offline: 'failed', control_unchanged: true, sessions: [...tables, old, exit],
+  return { offline: 'failed', control_unchanged: true, resources, sessions: [...tables, old, exit],
     transport: { I1: transport(a, d.clients, 1), I2: transport(b, [d.old, d.exit, d.teammate], 3) },
     plays: plays(d, a, tables),
     shutdown: shutdowns, restart: { same_port: true, new_instance: true, old_room: 'ROOM_NOT_FOUND',
-      new_summary: true }, exit: { cancel_kept_game: true, leave_ms: d.elapsed, receipt: 'applied' } };
+      new_summary: true, resources: restartResources }, exit: { cancel_kept_game: true, leave_ms: d.elapsed, receipt: 'applied' } };
 }
 
 export function negatives(data) {
@@ -232,7 +238,14 @@ export function negatives(data) {
     const copy = structuredClone(data);
     change(copy);
     let rejected = false;
-    try { assess(copy); } catch (error) { rejected = /^(B163: |S6 evidence: )/.test(error.message); }
+    try { assess(copy); } catch (error) {
+      rejected = /^(B163: |S6 evidence: )/.test(error.message);
+      if (name === 'lostUDP') {
+        const summary = JSON.parse(error.message.slice(error.message.indexOf('{')));
+        check(['C1', 'C2'].every(alias => summary.clients.some(c => c.client === alias && c.udp === null &&
+          c.fin < c.disconnected && c.disconnected < c.closed)), 'missing UDP diagnostic');
+      }
+    }
     check(rejected, 'negative ' + name);
   }
   const dirty = structuredClone(data);
