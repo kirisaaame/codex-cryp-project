@@ -14,7 +14,10 @@ use sgl_transport::{CHAT_PATH, ConnectionContext, ORIGIN, Server, frame};
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -77,10 +80,15 @@ fn endpoint(dir: &Path) -> Result<Client> {
     roots.add(CertificateDer::from_pem_file(dir.join("ca.pem"))?)?;
     let mut tls = wtransport::tls::client::build_default_tls_config(Arc::new(roots), None);
     tls.enable_early_data = false;
+    // 单流接收窗口压到 4 KiB：暂停读取协作流时，服务端的写会在 QUIC 流控上
+    // 真正阻塞，传输层写槽位才会被占满（与 sgl-transport 的背压回归同一做法）。
+    // 默认 1.25 MiB 窗口下回环读端不读也照样放行，永远造不出第 17 条积压。
+    let mut transport = wtransport::quinn::TransportConfig::default();
+    transport.stream_receive_window(4096u32.into());
     Ok(Endpoint::client(
         ClientConfig::builder()
             .with_bind_default()
-            .with_custom_tls(tls)
+            .with_custom_tls_and_transport(tls, transport)
             .build(),
     )?)
 }
@@ -216,25 +224,52 @@ impl Game {
 
 // ------------------------------------------------------------- chat stream
 
+/// 慢读开关：`paused` 置位后读任务停在 `frame::read` 之外，不再放行流控窗口。
+#[derive(Clone, Default)]
+struct Gate {
+    paused: Arc<AtomicBool>,
+}
+
+impl Gate {
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+}
+
 struct Chat {
     tx: SendStream,
     frames: Arc<Mutex<Vec<Value>>>,
+    gate: Gate,
 }
 
 impl Chat {
     async fn open(connection: &Connection) -> Result<Self> {
         let (tx, mut rx) = connection.open_bi().await?.await?;
         let frames: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let gate = Gate::default();
         let sink = frames.clone();
+        let gate_read = gate.clone();
         tokio::spawn(async move {
-            while let Ok(Some(text)) = frame::read(&mut rx).await {
-                let Ok(value) = serde_json::from_str::<Value>(&text) else {
-                    break;
-                };
-                sink.lock().unwrap().push(value);
+            loop {
+                while gate_read.paused.load(Ordering::SeqCst) {
+                    sleep(Duration::from_millis(2)).await;
+                }
+                match frame::read(&mut rx).await {
+                    Ok(Some(text)) => {
+                        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                            break;
+                        };
+                        sink.lock().unwrap().push(value);
+                    }
+                    _ => break,
+                }
             }
         });
-        Ok(Self { tx, frames })
+        Ok(Self { tx, frames, gate })
     }
 
     async fn write(&mut self, value: &Value) -> Result<()> {
@@ -316,6 +351,13 @@ fn handshake_at(generation: u32, direction: &str, step: u32) -> Value {
 
 fn record(generation: u32, direction: &str, seq: u32) -> Value {
     json!({"v":1,"kind":"record","generation":generation,"direction":direction,"seq":seq,"data":DATA})
+}
+
+/// 大载荷记录：单帧约 3 KiB，两帧就能把 4 KiB 的流控窗口耗尽，
+/// 让「对端不读」真正变成服务端写不出去，而不是只进 QUIC 发送缓冲就释放。
+fn record_large(generation: u32, direction: &str, seq: u32) -> Value {
+    json!({"v":1,"kind":"record","generation":generation,"direction":direction,"seq":seq,
+        "data":"A".repeat(3000)})
 }
 
 fn is_handshake(frame: &Value, direction: &str, step: u64) -> bool {
@@ -993,19 +1035,165 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()> 
     })
     .await?;
 
-    // Not reproducible here: the receiver's 16 send slots are released as soon
-    // as the frame enters the QUIC send buffer, so a LIMIT reject needs the
-    // receiver's stream window to be exhausted first. No honest way to force
-    // it on loopback within the run budget, so it stays uncovered.
-    emit(
-        "backpressure_limit_reject",
-        false,
-        true,
-        &[
-            "未制造背压，未覆盖：16 个槽位在帧进入 QUIC 发送缓冲后立刻释放，".to_string(),
-            "需先耗尽接收方流控窗口才会出现 LIMIT；本机未稳定复现，标记 skipped".to_string(),
-        ],
-    );
+    // 第 17 条积压：应答方暂停读取，接收窗口耗尽后服务端写不出去，
+    // 房间每方向 16 个待写配额被占满，下一条记录只能收到 reject{LIMIT}。
+    phase("backpressure_limit_reject", async {
+        let closed_before = service.metrics().chat_closed;
+        let revision_before = resp.revision();
+        let decided_before = service.metrics().decided;
+        // 先读掉上一步留给发起方的游戏推送：单流窗口只有 4 KiB，未读的推送会把
+        // 游戏流写口占满，几秒不读就会写超时断连——那是窗口造成的问题，与聊天无关。
+        init.call("SyncState", json!({})).await?;
+        resp.chat().gate.pause();
+
+        // 滚动窗口是 5 条/1000ms，灌帧间隔放到 260ms 才只会撞队列上限而不会撞限速。
+        let mut seq = 2_u32;
+        let mut limit = false;
+        let mut last_sent = 0_u32;
+        for _ in 0..40 {
+            if init
+                .chat_mut()
+                .write(&record_large(2, "i2r", seq))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            last_sent = seq;
+            seq += 1;
+            sleep(Duration::from_millis(260)).await;
+            if init.chat().count(|frame| is_kind(frame, "close")) > 0 {
+                limit = true;
+                break;
+            }
+        }
+        ensure!(
+            limit,
+            "灌到 seq={last_sent} 仍未结束本代：[{}]",
+            describe(&init.chat().frames())
+        );
+        let close = init
+            .chat()
+            .frames()
+            .into_iter()
+            .find(|frame| is_kind(frame, "close"))
+            .context("close frame")?;
+        ensure!(
+            close["generation"] == 2 && close["reason"] == "LIMIT",
+            "结束原因不是 generation=2/LIMIT：{close}"
+        );
+        // is_relay 只认第一代，这里换成同一套字段但锁 generation=2。
+        let relay = |frame: &Value, seq: u32, status: &str| {
+            frame["kind"] == "relay"
+                && frame["generation"] == 2
+                && frame["direction"] == "i2r"
+                && frame["seq"] == seq
+                && frame["status"] == status
+        };
+        // 真正进了待写队列的最后一帧：被上限挡下的那条既不转发也不回执。
+        let pending = (2..=last_sent)
+            .filter(|seq| init.chat().count(|frame| relay(frame, *seq, "queued")) == 1)
+            .next_back()
+            .context("没有任何 queued 回执")?;
+        // 限速是 5 条/1000ms，若撞的是限速，最多积压到 seq≈6；
+        // 只有真填满 16 个待写配额才会推到这个序号。
+        ensure!(
+            pending >= 16,
+            "只积压到 seq={pending}，判定为限速而非待写配额上限：[{}]",
+            describe(&init.chat().frames())
+        );
+        ensure!(
+            init.chat().count(|frame| is_kind(frame, "close")) == 1,
+            "close 不止 1 条：[{}]",
+            describe(&init.chat().frames())
+        );
+        // 暂停期间积压帧只有 queued、没有 written：未送达的帧不谎报成已写。
+        ensure!(
+            init.chat().count(|frame| relay(frame, pending, "queued")) == 1,
+            "积压的 seq={pending} 应有且只有 1 次 queued"
+        );
+        ensure!(
+            init.chat().count(|frame| relay(frame, pending, "written")) == 0,
+            "暂停读取时 seq={pending} 不该写出"
+        );
+        ensure!(
+            pending < last_sent,
+            "上限之后没有可比的积压帧（last_sent={last_sent}）"
+        );
+        ensure!(
+            init.chat().count(|frame| relay(frame, last_sent, "queued")) == 0,
+            "被挡下的 seq={last_sent} 不该有 queued 回执"
+        );
+        let delivered = forwarded(&resp.chat().frames(), "i2r").len();
+        ensure!(
+            delivered < pending as usize,
+            "暂停期间对端不该收到全部 {delivered} 条"
+        );
+        let mut notes = vec![
+            format!(
+                "暂停应答方读取后灌到 seq={last_sent}：16 个待写配额占满，本代以 close{{generation=2,reason=LIMIT}} 收尾；被挡下的 seq={last_sent} 零转发、零回执"
+            ),
+            format!("暂停期间对端只收到 {delivered} 条（窗口满后积压在服务端，不丢）"),
+        ];
+
+        // 恢复读取：积压帧按序补写，随后收到同代 close{LIMIT}，代次收尾。
+        resp.chat().gate.resume();
+        until("responder 积压补写", resp.chat(), pending as usize, |frame| {
+            frame["kind"] == "record" && frame["direction"] == "i2r"
+        })
+        .await?;
+        let got = forwarded(&resp.chat().frames(), "i2r");
+        ensure!(
+            got == (1..=pending as u64).collect::<Vec<_>>(),
+            "恢复后对端应无缺口收到 1..={pending}，实为 {got:?}"
+        );
+        until("responder close LIMIT", resp.chat(), 1, |frame| {
+            is_kind(frame, "close") && frame["reason"] == "LIMIT"
+        })
+        .await?;
+        sleep(SETTLE).await;
+        let metrics = service.metrics();
+        ensure!(
+            metrics.chat_active == 0,
+            "LIMIT 后会话未收尾：active={}",
+            metrics.chat_active
+        );
+        ensure!(
+            metrics.chat_closed == closed_before + 1,
+            "chat_closed {} -> {}",
+            closed_before,
+            metrics.chat_closed
+        );
+        notes.push(format!(
+            "恢复读取后无缺口收到 1..={pending}，并收到 close{{generation=2,reason=LIMIT}}，chat_active=0、chat_closed {closed_before} -> {}",
+            metrics.chat_closed
+        ));
+
+        // 聊天撞上限不影响游戏：连接与对局都还在。
+        let synced = init.call("SyncState", json!({})).await?;
+        ensure!(synced["reason"] == "sync", "sync");
+        ensure!(
+            init.view["phase"] == "PlayerPhase",
+            "room phase {}",
+            init.view["phase"]
+        );
+        ensure!(
+            init.revision() == revision_before,
+            "背压把版本推动了：{revision_before} -> {}",
+            init.revision()
+        );
+        let decided = service.metrics().decided;
+        ensure!(
+            decided == decided_before,
+            "聊天撞上限进了裁决路径：{decided_before} -> {decided}"
+        );
+        notes.push(
+            "背压期间与收尾后游戏仍可同步：phase=PlayerPhase、revision 未动、decided 未动"
+                .to_string(),
+        );
+        Ok(((), notes))
+    })
+    .await?;
 
     Ok(())
 }
