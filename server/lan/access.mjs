@@ -24,6 +24,17 @@ export function selectAddress(ip, entries = addresses()) {
   return selected;
 }
 
+export function sameNetwork(peer, lan) {
+  return privateIP(peer) && ((ipv4(peer) ^ ipv4(lan.address)) & ipv4(lan.netmask)) === 0;
+}
+
+export function lanPeer(req, { secure, lan }) {
+  const { host } = req.headers;
+  const { remoteAddress: peer, localPort } = req.socket;
+  const authority = lan.address + (localPort === 443 ? '' : ':' + localPort);
+  return secure && host === authority && sameNetwork(peer, lan);
+}
+
 // Only the local mode accepts non-browser test clients without an Origin.
 export function allowRequest(req, { secure, lan }, upgrade = false) {
   const { host, origin, cookie } = req.headers;
@@ -31,12 +42,10 @@ export function allowRequest(req, { secure, lan }, upgrade = false) {
   if (!lan) return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host ?? '')
     && (!upgrade || origin === undefined || origin === expected);
 
-  const { remoteAddress: peer, localPort } = req.socket;
-  const authority = lan.address + (localPort === 443 ? '' : ':' + localPort);
-  if (!secure || host !== authority || !privateIP(peer) ||
-      ((ipv4(peer) ^ ipv4(lan.address)) & ipv4(lan.netmask)) !== 0) return false;
+  if (!lanPeer(req, { secure, lan })) return false;
   if ((upgrade || origin !== undefined) && origin !== expected) return false;
   const provided = cookie?.split(/;\s*/).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
-  return typeof provided === 'string' && /^[a-f0-9]{64}$/.test(provided)
-    && timingSafeEqual(Buffer.from(provided), Buffer.from(lan.token));
+  if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
+  return timingSafeEqual(Buffer.from(provided), Buffer.from(lan.token))
+    || Boolean(lan.gate?.accept(provided, req.socket.remoteAddress, upgrade));
 }

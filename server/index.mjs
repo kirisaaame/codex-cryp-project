@@ -8,14 +8,14 @@ import { requestPath, serveAsset } from './assets.mjs';
 import { attachWebSocket } from './transport/websocket.mjs';
 import { GameService } from './room/game.mjs';
 import { createTlsLab } from './security/tls-lab.mjs';
-import { allowRequest, selectAddress } from './lan/access.mjs';
+import { allowRequest, lanPeer, selectAddress } from './lan/access.mjs';
 
 export async function createApp({ port = 3000, auditPath = null, lab = true, botDelay = 600, rate = 20, tlsConfig = null, lan = null } = {}) {
   if (lan && (!tlsConfig?.cert || !tlsConfig?.key || typeof lan.token !== 'string' || !/^[a-f0-9]{64}$/.test(lan.token) || !lan.address)) {
     throw new Error('局域网模式需要指定网卡地址、TLS 证书和邀请凭据。');
   }
   const access = { secure: Boolean(tlsConfig),
-    lan: lan ? { ...selectAddress(lan.address), token: lan.token } : null };
+    lan: lan ? { ...selectAddress(lan.address), token: lan.token, gate: lan.gate } : null };
   const address = access.lan?.address ?? '127.0.0.1';
   const tlsLab = lab ? await createTlsLab() : null;
   let log;
@@ -28,6 +28,11 @@ export async function createApp({ port = 3000, auditPath = null, lab = true, bot
     if (!tlsLab) throw new Error('TLS lab unavailable'); return tlsLab.probe(kind);
   }, audit: record => { if (log && !auditFailed && log.writableLength < 1024 * 1024) log.write(JSON.stringify(record) + '\n'); else if (log) auditFailed = true; }, botDelay, rate });
   const handler = async (req, res) => {
+    // Only the local launcher can redeem a room code before it has a browser cookie.
+    if (lan?.gate && req.url === '/api/lan/seat' && req.method === 'POST' &&
+        req.headers.origin === 'https://' + req.headers.host && lanPeer(req, access)) {
+      return lan.gate.claim(req, res);
+    }
     if (!allowRequest(req, access)) { res.writeHead(403); res.end('Access denied'); return; }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');

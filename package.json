@@ -9,6 +9,8 @@
   "scripts": {
     "start": "node server/index.mjs",
     "lan": "node server/lan/host.mjs",
+    "lan:room": "node server/lan/room.mjs",
+    "test:lan:room": "node tests/lan-room-browser.mjs",
     "lan:open": "node server/lan/browser.mjs",
     "lan:setup": "node server/lan/browser.mjs --install",
     "test:lan": "node tests/lan-browser.mjs",

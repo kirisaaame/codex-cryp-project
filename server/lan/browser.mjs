@@ -22,8 +22,7 @@ export function parseInvite(data) {
 }
 
 // Install this run's single CA in a disposable browser profile. Never change OS trust.
-export async function withPlayer(invitation, play, { headless = true } = {}) {
-  const { url, token, ca } = parseInvite(invitation);
+async function withBrowser(url, ca, run, { headless = true } = {}) {
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
   const { firefox } = await import('playwright');
   const dir = await mkdtemp(join(tmpdir(), 'sgl-player-'));
@@ -36,18 +35,47 @@ export async function withPlayer(invitation, play, { headless = true } = {}) {
     delete env.SSLKEYLOGFILE;
     browser = await firefox.launch({ headless, env });
     const context = await browser.newContext({ viewport: headless ? { width: 1440, height: 900 } : null });
-    const page = await context.newPage();
-    await context.addCookies([{ name: cookieName, value: token, url: url + '/', secure: true,
-      httpOnly: true, sameSite: 'Strict' }]);
     await context.route('**/*', route => new URL(route.request().url()).origin === url
       ? route.continue() : route.abort());
-    const response = await page.goto(url, { timeout: 15000 });
-    if (!response?.ok()) throw new Error('邀请失效或不在同一网段，请向房主核实。');
-    await play(page);
+    return await run(context);
   } finally {
     await browser?.close().catch(() => {});
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+export async function withPlayer(invitation, play, options) {
+  const { url, token, ca } = parseInvite(invitation);
+  return withBrowser(url, ca, async context => {
+    const page = await context.newPage();
+    await context.addCookies([{ name: cookieName, value: token, url: url + '/', secure: true,
+      httpOnly: true, sameSite: 'Strict' }]);
+    const response = await page.goto(url, { timeout: 15000 });
+    if (!response?.ok()) throw new Error('邀请失效或不在同一网段，请向房主核实。');
+    await play(page);
+  }, options);
+}
+
+// Use the same TLS verifier as the game. A local, script-free document gives
+// fetch a same-origin context. Only the HTTPS POST ever goes to the LAN.
+export async function requestSeat(url, ca, code, password) {
+  return withBrowser(url, ca, async context => {
+    const page = await context.newPage();
+    const local = url + '/.sgl-local-bootstrap';
+    await page.route(local, route => route.fulfill({
+      contentType: 'text/html', body: '<!doctype html><title>LAN</title>',
+    }), { times: 1 });
+    await page.goto(local, { timeout: 5000 });
+    return page.evaluate(async credentials => {
+      const response = await fetch('/api/lan/seat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+        body: JSON.stringify(credentials), signal: AbortSignal.timeout(5500),
+      });
+      if (response.headers.get('content-type') !== 'application/json') throw new Error();
+      return response.json();
+    }, { code, password });
+  });
 }
 
 async function main() {

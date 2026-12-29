@@ -186,7 +186,8 @@ export function initGame() {
           ? '已加入固定实验房间。先正常打出一张牌，再点击「重发上次请求」。'
           : '已加入固定实验房间。选择伪造字段后点击「注入请求」，每条拒绝后页面会自动发送合法同步。', 'success');
       } else {
-        const created = state.lan ? '已建房。点击「分享邀请」，把链接发给同一局域网的队友。' : '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。';
+        const created = state.lan && window.sglRoom?.code ? '房间已创建。点「分享邀请」复制房间码。'
+          : state.lan ? '已建房。点击「分享邀请」，把链接发给同一局域网的队友。' : '房间已创建。复制房间 ID 或点击「邀请队友」打开第二个窗口。';
         notice(mode === 'create' ? created : '已加入房间。双方准备后由房主开始。', 'success');
       }
     }
@@ -235,13 +236,18 @@ export function initGame() {
         case 'run-certificate': if (!state.connected) await connect(); await probeCertificate(); break;
         case 'ready-player': await request(buildCommand('SetReady', { ready: !me().ready, lobby_generation: state.snapshot.lobby_generation })); break;
         case 'start-battle': await request(buildCommand('StartBattle', { lobby_generation: state.snapshot.lobby_generation })); break;
-        case 'copy-room': await navigator.clipboard.writeText(state.snapshot.room_id); notice('已复制完整房间 ID。', 'success'); break;
+        case 'copy-room': {
+          const code = state.lan && window.sglRoom?.code;
+          await navigator.clipboard.writeText(code || state.snapshot.room_id);
+          notice(code ? '已复制房间码。' : '已复制完整房间 ID。', 'success'); break;
+        }
         case 'invite-peer': {
           const url = new URL('/', location.origin);
           url.searchParams.set('room', state.snapshot.room_id);
           if (state.lan) {
-            $('#lan-invite').value = url.href;
-            $('#lan-copy').textContent = '复制链接';
+            const code = window.sglRoom?.code;
+            $('#lan-invite').value = code || url.href;
+            $('#lan-copy').textContent = code ? '复制房间码' : '复制链接';
             $('#lan-dialog').showModal();
             $('#lan-invite').select();
           } else {
