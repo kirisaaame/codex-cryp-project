@@ -1504,13 +1504,47 @@ fn chat_direct_seq_max_is_last_record() {
         seq_of(generation, Role::Initiator, u32::MAX),
         now,
     );
-    assert_eq!(count_forward(&exhausted), 0, "用尽后不再转发");
+    assert_eq!(count_forward(&exhausted), 0, "用尽后的重复不转发");
     assert_eq!(
         count_closed(&exhausted, ChatReason::Limit),
-        2,
-        "要求重新协商"
+        0,
+        "先不关闭，等写完通知"
     );
-    assert!(!chat.active(), "用尽即结束本次会话");
+    assert!(chat.active(), "未收到写完通知前会话仍在");
+
+    // 最后一条写完：只回一次 written，随后两端各收 close{LIMIT} 结束本代。
+    let done = written(
+        &mut chat,
+        ChatWritten::Record {
+            generation,
+            direction: Direction::I2r,
+            seq: u32::MAX,
+        },
+    );
+    assert_eq!(
+        done.iter()
+            .filter(|frame| matches!(frame, ChatOutbound::Relay { .. }))
+            .count(),
+        1,
+        "最后一条只回报一次 written"
+    );
+    assert_eq!(
+        count_closed(&done, ChatReason::Limit),
+        2,
+        "写完通知后两端各收一次 close"
+    );
+    assert!(!chat.active(), "用完即结束本代");
+
+    // 结束后再来记录：静默丢弃，不重启会话、不产生新帧。
+    let after = feed(
+        &mut chat,
+        &state,
+        Role::Initiator,
+        seq_of(generation, Role::Initiator, 1),
+        now,
+    );
+    assert!(after.is_empty(), "结束后的记录不产生任何输出");
+    assert!(!chat.active(), "不回绕、不重新绑定");
 }
 
 /// 容量口径：房间待发与传输已收、等写完的帧合计占用，同一帧只计一次。

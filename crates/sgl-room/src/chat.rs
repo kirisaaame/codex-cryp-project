@@ -491,6 +491,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        let mut exhausted = false;
         if let Some(session) = self.session.as_mut() {
             let generation = match written {
                 ChatWritten::Handshake { generation, .. }
@@ -530,9 +531,16 @@ impl Chat {
                             },
                         );
                         step.written += 1;
+                        // 序号空间用尽的最后一条写完：结束本代，要求重新申请核验。
+                        exhausted = side.next_seq > u32::MAX as u64
+                            && side.inflight.is_empty()
+                            && side.queue.is_empty();
                     }
                 }
             }
+        }
+        if exhausted {
+            self.end(ChatReason::Limit, write, &mut step);
         }
         step.deadline = self.pending_token();
         step
@@ -755,8 +763,9 @@ impl Chat {
         } else if seq == 0 {
             reason = Some(ChatReason::BadFrame);
         } else if session.sides[index].next_seq > u32::MAX as u64 {
-            // 序号空间已用尽：`u32::MAX` 是最后一条，禁止回绕，要求重新申请核验。
-            reason = Some(ChatReason::Limit);
+            // 序号空间已用尽：`u32::MAX` 已转发过，本方向不再接收新记录（重复也不转发），
+            // 本代在最后一条写完的通知里结束。
+            return;
         } else if seq as u64 > session.sides[index].next_seq {
             reason = Some(ChatReason::Gap);
         } else if (seq as u64) < session.sides[index].next_seq {
