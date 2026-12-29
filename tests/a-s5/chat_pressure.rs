@@ -33,6 +33,7 @@ impl Stream {
                 && x["generation"] == 1,
             "missing {status} for {seq}"
         );
+        println!("a_relay={status} {seq}");
         Ok(())
     }
     async fn record(&mut self, seq: u32) -> Result<()> {
@@ -40,7 +41,7 @@ impl Stream {
         let data = if seq == 1 {
             "AQIDBA==".to_string()
         } else {
-            "A".repeat(3400)
+            "A".repeat(3000)
         };
         self.send(
             json!({"v":1,"kind":"record","generation":1,"direction":"i2r","seq":seq,"data":data}),
@@ -171,6 +172,8 @@ async fn pressure(
     port: u16,
     id: Uuid,
     play: bool,
+    pause_after: u32,
+    interval_ms: u64,
 ) -> Result<usize> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from_pem_file(certs.join("ca.pem"))?)?;
@@ -219,18 +222,26 @@ async fn pressure(
         let msg = dst.next().await?;
         ensure!(msg["kind"] == "handshake" && msg["step"] == step);
     }
-    send.record(1).await?;
-    send.receipt(1, "queued").await?;
-    send.receipt(1, "written").await?;
-    let first = slow.next().await?;
-    ensure!(first["kind"] == "record" && first["seq"] == 1);
-    // Do not poll the chat reader again until the sender observes the limit.
-    send.record(2).await?;
-    send.receipt(2, "queued").await?;
-    send.receipt(2, "written").await?;
+    // Allow one more record to fit after the last read. Each record after
+    // confirmation is 3000 bytes before framing, within a 4096-byte window.
+    let first_pending = pause_after + 2;
+    for seq in 1..first_pending {
+        if seq > 1 {
+            sleep(Duration::from_millis(interval_ms)).await;
+        }
+        send.record(seq).await?;
+        send.receipt(seq, "queued").await?;
+        send.receipt(seq, "written").await?;
+        if seq <= pause_after {
+            let msg = slow.next().await?;
+            ensure!(msg["kind"] == "record" && msg["generation"] == 1 && msg["seq"] == seq);
+        }
+    }
+    // No more reads on the slow chat stream until the sender sees LIMIT.
     let start = room.metrics();
-    for seq in 3..=18 {
-        sleep(Duration::from_millis(205)).await;
+    let overflow = first_pending + 16;
+    for seq in first_pending..overflow {
+        sleep(Duration::from_millis(interval_ms)).await;
         send.record(seq).await?;
         send.receipt(seq, "queued").await?;
         if seq == 10 {
@@ -240,8 +251,8 @@ async fn pressure(
             b.check().await?;
         }
     }
-    sleep(Duration::from_millis(205)).await;
-    send.record(19).await?;
+    sleep(Duration::from_millis(interval_ms)).await;
+    send.record(overflow).await?;
     send.limit().await?;
     let end = room.metrics();
     ensure!(
@@ -250,7 +261,7 @@ async fn pressure(
             && end.chat_frames == start.chat_frames + 16,
         "unexpected forward or close count"
     );
-    for seq in 2..=18 {
+    for seq in (pause_after + 1)..overflow {
         let msg = slow.next().await?;
         ensure!(
             msg["kind"] == "record" && msg["generation"] == 1 && msg["seq"] == seq,
@@ -267,13 +278,13 @@ async fn pressure(
             && m.decided == before.decided + u64::from(play)
     );
     println!(
-        "a_result=window=4096 backlog=16 queued=16 written=0 reject_seq=19 LIMIT=2 sync=3 plays={}",
+        "a_result=window=4096 pause_after={pause_after} interval_ms={interval_ms} overflow={overflow} LIMIT=2 sync=3 plays={}",
         u8::from(play)
     );
     Ok(m.bindings)
 }
 
-async fn run_pressure(play: bool) -> Result<()> {
+async fn run_pressure(play: bool, pause_after: u32, interval_ms: u64) -> Result<()> {
     let certs = Path::new(env!("A_S5_CERTS"));
     let (config, id) = fixed("F-NORMAL.json")?;
     let server = Server::bind(0, certs, Duration::from_secs(30))?;
@@ -284,7 +295,16 @@ async fn run_pressure(play: bool) -> Result<()> {
         stopped.await?;
         Ok(())
     }));
-    let result = pressure(&room, certs, port, id.context("fixed room")?, play).await;
+    let result = pressure(
+        &room,
+        certs,
+        port,
+        id.context("fixed room")?,
+        play,
+        pause_after,
+        interval_ms,
+    )
+    .await;
     let _ = stop.send(());
     timeout(Duration::from_secs(5), task).await???;
     let _ = timeout(Duration::from_secs(3), room.shutdown()).await?;
@@ -310,10 +330,25 @@ async fn run_pressure(play: bool) -> Result<()> {
 
 #[tokio::test]
 async fn chat_pressure_limit() -> Result<()> {
-    run_pressure(false).await
+    run_pressure(false, 1, 205).await
 }
 
 #[tokio::test]
 async fn chat_pressure_play() -> Result<()> {
-    run_pressure(true).await
+    run_pressure(true, 1, 205).await
+}
+
+#[tokio::test]
+async fn chat_pressure_play_spaced() -> Result<()> {
+    run_pressure(true, 1, 260).await
+}
+
+#[tokio::test]
+async fn chat_pressure_extra_read() -> Result<()> {
+    run_pressure(true, 2, 205).await
+}
+
+#[tokio::test]
+async fn chat_pressure_extra_read_spaced() -> Result<()> {
+    run_pressure(true, 2, 260).await
 }
