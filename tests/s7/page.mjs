@@ -36,6 +36,14 @@ async function open(browser, run) {
   const host = await ctx.newPage();
   await host.goto(run.origin);
   await expect(host.locator('#transport-tag')).toContainText('QUIC');
+  const badge = host.locator('#experiment-badge');
+  if (run.scenario === 'normal') await expect(badge).toHaveText('独立对照 · 普通房间');
+  if (run.scenario?.startsWith('cert_')) {
+    const name = run.scenario === 'cert_untrusted' ? '证书不受信任' : '主机名不符';
+    await expect(badge).toHaveText('独立证书实验 · ' + name);
+    await expect(host.locator('#experiment-strip')).toContainText('不判定具体证书原因');
+    await expect(host.locator('#run-certificate')).toHaveCount(0);
+  }
   return { ctx, counts, host };
 }
 
@@ -63,6 +71,9 @@ export async function certificate(browser, run, lines, stop) {
   try {
     const diagnostic = diagnose(run.fixture);
     const result = await attempt(host);
+    if (run.scenario.startsWith('cert_')) {
+      await expect(host.locator('#connection-summary')).toContainText('尚未判定证书');
+    }
     await expect.poll(() => lines.includes('session=1 event=closed')).toBe(true);
     await stop();
     check(!Object.values(counts).some(Boolean), 'fallback');

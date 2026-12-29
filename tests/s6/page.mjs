@@ -127,8 +127,10 @@ async function exercise(browser, probe) {
     check(!left.connected && !left.snapshot && !left.busy && elapsed <= 3000);
     await expect(other.locator('#phase-pill')).toHaveText('战斗中止');
     const exit = await capture(host);
-    await other.close();
+    // Keep one bound client through shutdown so this generation has an
+    // unambiguous resource count, independent of disconnect timing.
     const second = await room.stop();
+    await other.close();
     step = 'correlation';
     for (const key of Object.keys(counts)) counts[key] += probe.counts[key];
     const data = { run, first, second, format: roomFormat(cwd), offline: probe.offline, control, views, clients, end, old, opening, current,
@@ -158,7 +160,7 @@ try {
       negatives: report.rejected.length, shutdown: report.result.shutdown, exit: report.result.exit }));
   });
 } catch (error) {
-  const reason = /^(B163: |S6 evidence: )/.test(error.message) ? error.message : error.name;
+  const reason = /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
   console.error('B-16.3 failed:', step, reason, error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
   process.exitCode = 1;
 } finally { await close(); }

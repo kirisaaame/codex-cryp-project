@@ -4,8 +4,8 @@ import { check, wireFor } from './check.mjs';
 import { paired } from '../s6/page-check.mjs';
 import { roomShutdown } from '../room-shutdown.mjs';
 
-// The S6 UI has no S7 controls yet. Drive the same browser session module
-// through its public API. No fabricated frames, replies or server decisions.
+// Exercise the session API directly for cases outside the fixed UI, e.g.
+// mismatched identities. fixed.mjs also drives the actual page controls.
 async function connect(page, run, requested) {
   await page.goto(run.origin);
   return page.evaluate(async ({ instance, requested }) => {
@@ -144,7 +144,7 @@ async function rules(a, b) {
   return { codes: ['ROUND_MISMATCH', 'CARD_NOT_OWNED', 'ALREADY_ENDED'] };
 }
 
-function correlate(wire, lines, { received, sent, traces }, index) {
+export function correlate(wire, lines, { received, sent, traces }, index) {
   const c = wire.connections.find(c => c.connection_id === received[0].payload.connection_id);
   const outputs = c.requests.concat(c.pushes ?? []).sort((a, b) => a.write_seq - b.write_seq);
   check(sent.length === c.requests.length && received.length === outputs.length && traces.length === sent.length,
@@ -226,7 +226,8 @@ export async function business(browser, run, lines, stop, oldRun, mode) {
       check(ok, 'ordinary opening');
       await stop();
       await p.waitForFunction(() => window.testRoom.received.at(-1).type === 'RoomClosed');
-      return verify(1);
+      // Read the page before the finally block tears down its context.
+      return await verify(1);
     } else {
       if (mode === 'duplicate') {
         await seat(null, false);

@@ -163,6 +163,7 @@ export function assess(d) {
   check(a.connections.length === 2 && b.connections.length === 3 && a.id !== b.id && a.port === b.port &&
     a.port === 4433, 'generations');
   const resources = roomShutdown(d.first.lines, { initial: 0, rooms: 1, connections: 2, cache: 5 }, d.format);
+  const restartResources = roomShutdown(d.second.lines, { initial: 0, rooms: 1, connections: 1, cache: 3 }, d.format);
   const [host, peer] = d.clients;
   summary(d.offline, d.run, 'failed');
   check(!frames(d.offline).length && !events(d.offline, 'sent').length, 'offline');
@@ -199,7 +200,7 @@ export function assess(d) {
     transport: { I1: transport(a, d.clients, 1), I2: transport(b, [d.old, d.exit, d.teammate], 3) },
     plays: plays(d, a, tables),
     shutdown: shutdowns, restart: { same_port: true, new_instance: true, old_room: 'ROOM_NOT_FOUND',
-      new_summary: true }, exit: { cancel_kept_game: true, leave_ms: d.elapsed, receipt: 'applied' } };
+      new_summary: true, resources: restartResources }, exit: { cancel_kept_game: true, leave_ms: d.elapsed, receipt: 'applied' } };
 }
 
 export function negatives(data) {
