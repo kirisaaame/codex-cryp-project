@@ -19,7 +19,7 @@
 4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
 5. **复测 S5。** 在 A 分支按[房间交接](19-S5房间服务实现与交接.md)准备环境，运行[真实客户端、24 个场景和停服专项](progress/A-12-S5接口联调.md#9-s5-集成验收)。正式房间暂未进入主线。
 
-**[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 已合入页面预演。** A 已交付[混合信道加密与战术聊天室的协作流接口](20-混合信道加密与战术聊天室.md#7-协作流-v1-接口)和[正反例](../protocol/chat-v1.examples.json)。`node --test tests/chat-v1.test.mjs` 通过 13/13。D 的 [#24](https://github.com/kirisaaame/ecnu-cryp-project/pull/24) 提供[战术聊天室页面与九节点预演](progress/D-05-混合信道战术聊天室准备.md)，[复测记录](https://github.com/kirisaaame/ecnu-cryp-project/issues/19#issuecomment-8160019637)已确认同一会话内的旧回调不会清除新草稿。[C 的 #25 房间层草稿](20-混合信道加密与战术聊天室.md#8-房间层复审)在 A 的 9 项检查中通过 2 项。正式对局未开放聊天入口，双端 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 12 项均待测。
+**[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 已合入页面预演。** A 已交付[混合信道加密与战术聊天室的协作流接口](20-混合信道加密与战术聊天室.md#7-协作流-v1-接口)和[正反例](../protocol/chat-v1.examples.json)。`node --test tests/chat-v1.test.mjs` 通过 13/13。D 的 [#24](https://github.com/kirisaaame/ecnu-cryp-project/pull/24) 提供[战术聊天室页面与九节点预演](progress/D-05-混合信道战术聊天室准备.md)，[复测记录](https://github.com/kirisaaame/ecnu-cryp-project/issues/19#issuecomment-8160019637)已确认同一会话内的旧回调不会清除新草稿。[C 的 #25 房间层草稿](20-混合信道加密与战术聊天室.md#8-房间层复审)在 A 的 9 项检查中 `61c4e5d` 通过 2 项，[修复后 `5cac3e8` 复跑 9/9](20-混合信道加密与战术聊天室.md#修复复验)。正式对局未开放聊天入口，双端 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 12 项均待测。
 
 各组员的交付内容见[四人分工](13-项目交接与四人分工.md#2-分工与下次验收)，后续阶段见[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
