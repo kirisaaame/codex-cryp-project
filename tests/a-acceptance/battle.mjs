@@ -39,6 +39,11 @@ async function run(browser, kind) {
   const report = { kind, step: 'entry', sockets: 0, health: 0, errors: 0, plays: 0, ok: false };
   const check = value => { if (!value) throw new Error('Unexpected page observation'); };
   const ai = kind === 'ai';
+  const silent = kind === 'silent';
+  let workerLoads = 0;
+  if (silent) context.on('request', req => {
+    if (new URL(req.url()).pathname.startsWith('/noise/')) workerLoads++;
+  });
   const pages = [];
   context.on('page', page => {
     page.on('websocket', () => report.sockets++);
@@ -82,6 +87,7 @@ async function run(browser, kind) {
       await phase('玩家行动');
     } else {
       await host.click('#room-button');
+      if (silent) await host.check('#chat-entry-input');
       await host.fill('#player-name', '联调');
       await host.click('#room-form button[type=submit]');
       await phase('等待准备');
@@ -89,6 +95,7 @@ async function run(browser, kind) {
       await host.click('#invite-peer');
       const peer = await popup;
       pages.push(peer);
+      if (silent) await peer.check('#chat-entry-input');
       await peer.fill('#player-name', '联调');
       await peer.click('#room-form button[type=submit]');
       if (kind === 'duo') {
@@ -106,6 +113,9 @@ async function run(browser, kind) {
     }
     report.step = 'views';
     const opening = await synchronized();
+    if (silent) {
+      for (const p of pages) await expect(p.locator('#chat-open')).toBeVisible();
+    }
     if (ai) {
       const names = opening.publicState.players.map(p => p.display_name);
       check(names.length === 2 && names[0] === names[1]);
@@ -176,6 +186,11 @@ async function run(browser, kind) {
         && restarted.generation === opening.generation + 1);
       report.restarted = true;
     }
+    if (silent) {
+      report.workerLoads = workerLoads;
+      check(workerLoads === 0);
+      for (const p of pages) await expect(p.locator('.chat-message')).toHaveCount(0);
+    }
     report.step = 'transport';
     check(!report.sockets && !report.health && !report.errors);
     report.gameplay = true;
@@ -195,15 +210,27 @@ async function run(browser, kind) {
   }
 }
 
-if (process.argv.length > 3 || (process.argv.length === 3 && process.argv[2] !== '--shutdown')) {
-  throw new Error('Usage: node tests/a-acceptance/battle.mjs [--shutdown]');
+if (process.argv.length > 3 || (process.argv.length === 3 && !['--shutdown', '--silent'].includes(process.argv[2]))) {
+  throw new Error('Usage: node tests/a-acceptance/battle.mjs [--shutdown | --silent]');
 }
-const kinds = process.argv[2] ? ['shutdown'] : ['duo', 'loss', 'ai', 'close', 'refresh'];
+const kinds = process.argv[2] === '--silent' ? ['silent'] : process.argv[2] ? ['shutdown'] : ['duo', 'loss', 'ai', 'close', 'refresh'];
 const close = await serveStatic();
+let managed;
 try {
+  if (kinds[0] === 'silent') {
+    const { startRoom } = await import('../s6/room-process.mjs');
+    managed = await startRoom(process.cwd());
+  }
   await withFirefox(async browser => {
     for (const kind of kinds) await run(browser, kind);
   });
 } finally {
-  await close();
+  try {
+    if (managed) {
+      const { lines } = await managed.stop();
+      const events = lines.filter(line => /^event=chat_(bound|forwarded|written|closed) /.test(line)).length;
+      console.log(JSON.stringify({ chatEvents: events }));
+      if (events) process.exitCode = 1;
+    }
+  } finally { await close(); }
 }

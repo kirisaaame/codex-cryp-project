@@ -8,6 +8,7 @@ const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
 // Counts include the two confirmation records once both users have verified.
 const records = new Map(Object.entries({
   default: 0, silent: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
+  retry: 6, stop: 4, disconnect: 4,
 }));
 if (!checkout || !records.has(mode) || rest.length) {
   throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
@@ -122,11 +123,12 @@ async function keyboard(host, guest) {
   await expect(messages.last().locator('p')).toHaveText('中文合成测试');
 }
 
-async function replay(host) {
+async function replay(host, speed) {
   stage = 'replay';
   const count = await host.locator('.chat-message').count();
   const before = await timeline(host);
-  await host.selectOption('#animation-speed', '4');
+  await host.selectOption('#animation-speed', speed);
+  assert.equal(await host.inputValue('#animation-speed'), speed);
   // Observe only state transitions during playback, never collect event contents.
   await host.evaluate(() => {
     const list = document.querySelector('#chat-trace-nodes');
@@ -138,7 +140,7 @@ async function replay(host) {
     window.finishChatProbe = () => { observer.disconnect(); return changed; };
   });
   await click(host, 'replay-animation');
-  await sleep(2200);
+  await sleep(Math.ceil(8000 / Number(speed)) + 250);
   const changed = await host.evaluate(() => window.finishChatProbe());
   check(before.length === 9 && changed, 'chat-replay-not-observed');
   assert.equal(await host.locator('.chat-message').count(), count);
@@ -264,6 +266,15 @@ async function exercise(browser) {
     await both(p => expect(p.locator('#chat-text')).toBeEnabled());
     return a;
   };
+  if (mode === 'retry') {
+    stage = 'cancel before retry';
+    await click(host, 'chat-open');
+    await expect(host.locator('#chat-status')).toHaveText('等待队友同意');
+    await click(host, 'chat-cancel');
+    await locked();
+    await expect(host.locator('#chat-open')).toBeVisible();
+    await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
+  }
   const a = await pair();
   if (!a) return;
   if (mode === 'rooms') return { host, guest, pages, both, locked, views, pair, code: a };
@@ -310,6 +321,22 @@ async function exercise(browser) {
       check(await paused(guest) && before.length === 9 && before.join() === after.join(), 'chat-pause');
       if (await paused(guest)) await click(guest, 'pause-animation');
     }
+    if (mode === 'stop' || mode === 'disconnect') {
+      stage = 'active ' + mode;
+      assert.deepEqual(await both(snapshot), views);
+      if (mode === 'stop') {
+        const stopped = await room.stop();
+        room = null;
+        counters(stopped.lines);
+      } else await guest.close();
+      for (const p of mode === 'stop' ? pages : [host]) {
+        await expect(p.locator('#chat-text')).toBeDisabled();
+        await expect(p.locator('.chat-message')).toHaveCount(0);
+        await expect(p.locator('#chat-fingerprint')).not.toContainText(a.slice(0, 4));
+      }
+      result.lockedAfterLoss = true;
+      return;
+    }
     stage = 'markers';
     await click(host, 'chat-mark-focus');
     await expect(guest.locator('#chat-messages')).toContainText('集火');
@@ -318,7 +345,8 @@ async function exercise(browser) {
     if (mode === 'extended') {
       await keyboard(host, guest);
       await checkExport(host, both, views, a);
-      await replay(host);
+      for (const speed of ['1', '2', '4']) await replay(host, speed);
+      result.speeds = [1, 2, 4];
     }
   }
   await play();

@@ -29,11 +29,11 @@ function tag(key, purpose, bytes) {
   return createHmac('sha256', key).update('sgl-lan/1/' + purpose + '\0').update(bytes).digest();
 }
 
-export async function advertise(code, lan, ca) {
+export async function advertise(code, lan, ca, published = () => true, onFailure = () => {}) {
   const { key, port } = decodeRoom(code, [lan]);
   const socket = createSocket('udp4');
   socket.on('message', (data, peer) => {
-    if (data.length !== 48 || !sameNetwork(peer.address, lan)) return;
+    if (!published() || data.length !== 48 || !sameNetwork(peer.address, lan)) return;
     const nonce = data.subarray(0, 16);
     if (!timingSafeEqual(data.subarray(16), tag(key, 'query', nonce))) return;
     const payload = Buffer.concat([nonce, Buffer.from(ca)]);
@@ -43,7 +43,7 @@ export async function advertise(code, lan, ca) {
     socket.bind(port, lan.address);
     await once(socket, 'listening');
   } catch (e) { socket.close(); throw e; }
-  socket.on('error', () => {}); // Failure to discover never falls back to unauthenticated HTTPS.
+  socket.on('error', onFailure); // Failure to discover never falls back to unauthenticated HTTPS.
   return () => socket.close();
 }
 

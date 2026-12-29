@@ -28,7 +28,7 @@ export function parseInvite(data) {
 }
 
 // Install this run's single CA in a disposable browser profile. Never change OS trust.
-async function withBrowser(url, ca, run, { headless = true } = {}) {
+async function withBrowser(url, ca, run, { headless = true, lanChat = false } = {}) {
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
   const { firefox } = await import('playwright');
   const dir = await mkdtemp(join(tmpdir(), 'sgl-player-'));
@@ -39,7 +39,9 @@ async function withBrowser(url, ca, run, { headless = true } = {}) {
     await writeFile(policy, JSON.stringify({ policies: { Certificates: { Install: [trust] } } }));
     const env = { ...process.env, PLAYWRIGHT_FIREFOX_POLICIES_JSON: policy };
     delete env.SSLKEYLOGFILE;
-    browser = await firefox.launch({ headless, env });
+    browser = await firefox.launch({ headless, env,
+      firefoxUserPrefs: lanChat ? { 'network.http.http3.disable_when_third_party_roots_found': false } : {},
+    });
     const context = await browser.newContext({ viewport: headless ? { width: 1440, height: 900 } : null });
     await context.route('**/*', route => new URL(route.request().url()).origin === url
       ? route.continue() : route.abort());
@@ -59,12 +61,12 @@ export async function withPlayer(invitation, play, options) {
     const response = await page.goto(url, { timeout: 15000 });
     if (!response?.ok()) throw new Error('邀请失效或不在同一网段，请向房主核实。');
     await play(page);
-  }, options);
+  }, { ...options, lanChat: invitation.mode === 'lan-chat' });
 }
 
 // Use the same TLS verifier as the game. A local, script-free document gives
 // fetch a same-origin context. Only the HTTPS POST ever goes to the LAN.
-export async function requestSeat(url, ca, code, password) {
+export async function requestSeat(url, ca, code, password, mode) {
   return withBrowser(url, ca, async context => {
     const page = await context.newPage();
     const local = url + '/.sgl-local-bootstrap';
@@ -89,7 +91,7 @@ export async function requestSeat(url, ca, code, password) {
       });
       if (response.headers.get('content-type') !== 'application/json') throw new Error();
       return response.json();
-    }, { code, password }).catch(error => {
+    }, { code, password, mode }).catch(error => {
       if (networkFailure) return { error: 'NETWORK' };
       throw error;
     });

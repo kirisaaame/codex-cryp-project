@@ -4,7 +4,7 @@
 
 ## 当前做到哪一步
 
-**[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍是草稿，集成基线为 [`ba88121`](https://github.com/kirisaaame/ecnu-cryp-project/commit/ba88121ece09658443a7b738d4a14968e0b4d869)。本机 QUIC 支持战术聊天，当前房间码联机只验过对战。** 2026-12-29，[#26](https://github.com/kirisaaame/ecnu-cryp-project/pull/26) 已将 [#6](https://github.com/kirisaaame/ecnu-cryp-project/issues/6) 的依赖更新单独合入主线。其余改动和复测结果见 [A-10](progress/A-10-分支审查.md)。
+**[#5](https://github.com/kirisaaame/ecnu-cryp-project/pull/5) 仍是草稿，已合入 [#45](https://github.com/kirisaaame/ecnu-cryp-project/pull/45)。A 的[双流入口](progress/A-08-局域网聊天入房授权.md#6-新入口怎么用)已通过本机回环。两台实体机只验过免密对战。** 2026-12-29，[#26](https://github.com/kirisaaame/ecnu-cryp-project/pull/26) 已将 [#6](https://github.com/kirisaaame/ecnu-cryp-project/issues/6) 的依赖更新单独合入主线。其余改动和复测结果见 [A-10](progress/A-10-分支审查.md)。
 
 | 版本 | 可复验的内容 |
 |---|---|
@@ -13,9 +13,9 @@
 
 ## 接下来做什么
 
-1. **双机验收。** A、D 的[三轮免密对战](https://github.com/kirisaaame/ecnu-cryp-project/issues/2#issuecomment-8188600674)已经完成。先按[入房授权约定](progress/A-08-局域网聊天入房授权.md)与 [#42](https://github.com/kirisaaame/ecnu-cryp-project/issues/42#issuecomment-8190594923) 打通房间码与跨机 QUIC，再按 [#43](https://github.com/kirisaaame/ecnu-cryp-project/issues/43) 的 22 张快照更新页面。之后两台电脑同版互换房主，复验密码房、重启、聊天和出牌。见[现场清单](20-混合信道加密与战术聊天室.md#10-双机复验)。
-2. **S7 实验。** [#33](https://github.com/kirisaaame/ecnu-cryp-project/pull/33) 已合入 A。[切换和退出复验](progress/A-13-S7实验验收.md#合入版复验)通过。[#14](https://github.com/kirisaaame/ecnu-cryp-project/issues/14#issuecomment-8190601914) 继续跟踪普通房第一次启动等待 8 秒超时的原因。
-3. **战术聊天室。** [#34](https://github.com/kirisaaame/ecnu-cryp-project/pull/34) 已合入 A。双方须在本机 QUIC 普通房显式选择 `/game-chat`，再核对聊天指纹。[关流后导出、限流和回放](20-混合信道加密与战术聊天室.md#关流后的导出)通过复验。[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19#issuecomment-8190720868) 仍按 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 的 12 项单独签收。
+1. **双机验收。** A、D 的[三轮免密对战](https://github.com/kirisaaame/ecnu-cryp-project/issues/2#issuecomment-8188600674)已经完成。先按[新入口说明](progress/A-08-局域网聊天入房授权.md)与 [#42](https://github.com/kirisaaame/ecnu-cryp-project/issues/42#issuecomment-8190594923) 核对固定端口、真实规则及退出，再按 [#43](https://github.com/kirisaaame/ecnu-cryp-project/issues/43) 的 22 张快照更新页面。之后两台电脑同版互换房主，复验密码房、重启、聊天和出牌。见[现场清单](20-混合信道加密与战术聊天室.md#10-双机复验)。
+2. **S7 实验。** [#33](https://github.com/kirisaaame/ecnu-cryp-project/pull/33) 已合入 A。[切换和退出复验](progress/A-13-S7实验验收.md#合入版复验)通过。[#14](https://github.com/kirisaaame/ecnu-cryp-project/issues/14#issuecomment-8193366589) 记录了 #46 组合树首轮、对照与 S7 复测，等 B 处理与 #45 的冲突。
+3. **战术聊天室。** [#34](https://github.com/kirisaaame/ecnu-cryp-project/pull/34) 已合入 A。双方使用本机 QUIC 的 `/game-chat` 或 Windows 专用 `node server/lan/windows.mjs --chat`，入房后另行核对聊天指纹。[关流后导出、限流和回放](20-混合信道加密与战术聊天室.md#关流后的导出)通过复验。[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19#issuecomment-8190720868) 仍按 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 的 12 项单独签收。
 4. **性能与交付。** [A-14](progress/A-14-性能采样准备.md) 已准备好采样工具。功能冻结后采集五轮。各阶段安排见[四人分工](13-项目交接与四人分工.md)和[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
 ## 容易漏掉的细节
