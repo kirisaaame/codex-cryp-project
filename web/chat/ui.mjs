@@ -157,7 +157,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     if (localError) return localError;
     if (state.error) return chatErrorText(state.error);
     if (state.ended) return '本次聊天已结束，重新开启必须重新核验。';
-    if (!available || state.available === false) return '尚未接入加密库与房间互通，发送保持锁定，不会回退明文。';
+    if (!available || state.available === false) return '当前入口不支持战术通讯或尚未接入加密库，发送保持锁定，不会回退明文。';
     return '';
   }
 
@@ -215,14 +215,17 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   function renderState() {
     const status = chatStatus(state);
     const usable = Boolean(available && state.available !== false);
-    refs.status.textContent = STATUS_LABEL[status] ?? '尚未开启';
-    refs.status.dataset.tone = status === 'unlocked' ? 'ready' : status === 'closed' && state.error ? 'error' : status;
+    const waitingPeer = Boolean(usable && state.pending && !state.generation && !state.ended && !state.error);
+    refs.status.textContent = waitingPeer ? '等待队友同意' : STATUS_LABEL[status] ?? '尚未开启';
+    refs.status.dataset.tone = waitingPeer ? 'pending'
+      : status === 'unlocked' ? 'ready' : status === 'closed' && state.error ? 'error' : status;
     const hint = !usable
-      ? '尚未接入加密库与房间互通：当前只读预演，输入与发送保持锁定，不会回退明文。'
-      : state.ended && !state.error ? '本次聊天已结束，重新开启需要再次核验。' : HINT_TEXT[status] ?? HINT_TEXT.idle;
+      ? '当前入口不支持战术通讯或尚未接入加密库：发送保持锁定，不会回退明文。'
+      : waitingPeer ? '已提交申请，等待队友也打开聊天；可取消申请，不会回退明文。'
+        : state.ended && !state.error ? '本次聊天已结束，重新开启需要再次核验。' : HINT_TEXT[status] ?? HINT_TEXT.idle;
     refs.hint.textContent = hint;
 
-    const idle = status === 'idle' || (status === 'closed' && !state.generation);
+    const idle = !waitingPeer && (status === 'idle' || (status === 'closed' && !state.generation));
     refs.open.hidden = !idle;
     refs.open.disabled = !usable;
     refs.open.textContent = state.ended ? '重新申请开启' : '申请开启';

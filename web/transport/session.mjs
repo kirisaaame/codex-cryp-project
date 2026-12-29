@@ -25,6 +25,7 @@ export function createSession(openTransport, {
   onMessage, onActivity, onClose, onError, onStatus, onTrace, onWaiting, onConnectionEvent,
 }) {
   let channel = null, instance = null, sequence = 0, uncertain = null, schemas, trace;
+  let chatEnabled = chat === true;
   let latestProbe = null, bootstrap = null, handshake = null;
   const pending = new Map();
   // Remember only IDs after delivery or eviction, never another payload.
@@ -209,7 +210,7 @@ export function createSession(openTransport, {
     // Ignore callbacks from an old room after a scene change.
     let current = null, terminal = 'closed', failure = 'unknown';
     const callbacks = {
-      chat,
+      chat: chatEnabled,
       onStatus(event) {
         if (current !== channel) return;
         if (event.state === 'failed') {
@@ -256,8 +257,10 @@ export function createSession(openTransport, {
   }
 
   function openChat(callbacks) {
-    if (!instance || chat !== true || !channel?.openChat) throw new Error('UNSUPPORTED');
+    if (!instance || chatEnabled !== true || !channel?.openChat) throw new Error('UNSUPPORTED');
     return channel.openChat(callbacks);
   }
-  return { connect, disconnect, request, command, openChat };
+  function setChatEnabled(enabled) { chatEnabled = enabled === true; }
+  function canChat() { return chatEnabled === true; }
+  return { connect, disconnect, request, command, openChat, setChatEnabled, canChat };
 }

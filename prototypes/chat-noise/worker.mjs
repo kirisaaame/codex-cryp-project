@@ -51,6 +51,7 @@ function process({ op, arg }) {
     session = new Session(state.role === 'initiator', context);
     return {};
   }
+  if (op === 'snapshot' && arg) { snapshot = arg; return {}; }
   if (!session) return fail('BAD_ORDER');
   if (op === 'relay') {
     const f = parseChat(JSON.stringify(arg), schema, true);

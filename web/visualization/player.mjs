@@ -2,6 +2,7 @@ import { $, esc, icon, uid, notice } from '/ui.mjs';
 import { settings } from '/settings.mjs';
 import { topics, observation } from './lessons.mjs';
 import { connectionSnapshot, currentConnectionTraceId } from './connection.mjs';
+import { sanitizeChatEvents } from '../chat/model.mjs';
 
 const state = { trace: null, traces: [], animationStep: -1, paused: false, selected: null };
 // Client metadata keyed by command_id. The session owns the transport-level trace
@@ -285,10 +286,12 @@ $('#replay-animation').addEventListener('click', () => {
   renderFlow();
 });
 
-export function exportEvents({ scenario, snapshot, sceneResult }, transport) {
+export function exportEvents({ scenario, snapshot, sceneResult }, transport, chatEvents = []) {
   const data = { exported_at: new Date().toISOString(), app: 'SecureGameLink Web 0.1', transport,
     scenario, room_id: snapshot?.room_id ?? null, experiment_run_id: snapshot?.experiment_run_id ?? sceneResult?.run_id ?? null,
-    traces: state.traces, connection: connectionSnapshot(), certificate_result: sceneResult, note: 'Runtime trace export, not the formal five-round performance report. No message payloads, private deck, keys or credentials.' };
+    traces: state.traces, connection: connectionSnapshot(), certificate_result: sceneResult,
+    chat_events: sanitizeChatEvents(chatEvents),
+    note: 'Runtime trace export, not the formal five-round performance report. No message payloads, private deck, keys or credentials.' };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;

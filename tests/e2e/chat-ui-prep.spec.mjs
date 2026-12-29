@@ -10,6 +10,10 @@ async function mountChat(page, { available = true } = {}) {
     sessionStorage.clear();
     const ui = await import('/chat/ui.mjs');
     const model = await import('/chat/model.mjs');
+    // The formal page already mounts the production chat panels; isolate this
+    // temporary preview harness from them so duplicate IDs do not collide.
+    document.querySelector('#chat-mount')?.remove();
+    document.querySelector('#chat-trace-mount')?.remove();
     const host = document.createElement('div');
     host.id = 'chat-test-host';
     const mount = document.createElement('section');

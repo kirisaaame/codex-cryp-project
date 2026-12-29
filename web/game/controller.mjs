@@ -7,9 +7,13 @@ import { startAttempt, markSent, applyTrace, markWaiting, markUnconfirmed, apply
 import { applyConnectionEvent, applyTransportStatus, connectionClosed } from '../visualization/connection.mjs';
 import { state, me, peer, setScene, showScene, renderGame, renderControls, renderExperiment } from './view.mjs';
 import { experiment, experimentImpact, helloMismatch, joinRoomPayload, shortId } from './experiment.mjs';
+import { createTacticsChat } from '../chat/ui.mjs';
+import { createTacticsChatController } from '../chat/controller.mjs';
 
 // Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
 const { openTransport, transportName } = selectTransport(entryMode());
+const chatSupported = transportName === 'webtransport_quic';
+let serverInstanceId = null;
 
 const waitingText = '正在等待服务端确认操作…';
 const session = createSession(openTransport, {
@@ -27,11 +31,46 @@ const session = createSession(openTransport, {
   onClose() {
     state.connected = false;
     connectionClosed();
+    chatController.lifecycleReset();
     renderGame();
     notice('连接已断开，请重新开始。', 'error');
   },
   onError(message) { notice(message, 'error'); },
 });
+
+const chatUi = createTacticsChat({
+  mount: $('#chat-mount'),
+  traceMount: $('#chat-trace-mount'),
+  available: chatSupported,
+  getSnapshot: () => state.snapshot,
+  onIntent: intent => handleChatIntent(intent),
+});
+const chatController = createTacticsChatController({
+  openChat: callbacks => session.openChat(callbacks),
+  canChat: () => chatSupported && session.canChat(),
+  getInstance: () => serverInstanceId,
+  getSnapshot: () => state.snapshot,
+  view: chatUi,
+  available: chatSupported,
+});
+
+async function handleChatIntent(intent) {
+  switch (intent?.type) {
+    case 'open':
+      if (!chatSupported) throw new Error('当前入口不支持战术通讯（需要本机 QUIC 加密入口）。');
+      if (!state.connected || !state.snapshot) throw new Error('请先连接并加入房间。');
+      if (!session.canChat()) {
+        throw new Error('当前是默认单流入口，不含战术通讯。请在「双人联机」中由双方勾选「启用战术通讯（/game-chat）」后重新连接。');
+      }
+      return await chatController.open();
+    case 'cancel': return await chatController.cancel();
+    case 'close': return await chatController.close();
+    case 'verify': return await chatController.verify(intent.fingerprint);
+    case 'send-text': return await chatController.sendText(intent.text);
+    case 'send-marker': return await chatController.sendMarker(intent.mark);
+    default: return false;
+  }
+}
 
 function buildCommand(type, payload) {
   return session.command(type, state.snapshot, payload);
@@ -47,18 +86,23 @@ async function request(command, { trace, certificate = false, track = true } = {
 function disconnect() {
   state.connected = false;
   connectionClosed();
+  chatController.lifecycleReset();
+  serverInstanceId = null;
   session.disconnect();
 }
 
-async function connect() {
+async function connect({ chat = false } = {}) {
   if (experiment?.invalid) throw new Error(`独立实验配置无效：${experiment.invalid}`);
+  if (chat && !chatSupported) throw new Error('当前入口不支持战术通讯（需要本机 QUIC 加密入口）。');
   disconnect();
+  session.setChatEnabled(Boolean(chat) && chatSupported);
   Object.assign(state, {
     snapshot: null, lastPlay: null, selected: null, target: null, sceneResult: null, botPlayerId: null,
   });
   resetPlayer();
   renderGame();
   const ack = await session.connect();
+  serverInstanceId = ack?.server_instance_id ?? null;
   const mismatch = helloMismatch(experiment, ack?.payload);
   if (mismatch) {
     disconnect();
@@ -77,11 +121,15 @@ function acceptSnapshot(s) {
   if (previous?.phase !== s.phase && ['Victory', 'Defeat'].includes(s.phase)) beep(s.phase === 'Victory' ? 660 : 180);
   if (previous && s.round > previous.round) notice(`第 ${s.round} 回合开始：能量与手牌已更新。`, 'success');
   if (s.phase === 'Aborted' || s.phase === 'Closed') notice('队友已离开，本局中止。请重新创建房间。', 'error');
+  chatController.syncSnapshot(s);
   renderGame();
 }
 
 function onMessage(m, command) {
-  if (m.type === 'HelloAck') state.connected = true;
+  if (m.type === 'HelloAck') {
+    state.connected = true;
+    serverInstanceId = m.server_instance_id ?? serverInstanceId;
+  }
   if (m.type === 'ControlResult' && m.payload.bot_player_id) { state.botPlayerId = m.payload.bot_player_id; renderGame(); }
   if (m.type === 'ControlResult' && m.payload.status === 'rejected' && command?.type === 'CertificateProbe') {
     notice(ERROR_TEXT[m.payload.code], 'error');
@@ -140,17 +188,20 @@ function prepareRoomDialog() {
   $('#room-id-input').value = experiment.roomId;
   $('#room-id-field').hidden = true;
   $('#room-dialog .segmented').hidden = true;
+  $('#chat-entry-row').hidden = true;
   $('#room-dialog-copy').textContent = `固定实验房间 ${shortId(experiment.roomId)}：本页由独立实验实例提供，输入称呼后加入本轮固定开局，不能新建房间。`;
 }
 
 function openRoomDialog() {
   if (experiment?.invalid) throw new Error(`独立实验配置无效：${experiment.invalid}`);
   prepareRoomDialog();
+  $('#chat-entry-row').hidden = !chatSupported || Boolean(experiment);
   $('#room-warning').hidden = !state.snapshot;
   $('#room-dialog').showModal();
 }
 
 export function initGame() {
+  $('#chat-entry-row').hidden = !chatSupported || Boolean(experiment);
   $('#room-id-input').addEventListener('input', e => e.target.setCustomValidity(''));
   $('#room-form').addEventListener('change', () => {
     if (experiment?.fixed) { $('#room-id-field').hidden = true; return; }
@@ -178,7 +229,8 @@ export function initGame() {
     }
     $('#room-dialog').close();
     setScene(experiment?.invalid ? 'normal' : experiment?.scene ?? 'normal');
-    await connect();
+    const chatEntry = !fixed && chatSupported && Boolean($('#chat-entry-input')?.checked);
+    await connect({ chat: chatEntry });
     const response = await request(buildCommand('JoinRoom', joinRoomPayload(experiment, { mode, target, name })));
     if (response.type === 'JoinRoomResult' && response.payload.status !== 'rejected') {
       if (fixed) {
@@ -289,7 +341,7 @@ export function initGame() {
           $('#leave-dialog').close(); if (state.connected && state.snapshot) await request(buildCommand('LeaveRoom')).catch(() => {});
           disconnect(); state.snapshot = null; state.selected = null; state.lastPlay = null; renderGame(); notice('已离开。你可以重新开始或加入新的房间。'); break;
         case 'retry-command': if (state.uncertain) { const command = state.uncertain; await request(command, { trace: '查询原请求裁决' }); } break;
-        case 'export-events': exportEvents(state, transportName); break;
+        case 'export-events': exportEvents(state, transportName, chatController.getEvents()); break;
       }
     });
   });
