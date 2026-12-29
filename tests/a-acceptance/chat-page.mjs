@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
 // Counts include the two confirmation records once both users have verified.
 const records = new Map(Object.entries({
-  default: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
+  default: 0, silent: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
 }));
 if (!checkout || !records.has(mode) || rest.length) {
   throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
@@ -144,6 +144,24 @@ async function replay(host) {
   assert.equal(await host.locator('.chat-message').count(), count);
 }
 
+// Only compare the public projection across seats. Keep private data in memory.
+function compareViews(views, revision) {
+  const publicViews = views.map(({ viewer_player_id, self_hand, ...shared }, index) => {
+    const me = shared.players.find(p => p.player_id === viewer_player_id);
+    assert.equal(me?.seat, index + 1);
+    assert.equal(shared.revision, revision);
+    assert.equal(shared.players.length, 2);
+    assert.ok(shared.players.every(p => !('hand' in p) && !('self_hand' in p)));
+    assert.equal(self_hand.length, me.hand_count);
+    return shared;
+  });
+  assert.deepEqual(publicViews[0], publicViews[1]);
+  assert.notEqual(views[0].viewer_player_id, views[1].viewer_player_id);
+}
+
+const commits = data => data.traces.flatMap(t => t.events).filter(e =>
+  e.source === 'server_runtime' && e.node === 'state_commit' && e.outcome === 'passed').length;
+
 async function exercise(browser) {
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const [host, guest] = pages;
@@ -179,12 +197,17 @@ async function exercise(browser) {
   await both(p => expect(p.locator('#phase-pill')).toHaveText('玩家行动'));
   const views = await both(snapshot);
   assert.equal(views[0].room_id, views[1].room_id);
-  assert.equal(views[0].revision, 5);
+  compareViews(views, 5);
   const play = async () => {
     stage = 'authority';
     assert.deepEqual(await both(snapshot), views);
+    const before = commits(await readExport(host));
+    stage = 'authority';
     assert.ok(await playOne(host));
     await both(p => expect.poll(async () => (await snapshot(p)).revision).toBe(6));
+    compareViews(await both(snapshot), 6);
+    result.commits = commits(await readExport(host)) - before;
+    check(result.commits === 1, 'single-game-commit');
     result.played = true;
   };
   if (mode === 'default') {
@@ -194,6 +217,13 @@ async function exercise(browser) {
     check(data.room_id === views[0].room_id && !('privacy' in data), 'single-export-room');
     check(data.traces.some(t => t.events.some(e => e.source === 'server_runtime' &&
       e.room_id === views[0].room_id)), 'single-export-events');
+    return;
+  }
+  if (mode === 'silent') {
+    await expect(host.locator('#chat-open')).toBeVisible();
+    await play();
+    assert.ok(noise.every(files => files.size === 0));
+    await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
     return;
   }
   const pair = async () => {
