@@ -6,11 +6,14 @@ import { requestPath, serveAsset } from '../../server/assets.mjs';
 import { origin, serveHttps } from '../../server/loopback-https.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { startRoom } from '../s6/room-process.mjs';
+import { checkRooms, checkReclaimed } from './two-rooms.mjs';
 
 // Select the contract before connecting. A mismatched build must fail the check.
-const wired = process.argv.length === 3 && process.argv[2] === '--wired';
-if (!wired && process.argv.length !== 2) throw new Error('Usage: node tests/b19/browser.mjs [--wired]');
-const expectedReject = wired ? 'NOT_ELIGIBLE' : 'UNSUPPORTED';
+const mode = process.argv[2] ?? '--wired';
+if (process.argv.length > 3 || !['--wired', '--unwired', '--rooms'].includes(mode)) {
+  throw new Error('Usage: node tests/b19/browser.mjs [--wired|--unwired|--rooms]');
+}
+const expectedReject = mode === '--unwired' ? 'UNSUPPORTED' : 'NOT_ELIGIBLE';
 
 const files = new Map([
   ['/noise/worker.mjs', 'prototypes/chat-noise/worker.mjs'],
@@ -104,6 +107,42 @@ async function noise(pages) {
   assert.equal((await fresh.a('verify', fingerprint)).code, 'AUTH_FAILED');
   await fresh.b('close');
   await pair(pages, true);
+  const rate = await pair(pages);
+  for (const [from, to] of [[rate.a, rate.b], [rate.b, rate.a]]) {
+    const confirm = await from('verify', rate.fingerprint);
+    assert.ok(!(await to('receive', confirm)).code);
+    await from('confirmWritten');
+  }
+  for (let seq = 2; seq <= 6; seq++) {
+    const record = await rate.a('send', synthetic);
+    assert.equal(record.seq, seq);
+    assert.ok((await rate.b('receive', record)).entry?.text === synthetic.text);
+  }
+  assert.equal((await rate.a('send', synthetic)).code, 'LIMIT');
+  await new Promise(done => setTimeout(done, 1100));
+  const retry = await rate.a('send', synthetic);
+  assert.equal(retry.seq, 7);
+  assert.ok((await rate.b('receive', retry)).entry?.text === synthetic.text);
+  // Keep all receipts outstanding, including confirmation. Pace the next
+  // messages so only capacity can reject sequence 17.
+  for (let seq = 8; seq <= 16; seq++) {
+    await new Promise(done => setTimeout(done, 210));
+    const record = await rate.a('send', synthetic);
+    assert.equal(record.seq, seq);
+    assert.ok((await rate.b('receive', record)).entry?.text === synthetic.text);
+  }
+  await new Promise(done => setTimeout(done, 1100));
+  assert.equal((await rate.a('send', synthetic)).code, 'LIMIT');
+  const ack = { v: 1, kind: 'relay', generation: 7, direction: 'i2r', seq: 1, status: 'written' };
+  assert.equal((await rate.a('relay', { ...ack, generation: 6 })).released, false);
+  assert.equal((await rate.a('relay', ack)).released, true);
+  assert.equal((await rate.a('relay', ack)).released, false);
+  const resumed = await rate.a('send', synthetic);
+  assert.equal(resumed.seq, 17);
+  assert.ok((await rate.b('receive', resumed)).entry?.text === synthetic.text);
+  assert.equal((await rate.a('send', synthetic)).code, 'LIMIT');
+  await Promise.all([rate.a('close'), rate.b('close')]);
+  console.log('Worker: pre-seal rate and capacity, same-sequence retries, scoped written release passed');
   console.log('Noise XX: 2 contexts, 3 steps, dual confirm, text and markers, stale/duplicate, corruption, fresh identity and context mismatch passed');
 }
 
@@ -135,6 +174,7 @@ let room;
 try {
   room = await startRoom(process.cwd());
   await withFirefox(async browser => {
+    if (mode === '--rooms') return checkRooms(browser, origin);
     const pages = await Promise.all([1,2].map(async () => {
       const page = await browser.newPage();
       const response = await page.goto(origin);
@@ -144,6 +184,11 @@ try {
     await noise(pages);
     await transport(pages[0]);
   });
+  if (mode === '--rooms') {
+    const report = await room.stop();
+    room = undefined;
+    checkReclaimed(report.lines);
+  }
 } finally {
   try {
     if (room) console.log('Room shutdown', (await room.stop()).shutdown);
