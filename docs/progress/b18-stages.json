@@ -1,0 +1,641 @@
+{
+  "single": {
+    "commit": "63b0a1d4a7539cc422ff6b0fecd1c4b51bf105af",
+    "platform": "win32",
+    "inventory": {
+      "lifecycles": 111,
+      "tcp": 111,
+      "udp": 97,
+      "forced": 0,
+      "interruptFailures": 0,
+      "injections": [
+        "B17-1f3bf661fbf50c7d18a7",
+        "B17-704a094b127da8080513",
+        "B17-9dd002cf8ffd4d6b6a03"
+      ],
+      "udpSeenOnlyOnDiagnosticPipe": 3
+    },
+    "groups": [
+      {
+        "label": "solo",
+        "cold": "B17-9b435c4ef51eba85b76c",
+        "switched": 11,
+        "max_ready_ms": 279,
+        "max_stop_ms": 22,
+        "pid": [
+          {
+            "alias": "B17-f0840038306f296aeadc",
+            "scenario": "normal",
+            "cleanupMs": 72,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 0,
+              "bind_start": 0,
+              "isolation_start": 0,
+              "cert_load_start": 0,
+              "key_load_start": 1,
+              "isolation_ready": 2,
+              "v4_config_start": 2,
+              "v4_bind_start": 3,
+              "startup_stopping": 3,
+              "interrupted": 3
+            }
+          },
+          {
+            "alias": "B17-4227ca49dd99fa654a02",
+            "scenario": "normal",
+            "cleanupMs": 79,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 0,
+              "bind_start": 0,
+              "isolation_start": 0,
+              "cert_load_start": 0,
+              "key_load_start": 1,
+              "isolation_ready": 1,
+              "v4_config_start": 1,
+              "v4_bind_start": 2,
+              "v4_bound": 7,
+              "startup_stopping": 7,
+              "interrupted": 7
+            }
+          },
+          {
+            "alias": "B17-8f5eb466c6533de36f38",
+            "scenario": "duplicate_request",
+            "cleanupMs": 67,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "fixture_start": 0,
+              "fixture_read": 1,
+              "config_ready": 1,
+              "bind_start": 1,
+              "isolation_start": 1,
+              "cert_load_start": 1,
+              "key_load_start": 2,
+              "isolation_ready": 2,
+              "startup_stopping": 2,
+              "interrupted": 2
+            }
+          }
+        ],
+        "runs": [
+          {
+            "control": "B17-052782a9ef8d9e6e6308",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 1,
+              "fixtureRead": 0,
+              "isolation": 2,
+              "cert": 2,
+              "keyAndDigest": 1,
+              "v4Config": 1,
+              "v4Bind": 6,
+              "v6Config": 1,
+              "v6Bind": 1
+            },
+            "slowest": {
+              "alias": "B17-b38a547a6ddb7932ec1b",
+              "scenario": "cert_hostname",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 23,
+                "supervisor_entry_ms": 94,
+                "supervisor_ms": 134,
+                "init_ms": 47,
+                "permit_ms": 0,
+                "popen_ms": 16,
+                "room_entry_ms": 78,
+                "signal_ms": 78,
+                "first_line_ms": 78,
+                "elapsed_ms": 245,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "config_ready": 0,
+                "bind_start": 0,
+                "isolation_start": 0,
+                "cert_load_start": 0,
+                "key_load_start": 0,
+                "isolation_ready": 1,
+                "v4_config_start": 1,
+                "v4_bind_start": 1,
+                "v4_bound": 5,
+                "v6_config_start": 5,
+                "v6_bind_start": 5,
+                "v6_bound": 6,
+                "bound": 6,
+                "interrupted": 886
+              }
+            }
+          },
+          {
+            "control": "B17-0f202f3598943b845e6d",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 1,
+              "fixtureRead": 1,
+              "isolation": 2,
+              "cert": 1,
+              "keyAndDigest": 1,
+              "v4Config": 1,
+              "v4Bind": 11,
+              "v6Config": 1,
+              "v6Bind": 1
+            },
+            "slowest": {
+              "alias": "B17-318f1c1f7908aaf01f52",
+              "scenario": "cert_untrusted",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 53,
+                "supervisor_entry_ms": 177,
+                "supervisor_ms": 251,
+                "init_ms": 78,
+                "permit_ms": 0,
+                "popen_ms": 31,
+                "room_entry_ms": 125,
+                "first_line_ms": 125,
+                "signal_ms": 125,
+                "elapsed_ms": 463,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "config_ready": 0,
+                "bind_start": 0,
+                "isolation_start": 0,
+                "cert_load_start": 1,
+                "key_load_start": 1,
+                "isolation_ready": 2,
+                "v4_config_start": 2,
+                "v4_bind_start": 3,
+                "v4_bound": 14,
+                "v6_config_start": 14,
+                "v6_bind_start": 15,
+                "v6_bound": 16,
+                "bound": 16,
+                "interrupted": 1697
+              }
+            }
+          }
+        ],
+        "pair": {
+          "normal": "B17-a82bc29ce53d4eeb240d",
+          "control": "B17-0f202f3598943b845e6d",
+          "probe": "B17-40ead3e23d9385c6edb9",
+          "format": "paired",
+          "recoveryChecked": true,
+          "exitMs": 107
+        }
+      },
+      {
+        "label": "load",
+        "cold": "B17-25e92c849ef64c897fc2",
+        "switched": 11,
+        "max_ready_ms": 529,
+        "max_stop_ms": 42,
+        "pid": [
+          {
+            "alias": "B17-c7161734db5c38341881",
+            "scenario": "normal",
+            "cleanupMs": 143,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 0,
+              "bind_start": 1,
+              "isolation_start": 1,
+              "cert_load_start": 1,
+              "key_load_start": 2,
+              "isolation_ready": 3,
+              "v4_config_start": 3,
+              "v4_bind_start": 5,
+              "v4_bound": 12,
+              "startup_stopping": 12,
+              "interrupted": 13
+            }
+          },
+          {
+            "alias": "B17-9f17eea3ebf77d9fb4ed",
+            "scenario": "normal",
+            "cleanupMs": 132,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 1,
+              "bind_start": 1,
+              "isolation_start": 1,
+              "cert_load_start": 1,
+              "key_load_start": 2,
+              "isolation_ready": 3,
+              "v4_config_start": 3,
+              "v4_bind_start": 5,
+              "startup_stopping": 5,
+              "interrupted": 5
+            }
+          },
+          {
+            "alias": "B17-3e1bdd3b5bbcca31db71",
+            "scenario": "duplicate_request",
+            "cleanupMs": 129,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "fixture_start": 0,
+              "fixture_read": 1,
+              "config_ready": 2,
+              "bind_start": 2,
+              "isolation_start": 2,
+              "cert_load_start": 2,
+              "key_load_start": 3,
+              "isolation_ready": 4,
+              "v4_config_start": 4,
+              "v4_bind_start": 6,
+              "startup_stopping": 6,
+              "interrupted": 6
+            }
+          }
+        ],
+        "runs": [
+          {
+            "control": "B17-2df7af16403b99180b08",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 1,
+              "fixtureRead": 1,
+              "isolation": 2,
+              "cert": 1,
+              "keyAndDigest": 1,
+              "v4Config": 2,
+              "v4Bind": 11,
+              "v6Config": 1,
+              "v6Bind": 2
+            },
+            "slowest": {
+              "alias": "B17-2df7af16403b99180b08",
+              "scenario": "normal",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 56,
+                "supervisor_entry_ms": 186,
+                "supervisor_ms": 256,
+                "init_ms": 78,
+                "permit_ms": 0,
+                "popen_ms": 32,
+                "room_entry_ms": 140,
+                "first_line_ms": 140,
+                "signal_ms": 140,
+                "elapsed_ms": 472,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "config_ready": 1,
+                "bind_start": 1,
+                "isolation_start": 1,
+                "cert_load_start": 1,
+                "key_load_start": 2,
+                "isolation_ready": 3,
+                "v4_config_start": 3,
+                "v4_bind_start": 5,
+                "v4_bound": 14,
+                "v6_config_start": 14,
+                "v6_bind_start": 15,
+                "v6_bound": 16,
+                "bound": 16,
+                "interrupted": 46657
+              }
+            }
+          },
+          {
+            "control": "B17-74a482a7fa788d01e9da",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 2,
+              "fixtureRead": 1,
+              "isolation": 2,
+              "cert": 1,
+              "keyAndDigest": 1,
+              "v4Config": 2,
+              "v4Bind": 10,
+              "v6Config": 1,
+              "v6Bind": 2
+            },
+            "slowest": {
+              "alias": "B17-ddd8fa73b197b5f72012",
+              "scenario": "duplicate_request",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 50,
+                "supervisor_entry_ms": 195,
+                "supervisor_ms": 287,
+                "init_ms": 93,
+                "permit_ms": 16,
+                "popen_ms": 47,
+                "room_entry_ms": 156,
+                "signal_ms": 156,
+                "first_line_ms": 156,
+                "elapsed_ms": 577,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "fixture_start": 0,
+                "fixture_read": 1,
+                "config_ready": 2,
+                "bind_start": 2,
+                "isolation_start": 2,
+                "cert_load_start": 2,
+                "key_load_start": 3,
+                "isolation_ready": 4,
+                "v4_config_start": 4,
+                "v4_bind_start": 5,
+                "v4_bound": 13,
+                "v6_config_start": 13,
+                "v6_bind_start": 14,
+                "v6_bound": 15,
+                "bound": 15,
+                "interrupted": 5470
+              }
+            }
+          }
+        ],
+        "pair": {
+          "normal": "B17-db03fb722fa4e00a7f70",
+          "control": "B17-74a482a7fa788d01e9da",
+          "probe": "B17-918cffdf7a07024a126a",
+          "format": "paired",
+          "recoveryChecked": true,
+          "exitMs": 147
+        }
+      }
+    ]
+  },
+  "localMerge": {
+    "commit": "ade724353b87d335b2c1983df64e39c5d893427e",
+    "platform": "win32",
+    "inventory": {
+      "lifecycles": 58,
+      "tcp": 58,
+      "udp": 51,
+      "forced": 0,
+      "interruptFailures": 0,
+      "injections": [],
+      "udpSeenOnlyOnDiagnosticPipe": 0
+    },
+    "groups": [
+      {
+        "label": "combined",
+        "cold": "B17-d1faa784cba5fea4f96c",
+        "switched": 11,
+        "max_ready_ms": 271,
+        "max_stop_ms": 26,
+        "pid": [
+          {
+            "alias": "B17-37f960fd19e9b1145bd0",
+            "scenario": "normal",
+            "cleanupMs": 65,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 0,
+              "bind_start": 1,
+              "isolation_start": 1,
+              "cert_load_start": 1,
+              "key_load_start": 1,
+              "isolation_ready": 2,
+              "v4_config_start": 2,
+              "v4_bind_start": 3,
+              "startup_stopping": 3,
+              "interrupted": 3
+            }
+          },
+          {
+            "alias": "B17-992c907aba59b4ae587f",
+            "scenario": "normal",
+            "cleanupMs": 65,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "config_ready": 0,
+              "bind_start": 0,
+              "isolation_start": 0,
+              "cert_load_start": 0,
+              "key_load_start": 1,
+              "isolation_ready": 1,
+              "v4_config_start": 1,
+              "v4_bind_start": 2,
+              "startup_stopping": 2,
+              "interrupted": 2
+            }
+          },
+          {
+            "alias": "B17-8c7bf741571494eb72bd",
+            "scenario": "duplicate_request",
+            "cleanupMs": 63,
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 0,
+              "config_start": 0,
+              "fixture_start": 0,
+              "fixture_read": 0,
+              "config_ready": 1,
+              "bind_start": 1,
+              "isolation_start": 1,
+              "cert_load_start": 1,
+              "key_load_start": 2,
+              "startup_stopping": 2,
+              "interrupted": 2
+            }
+          }
+        ],
+        "runs": [
+          {
+            "control": "B17-5d8242eb274b25aba5ed",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 2,
+              "fixtureRead": 1,
+              "isolation": 2,
+              "cert": 1,
+              "keyAndDigest": 1,
+              "v4Config": 1,
+              "v4Bind": 5,
+              "v6Config": 1,
+              "v6Bind": 1
+            },
+            "slowest": {
+              "alias": "B17-9fe5356dcbe3c755d6f0",
+              "scenario": "duplicate_request",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 27,
+                "supervisor_entry_ms": 107,
+                "supervisor_ms": 150,
+                "init_ms": 47,
+                "permit_ms": 0,
+                "popen_ms": 31,
+                "room_entry_ms": 79,
+                "first_line_ms": 79,
+                "signal_ms": 79,
+                "elapsed_ms": 281,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "fixture_start": 0,
+                "fixture_read": 0,
+                "config_ready": 1,
+                "bind_start": 1,
+                "isolation_start": 1,
+                "cert_load_start": 1,
+                "key_load_start": 2,
+                "isolation_ready": 2,
+                "v4_config_start": 2,
+                "v4_bind_start": 3,
+                "v4_bound": 8,
+                "v6_config_start": 8,
+                "v6_bind_start": 9,
+                "v6_bound": 9,
+                "bound": 9,
+                "interrupted": 36
+              }
+            }
+          },
+          {
+            "control": "B17-4f690ed6e15a7134d1c0",
+            "checks": 16,
+            "peakMs": {
+              "runtime": 0,
+              "config": 1,
+              "fixtureRead": 0,
+              "isolation": 2,
+              "cert": 1,
+              "keyAndDigest": 1,
+              "v4Config": 1,
+              "v4Bind": 6,
+              "v6Config": 1,
+              "v6Bind": 1
+            },
+            "slowest": {
+              "alias": "B17-70626b79ed7761647fff",
+              "scenario": "duplicate_request",
+              "readiness": {
+                "limit_ms": 8000,
+                "last": "ready",
+                "spawn_ms": 26,
+                "supervisor_entry_ms": 90,
+                "supervisor_ms": 129,
+                "init_ms": 47,
+                "permit_ms": 0,
+                "popen_ms": 15,
+                "room_entry_ms": 63,
+                "signal_ms": 63,
+                "first_line_ms": 63,
+                "elapsed_ms": 248,
+                "outcome": "ready"
+              },
+              "room_ms": {
+                "entered": 0,
+                "signal_ready": 0,
+                "runtime_build_start": 0,
+                "runtime_ready": 0,
+                "config_start": 0,
+                "fixture_start": 0,
+                "fixture_read": 0,
+                "config_ready": 1,
+                "bind_start": 1,
+                "isolation_start": 1,
+                "cert_load_start": 1,
+                "key_load_start": 1,
+                "isolation_ready": 2,
+                "v4_config_start": 2,
+                "v4_bind_start": 3,
+                "v4_bound": 8,
+                "v6_config_start": 8,
+                "v6_bind_start": 8,
+                "v6_bound": 9,
+                "bound": 9,
+                "interrupted": 2671
+              }
+            }
+          }
+        ],
+        "pair": {
+          "normal": "B17-ccabffd1ba8b35086f5c",
+          "control": "B17-4f690ed6e15a7134d1c0",
+          "probe": "B17-f84256ef9e82b9543b8e",
+          "format": "paired",
+          "recoveryChecked": true,
+          "exitMs": 112
+        }
+      }
+    ],
+    "parents": [
+      "df9173edb3175a081455d28cefcacb2904a174bc",
+      "63b0a1d4a7539cc422ff6b0fecd1c4b51bf105af"
+    ],
+    "tree": "615605622b73ab7d47aaa14890ab8708a6e0eac6"
+  }
+}

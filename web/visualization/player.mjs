@@ -2,8 +2,10 @@ import { $, esc, icon, uid, notice } from '/ui.mjs';
 import { settings } from '/settings.mjs';
 import { topics, observation } from './lessons.mjs';
 import { connectionSnapshot, currentConnectionTraceId } from './connection.mjs';
+import { playbackState, togglePlaybackPaused, replayPlayback, resetPlayback } from './playback.mjs';
+import { buildExport, serializeExport } from './export.mjs';
 
-const state = { trace: null, traces: [], animationStep: -1, paused: false, selected: null };
+const state = { trace: null, traces: [], animationStep: -1, selected: null };
 // Client metadata keyed by command_id. The session owns the transport-level trace
 // and feeds it back through applyTrace(); this module only decorates it with the
 // local player action and the teaching-model node, then keeps one snapshot per
@@ -106,7 +108,7 @@ function commit(meta, record) {
   state.trace = trace;
   state.selected = null;
   if (existing < 0) {
-    animationAccumulator = 0; state.animationStep = -1; state.paused = false;
+    animationAccumulator = 0; state.animationStep = -1; resetPlayback();
   }
   renderFlow();
 }
@@ -167,8 +169,8 @@ export function resetPlayer() {
   state.selected = null;
   state.trace = null;
   state.traces = [];
-  state.paused = false;
   state.animationStep = -1;
+  resetPlayback();
   animationAccumulator = 0;
   pending.clear();
   renderFlow();
@@ -250,12 +252,14 @@ function renderFlow() {
   });
   showExplanation();
   $('#animation-progress').style.width = `${trace ? Math.max(0, (state.animationStep + 1) / list.length * 100) : 0}%`;
-  $('#pause-animation').innerHTML = icon(state.paused ? 'play' : 'pause'); $('#pause-animation').setAttribute('aria-label', state.paused ? '继续动画' : '暂停动画');
+  const paused = playbackState().paused;
+  $('#pause-animation').innerHTML = icon(paused ? 'play' : 'pause');
+  $('#pause-animation').setAttribute('aria-label', paused ? '继续动画' : '暂停动画');
 }
 
 let animationAccumulator = 0;
 setInterval(() => {
-  if (!state.trace || state.paused) return;
+  if (!state.trace || playbackState().paused) return;
   // Keep the pointer on the last reported node until more evidence arrives.
   const next = definitions().findIndex(([id], i) => i > state.animationStep && state.trace.events.some(e => e.node === id));
   if (next < 0) return;
@@ -275,24 +279,23 @@ $('#flow-nodes').addEventListener('click', event => {
 });
 
 $('#pause-animation').addEventListener('click', () => {
-  state.paused = !state.paused;
+  togglePlaybackPaused();
   renderFlow();
 });
 $('#replay-animation').addEventListener('click', () => {
   state.animationStep = -1;
   animationAccumulator = 0;
-  state.paused = false;
+  replayPlayback();
   renderFlow();
 });
 
-export function exportEvents({ scenario, snapshot, sceneResult }, transport) {
-  const data = { exported_at: new Date().toISOString(), app: 'SecureGameLink Web 0.1', transport,
-    scenario, room_id: snapshot?.room_id ?? null, experiment_run_id: snapshot?.experiment_run_id ?? sceneResult?.run_id ?? null,
-    traces: state.traces, connection: connectionSnapshot(), certificate_result: sceneResult, note: 'Runtime trace export, not the formal five-round performance report. No message payloads, private deck, keys or credentials.' };
-  // Room-code exports include nested command and server events. Redact only
-  // the exported copy so replay and the live protocol keep their original IDs.
-  const redact = window.sglRoom?.code ? (key, value) => key === 'room_id' ? null : value : null;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, redact, 2)], { type: 'application/json' }));
+export function exportEvents({ scenario, snapshot, sceneResult }, transport, chatEvents = [], chatEnabled = false) {
+  const data = buildExport({
+    scenario, snapshot, sceneResult, transport,
+    traces: state.traces, connection: connectionSnapshot(), chatEvents, chatEnabled,
+  });
+  const body = serializeExport(data, Boolean(window.sglRoom?.code));
+  const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = `sgl-events-${Date.now()}.json`;

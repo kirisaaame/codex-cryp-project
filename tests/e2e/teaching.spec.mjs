@@ -30,7 +30,7 @@ async function checkExplanations(page) {
     const texts = ['#scene-dialog', '#scene-description', '#experiment-strip', '#flow-panel']
       .map(selector => document.querySelector(selector).textContent);
     const detail = () => document.querySelector('.node-explanation').innerText;
-    for (const button of document.querySelectorAll('.flow-node')) {
+    for (const button of document.querySelectorAll('#flow-nodes .flow-node')) {
       button.click();
       texts.push(detail());
       if (button.dataset.state === 'waiting' || button.dataset.state === 'teaching') {
@@ -55,7 +55,7 @@ async function comparePlay(page, received) {
   const reply = received.findLast(m => m.command_id === trace.command_id);
   expect(trace.events.filter(e => e.source === 'server_runtime')).toEqual(reply.payload.events);
   expect(trace.events.filter(e => e.source === 'teaching_model').map(e => e.node)).toEqual(['transport_protect']);
-  const rows = await page.locator('.flow-node').evaluateAll(els => els.map(el => ({
+  const rows = await page.locator('#flow-nodes .flow-node').evaluateAll(els => els.map(el => ({
     id: el.dataset.node, state: el.dataset.state, source: el.querySelector('.node-source').textContent,
   })));
   for (const row of rows) {

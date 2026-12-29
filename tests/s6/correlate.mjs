@@ -30,6 +30,22 @@ function links(lines, id) {
   return aliases;
 }
 
+// Resolve the session from this generation's HelloAck. Only export fixed
+// phases from this process and this session, never the raw pipe.
+export function shutdownSteps(lines, session) {
+  const steps = [];
+  for (const line of lines) {
+    const match = /^session_phase=(\d+) (waiting_join|waiting_output|input_eof|input_reset|unjoined_stop|fin_pending|stop_ready|drain_start|drain_limit)$/.exec(line);
+    if (match) {
+      const global = ['stop_ready', 'drain_start', 'drain_limit'].includes(match[2]);
+      if (match[1] === (global ? '0' : String(session))) steps.push(match[2]);
+    }
+    const event = /^session=(\d+) event=(written|fin|disconnected|udp|closed)\b/.exec(line);
+    if (event && Number(event[1]) === session) steps.push(event[2]);
+  }
+  return steps;
+}
+
 export function indexTransport(lines, pid, run, pageConnections) {
   const rows = lines.filter(l => /^(session=|event=(?!room_))/.test(l)).map(parseObservation);
   const index = traceIndex(run, { room: true });
@@ -43,6 +59,7 @@ export function indexTransport(lines, pid, run, pageConnections) {
       clients: summary.connections.map(c => {
         const key = Object.keys(pageConnections).find(k => c.connection_id && pageConnections[k] === c.connection_id);
         return { client: /^C[1-5]$/.test(key) ? key : null, fin: c.fin ?? null,
+          ...(key === 'C3' && { steps: shutdownSteps(lines, c.session) }),
           disconnected: c.disconnected ?? null, udp: c.udp ?? null, closed: c.closed ?? null };
       }),
     };

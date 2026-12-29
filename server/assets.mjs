@@ -3,7 +3,16 @@ import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
+const repoRoot = resolve(webRoot, '..');
 const publicRoot = resolve(webRoot, 'public');
+// The Noise Worker and its generated wasm bindings stay outside the public
+// directory. Only these fixed paths are exposed; the worker response carries
+// its own strict CSP, and a missing build produces 404 without touching /game.
+const chatNoiseAssets = new Map([
+  ['/noise/worker.mjs', resolve(repoRoot, 'prototypes/chat-noise/worker.mjs')],
+  ['/noise/chat_noise.js', resolve(repoRoot, 'target/b19/pkg/chat_noise.js')],
+  ['/noise/chat_noise_bg.wasm', resolve(repoRoot, 'target/b19/pkg/chat_noise_bg.wasm')],
+]);
 const sharedAssets = new Map([
   ['/protocol/chat-v1.schema.json', new URL('../protocol/chat-v1.schema.json', import.meta.url)],
   ['/shared/cards.mjs', new URL('../shared/cards.mjs', import.meta.url)],
@@ -18,6 +27,7 @@ const sharedAssets = new Map([
 function assetPath(path) {
   if (/[\\:\0]/.test(path)) return null;
   if (sharedAssets.has(path)) return fileURLToPath(sharedAssets.get(path));
+  if (chatNoiseAssets.has(path)) return chatNoiseAssets.get(path);
   if (/^\/(game|transport|visualization|chat)\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(path)) {
     return resolve(webRoot, `.${path}`);
   }
@@ -31,6 +41,7 @@ const mime = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
 };
@@ -57,6 +68,9 @@ export async function serveAsset(req, res, path, extra) {
       'Content-Type': type,
       'Content-Length': body?.length ?? info.size,
       'Cache-Control': 'no-cache',
+      ...(path === '/noise/worker.mjs'
+        ? { 'Content-Security-Policy': "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'" }
+        : {}),
     }).end(body);
   } catch {
     res.writeHead(404).end('Not found');
