@@ -19,7 +19,7 @@ const run = 'B163-' + randomBytes(10).toString('hex');
 const holdStale = process.argv[3] === '--hold-stale';
 const rooms = [];
 if (process.argv.length > (holdStale ? 4 : 3)) throw new Error('Usage: page.mjs [checkout [--hold-stale]]');
-let step = 'entry';
+let step = 'static listen';
 function check(ok) { if (!ok) throw new Error('page condition'); }
 async function submit(page) {
   await page.fill('#player-name', '联调');
@@ -156,9 +156,10 @@ async function exercise(browser, probe) {
 }
 
 const path = join('artifacts', 'b163', run);
-const close = await serveStatic();
-let report;
+let close, report, listenFailure;
 try {
+  close = await serveStatic();
+  step = 'entry';
   // Firefox can continue a timed-out HTTP/3 handshake in the background.
   // Isolate that failure. The same host page spans the two real games below.
   let probe;
@@ -169,15 +170,16 @@ try {
       node: process.versions.node, platform: process.platform, ...evidence };
   });
 } catch (error) {
+  if (!close) listenFailure = error.code === 'EADDRINUSE' ? 'address_in_use' : 'listen_failed';
   const reason = error.code === 'ROOM_READY_TIMEOUT' ? error.code :
     /^(B163: |S6 evidence: |Room evidence: )/.test(error.message) ? error.message : error.name;
   console.error('B-16.3 failed:', run, new Date().toISOString(), step, reason,
     error.stack?.match(/tests[\\/]s6[\\/][\w.-]+:\d+/g)?.slice(0, 3));
   process.exitCode = 1;
 } finally {
-  await close();
+  await close?.();
   const evidence = { run, candidate: report?.candidate ?? revision(cwd), observer: report?.observer ?? revision('.'),
-    staleMode: holdStale ? 'held' : 'closed', rooms };
+    staleMode: holdStale ? 'held' : 'closed', listenFailure, rooms };
   if (!await saveStartup(path, evidence)) {
     console.error('B-16.3 port release failed', run);
     process.exitCode = 1;

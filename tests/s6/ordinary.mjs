@@ -102,13 +102,16 @@ export async function ordinaryRoom(cwd, records, { seen, spawnRoom = spawn, time
 // This separate file also survives failures before the first game. The
 // successful browser report must never be manufactured on that path.
 export async function saveStartup(directory, evidence) {
-  try {
-    await released({ tcpPort: 3000 });
-    evidence.tcp_rebound = true;
-  } catch {
-    evidence.tcp_rebound = false;
+  // A foreign listener is not a leak from this run.
+  if (!evidence.listenFailure) {
+    try {
+      await released({ tcpPort: 3000 });
+      evidence.tcp_rebound = true;
+    } catch {
+      evidence.tcp_rebound = false;
+    }
   }
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'startup.json'), safe(evidence), { flag: 'wx' });
-  return evidence.tcp_rebound && evidence.rooms.every(r => r.udp_rebound);
+  return evidence.tcp_rebound !== false && evidence.rooms.every(r => r.udp_rebound);
 }
