@@ -27,7 +27,7 @@ const taps = {
   ],
 };
 
-export async function observe(context, cwd, run) {
+export async function observe(context, cwd, run, origin = 'https://localhost:3000', { traces = false } = {}) {
   const counts = { sockets: 0, health: 0, errors: 0 };
   context.on('page', page => {
     page.on('websocket', () => counts.sockets++);
@@ -47,11 +47,18 @@ export async function observe(context, cwd, run) {
   }, run);
   for (const [path, anchors] of Object.entries(taps)) {
     let body = await readFile(join(cwd, 'web', path), 'utf8');
-    for (const [anchor, extra] of anchors) {
+    if (path === 'transport/webtransport.mjs' && origin !== 'https://localhost:3000') {
+      body = body.replace('closed = true;', "closed = true; if (error) log('failure_kind', code ?? error.name);");
+    }
+    const points = [...anchors];
+    if (traces && path === 'game/controller.mjs') {
+      points.push(['onTrace(record) {', "if (record.attempt_id) window.b16.log('trace', structuredClone(record));"]);
+    }
+    for (const [anchor, extra] of points) {
       if (body.split(anchor).length !== 2) throw new Error('candidate observation point changed: ' + path);
       body = body.replace(anchor, anchor + '\n' + extra);
     }
-    await context.route('https://localhost:3000/' + path, route =>
+    await context.route(origin + '/' + path, route =>
       route.fulfill({ contentType: 'text/javascript; charset=utf-8', body }));
   }
   return counts;

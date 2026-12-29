@@ -14,8 +14,8 @@
 ## 接下来做什么
 
 1. **双机验收。** A、D 已约好时间。两台实体电脑都检出 [dc670ef](https://github.com/kirisaaame/ecnu-cryp-project/commit/dc670ef17cf255b390f23bd77bfae03498641587)，比对[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，按[启动步骤](../web/README.md#局域网联机)和[清单](06-程序测试与验收设计.md#62-局域网验收)测试。把脱敏结果写入 [#2](https://github.com/kirisaaame/ecnu-cryp-project/issues/2)，再复核 #5。
-2. **S7 实验。** C 在 [#23](https://github.com/kirisaaame/ecnu-cryp-project/pull/23) 修复了重复停服。待 B 在 [#21](https://github.com/kirisaaame/ecnu-cryp-project/pull/21) 兼容新旧日志后，A 复跑 S6 页面、S7 单独和并行脚本，按[18 项标准](progress/A-13-S7实验验收.md)核对同一轮证据。
-3. **[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 战术聊天室。** D 的 [#24](https://github.com/kirisaaame/ecnu-cryp-project/pull/24) 已提供[九节点预演](progress/D-05-混合信道战术聊天室准备.md)，正式入口仍关闭。C 的 [#25](https://github.com/kirisaaame/ecnu-cryp-project/pull/25) 在 `5cac3e8` 通过[房间层检查](20-混合信道加密与战术聊天室.md#8-房间层复审) 9/9，待 C 在 #23 合入后整理冲突。B、C 互通后，D 接入页面，A 按 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单)验收 12 项。
+2. **S7 实验。** [#21](https://github.com/kirisaaame/ecnu-cryp-project/pull/21) 的新旧日志兼容与 [#23](https://github.com/kirisaaame/ecnu-cryp-project/pull/23) 的单次停服已通过[组合复测](progress/A-13-S7实验验收.md#8-新旧停服记录与同轮复核)。请 C 将 #23 转正式，A 复核后再合入。A 继续核对启动与切换提示、四条轨迹及脱敏记录，18 项尚未签收。
+3. **[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19) 战术聊天室。** A 已提供 [Rust 编解码](20-混合信道加密与战术聊天室.md#72-帧和方向)。B 的 [#28](https://github.com/kirisaaame/ecnu-cryp-project/pull/28) 和 C 的 [#25](https://github.com/kirisaaame/ecnu-cryp-project/pull/25) 仍需对接实际发送，C 还要修复[最后一条序号提前被拒](20-混合信道加密与战术聊天室.md#8-房间层复审)。D 保留[九节点预演](progress/D-05-混合信道战术聊天室准备.md)。真实互通后再验 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 12 项。
 4. **性能与交付。** [A-14](progress/A-14-性能采样准备.md) 已准备好采样工具。功能冻结后采集五轮。各阶段安排见[四人分工](13-项目交接与四人分工.md)和[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
 
 ## 容易漏掉的细节

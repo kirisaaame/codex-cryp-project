@@ -1,6 +1,7 @@
 mod chat;
 pub mod frame;
 pub use chat::{ChatFrame, ChatWrite};
+mod isolation;
 mod server;
 mod session;
 pub use server::Server;
@@ -48,7 +49,7 @@ fn provider() -> rustls::crypto::CryptoProvider {
 // rustls 0.23.49 requires AES-128 in the provider for QUIC Initial. Require
 // an AES-256 offer even on resumption, and select in server preference order.
 #[derive(Debug)]
-struct RequireAes256(Arc<dyn rustls::server::ResolvesServerCert>);
+struct RequireAes256(Arc<dyn rustls::server::ResolvesServerCert>, bool);
 
 impl rustls::server::ResolvesServerCert for RequireAes256 {
     fn resolve(
@@ -61,7 +62,12 @@ impl rustls::server::ResolvesServerCert for RequireAes256 {
         {
             return None;
         }
-        self.0.resolve(hello)
+        let key = self.0.resolve(hello)?;
+        if self.1 {
+            let hash = isolation::digest(key.cert.first()?);
+            println!("event=cert_selected sha256={hash}");
+        }
+        Some(key)
     }
 }
 
@@ -72,7 +78,7 @@ pub fn server_config(addr: SocketAddr, dir: &Path, idle: Duration) -> Result<Ser
         CertificateDer::from_pem_file(dir.join("server.pem")).context("server certificate")?;
     let key =
         PrivateKeyDer::from_pem_file(dir.join("server-key.pem")).context("server private key")?;
-    config_with_key(addr, idle, cert, key)
+    config_with_key(addr, idle, cert, key, false)
 }
 
 fn config_with_key(
@@ -80,6 +86,7 @@ fn config_with_key(
     idle: Duration,
     cert: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
+    isolated: bool,
 ) -> Result<ServerConfig> {
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -88,7 +95,7 @@ fn config_with_key(
     tls.alpn_protocols = vec![b"h3".to_vec()];
     tls.max_early_data_size = 0;
     tls.ignore_client_order = true;
-    tls.cert_resolver = Arc::new(RequireAes256(tls.cert_resolver));
+    tls.cert_resolver = Arc::new(RequireAes256(tls.cert_resolver, isolated));
     let crypto = QuicServerConfig::try_from(tls)?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();
