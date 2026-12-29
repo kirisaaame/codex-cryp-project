@@ -1,5 +1,6 @@
 //! 房间服务配置。所有上限都是服务端本地决策，客户端无法协商。
 
+use crate::chat::ChatLimits;
 use sgl_domain::GameState;
 use sgl_protocol::Uuid;
 use std::time::Duration;
@@ -23,6 +24,8 @@ pub struct RoomConfig {
     pub bot_delay: Duration,
     /// 进入 Aborted 后到 RoomClosed 的清理期限。
     pub abort_grace: Duration,
+    /// 协作流的时间与容量上限：等待同意、限速窗口、每方向队列。
+    pub chat: ChatLimits,
     /// 房内场景，遵循 03 号协议的稳定名称。
     pub scenario: &'static str,
     /// 非 normal 场景的运行编号；normal 为 None。
@@ -39,6 +42,7 @@ impl Default for RoomConfig {
             command_budget: DEFAULT_COMMAND_BUDGET,
             bot_delay: Duration::from_millis(600),
             abort_grace: Duration::from_secs(60),
+            chat: ChatLimits::default(),
             scenario: "normal",
             experiment_run_id: None,
             fixture: None,
