@@ -10,6 +10,7 @@ mod config;
 mod project;
 mod room;
 mod service;
+mod wire;
 
 #[cfg(test)]
 mod tests;
