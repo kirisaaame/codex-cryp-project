@@ -260,6 +260,13 @@ pub(super) async fn listen(conn: &Connection, peer: &Peer, handler: &dyn Handler
     let mut id = 0u64;
     loop {
         let (tx, rx) = conn.accept_bi().await?;
+        if peer
+            .lan
+            .as_ref()
+            .is_some_and(|g| !g.seated(peer.context().connection_id))
+        {
+            anyhow::bail!("seat required");
+        }
         id = id.checked_add(1).expect("QUIC stream limit");
         let active = serve(tx, rx, peer.clone(), id, handler);
         let duplicates = async {

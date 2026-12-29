@@ -3,15 +3,19 @@
 import assert from 'node:assert/strict';
 import { roomShutdown } from '../room-shutdown.mjs';
 
-async function connect() {
+export async function connect(lan = false) {
   const { createSession } = await import('/transport/session.mjs');
-  const { openWebTransport } = await import('/transport/webtransport.mjs');
+  const { openWebTransport, openLanWebTransport } = await import('/transport/webtransport.mjs');
   const check = ok => { if (!ok) throw new Error('unexpected observation'); };
   let view, revision, stream, worker, generation = 0, ended = false;
   let releases = 0, seals = 0, delivered = 0, queued = 0, written = 0;
   const inbox = [];
-  const session = createSession(openWebTransport, {
-    chat: true, onMessage(m) { if (m.payload.snapshot) view = m.payload.snapshot; },
+  let shutdown = false;
+  const session = createSession(lan ? openLanWebTransport : openWebTransport, {
+    chat: true, onMessage(m) {
+      if (m.payload.snapshot) view = m.payload.snapshot;
+      if (m.type === 'RoomClosed' && m.payload.reason === 'server_shutdown') shutdown = true;
+    },
     onActivity() {}, onClose() { ended = true; }, onError() { ended = true; },
   });
   const hello = await session.connect();
@@ -45,6 +49,7 @@ async function connect() {
     worker.postMessage({ op, arg });
   });
   window.peer = {
+    shutdown: () => shutdown,
     async join(target) {
       await request('JoinRoom', { mode: target ? 'join' : 'create', display_name: 'B19',
         target_room_id: target, experiment_run_id: null });

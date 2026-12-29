@@ -14,7 +14,15 @@ use sgl_transport::Server;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod lan_child;
+
 fn main() -> Result<()> {
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--lan-chat" | "--lan-chat-test")
+    ) {
+        return lan_child::run().map_err(|_| anyhow::anyhow!("LAN child stopped"));
+    }
     // Diagnostic offsets only for the isolated local supervisor. Keep the
     // public stdout sequence and the ordinary room's logs unchanged.
     let start = std::time::Instant::now();
