@@ -53,6 +53,9 @@ pub(crate) struct Room {
     /// 协作流第二通道的写句柄，按座位索引。每次入站 `handle_chat` 带来的 Peer
     /// 只对当次流有效：换流后旧句柄写不进去，等下一个入站帧刷新。
     pub chat_sinks: [Option<Arc<dyn Sink>>; 2],
+    /// 该座位当前绑定的协作流编号，按座位索引。`chat_closed` 只认这一条流：
+    /// 迟到的旧流通知与重复通知都不会结束新会话。
+    pub chat_streams: [Option<u64>; 2],
     /// 固定开局：玩家按座位顺序绑定既有身份，入房不改变回合。
     pub fixed: bool,
 }
@@ -111,6 +114,7 @@ impl Room {
             chat: Chat::new(chat),
             sinks: HashMap::new(),
             chat_sinks: [None, None],
+            chat_streams: [None, None],
             fixed: false,
         }
     }
@@ -122,6 +126,7 @@ impl Room {
             state,
             sinks: HashMap::new(),
             chat_sinks: [None, None],
+            chat_streams: [None, None],
             fixed: true,
         }
     }
