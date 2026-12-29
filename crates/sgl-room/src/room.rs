@@ -4,6 +4,7 @@
 //! mock 连接上完整覆盖。
 
 use crate::cache::{Cache, Cached, Verdict, fingerprint};
+use crate::chat::{Chat, ChatLimits};
 use crate::project;
 use crate::service::Sink;
 use sgl_domain::{
@@ -45,6 +46,8 @@ impl Decision {
 pub(crate) struct Room {
     pub state: GameState,
     pub cache: Cache,
+    /// 协作流：成员资格、代次绑定、转发资格与回收都在房间内完成。
+    pub chat: Chat,
     /// 每个玩家当前绑定的连接。AI 座位没有 sink，广播自然不会触及。
     pub sinks: HashMap<String, Arc<dyn Sink>>,
     /// 固定开局：玩家按座位顺序绑定既有身份，入房不改变回合。
@@ -83,6 +86,7 @@ impl Room {
         scenario: &str,
         experiment_run_id: Option<Uuid>,
         budget: usize,
+        chat: ChatLimits,
     ) -> Self {
         Self {
             state: GameState {
@@ -101,14 +105,16 @@ impl Room {
                 log: Vec::new(),
             },
             cache: Cache::new(budget),
+            chat: Chat::new(chat),
             sinks: HashMap::new(),
             fixed: false,
         }
     }
 
-    pub(crate) fn fixed(state: GameState, budget: usize) -> Self {
+    pub(crate) fn fixed(state: GameState, budget: usize, chat: ChatLimits) -> Self {
         Self {
             cache: Cache::new(budget),
+            chat: Chat::new(chat),
             state,
             sinks: HashMap::new(),
             fixed: true,

@@ -5,6 +5,7 @@
 //! 传输层负责证书、帧与连接；本 crate 不读取网络或文件系统。
 
 mod cache;
+mod chat;
 mod config;
 mod project;
 mod room;
@@ -13,5 +14,8 @@ mod service;
 #[cfg(test)]
 mod tests;
 
+pub use chat::{
+    ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus, Role,
+};
 pub use config::RoomConfig;
 pub use service::{Metrics, RoomService, Sink};

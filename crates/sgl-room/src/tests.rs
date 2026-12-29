@@ -1,6 +1,7 @@
 //! 房间服务的行为测试。每个 `Sink` 都按服务端契约校验消息，
 //! 因此任何越界投影或事件次序错误都会在这里失败。
 
+use crate::chat::ChatOutbound;
 use crate::config::RoomConfig;
 use crate::service::{RoomService, Sink};
 use serde_json::Value;
@@ -9,6 +10,7 @@ use sgl_protocol::{
     self as protocol, Action, Body, Command, Control, Reply, Target, Uuid, WebBody,
 };
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -18,6 +20,10 @@ struct Mock {
     out: UnboundedSender<(Option<Uuid>, Value)>,
     refuse: AtomicBool,
     seq: AtomicU64,
+    /// 协作流写出记录；与游戏消息分开，便于逐帧核对。
+    chat: Mutex<Vec<ChatOutbound>>,
+    /// 模拟写不出去的对端：帧留在房间层队列里，发送端只看到 `queued`。
+    chat_down: AtomicBool,
 }
 
 impl Mock {
@@ -26,6 +32,11 @@ impl Mock {
         let value: Value = serde_json::from_str(&text).expect("服务端投影必须是 JSON");
         self.out.send((command_id, value)).expect("测试通道仍可写");
         true
+    }
+
+    /// 取走已写出的协作流帧。
+    fn take_chat(&self) -> Vec<ChatOutbound> {
+        std::mem::take(&mut *self.chat.lock().expect("协作流记录可锁"))
     }
 }
 
@@ -64,9 +75,19 @@ impl Sink for Mock {
             .expect("测试通道仍可写");
         true
     }
+
+    fn send_chat(&self, frame: ChatOutbound) -> bool {
+        if self.chat_down.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.chat.lock().expect("协作流记录可锁").push(frame);
+        true
+    }
 }
 
 type MockReceiver = UnboundedReceiver<(Option<Uuid>, Value)>;
+
+mod chat;
 
 fn mock() -> (Arc<Mock>, MockReceiver) {
     let (out, rx) = unbounded_channel();
@@ -76,6 +97,8 @@ fn mock() -> (Arc<Mock>, MockReceiver) {
             out,
             refuse: AtomicBool::new(false),
             seq: AtomicU64::new(0),
+            chat: Mutex::new(Vec::new()),
+            chat_down: AtomicBool::new(false),
         }),
         rx,
     )

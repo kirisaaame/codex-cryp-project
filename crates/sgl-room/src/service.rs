@@ -4,6 +4,7 @@
 //! 由传输层负责关闭对应连接并回调 `disconnected`。
 
 use crate::cache::fingerprint;
+use crate::chat::{ChatInput, ChatOutbound, ChatReason, ChatTarget, Role, Step};
 use crate::config::RoomConfig;
 use crate::project;
 use crate::room::{Entropy, Room, UuidSource, new_player};
@@ -16,6 +17,7 @@ use sgl_transport::{ConnectionContext, Handler, Peer};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -23,6 +25,7 @@ use tokio::time::sleep;
 
 /// 对外可读的运行计数。`enqueued/dequeued/decided/cleaned` 只增不减。
 /// `scenario` 与 `experiment_run_id` 标明本实例是普通对局还是业务实验。
+/// `chat_*` 是协作流的独立计数，与游戏计数互不影响。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metrics {
     pub scenario: &'static str,
@@ -35,6 +38,14 @@ pub struct Metrics {
     pub dequeued: u64,
     pub decided: u64,
     pub cleaned: u64,
+    /// 当前有待定申请或绑定会话的房间数（即时量）。
+    pub chat_active: usize,
+    /// 累计分配的聊天代次。
+    pub chat_bindings: u64,
+    /// 累计写出到对端的记录帧。
+    pub chat_frames: u64,
+    /// 累计结束的聊天会话。
+    pub chat_closed: u64,
 }
 
 #[derive(Default)]
@@ -43,10 +54,14 @@ struct Counters {
     bindings: AtomicUsize,
     ai_tasks: AtomicUsize,
     cache_entries: AtomicUsize,
+    chat_active: AtomicUsize,
     enqueued: AtomicU64,
     dequeued: AtomicU64,
     decided: AtomicU64,
     cleaned: AtomicU64,
+    chat_bindings: AtomicU64,
+    chat_frames: AtomicU64,
+    chat_closed: AtomicU64,
 }
 
 impl Counters {
@@ -62,6 +77,10 @@ impl Counters {
             dequeued: self.dequeued.load(Ordering::Relaxed),
             decided: self.decided.load(Ordering::Relaxed),
             cleaned: self.cleaned.load(Ordering::Relaxed),
+            chat_active: self.chat_active.load(Ordering::Relaxed),
+            chat_bindings: self.chat_bindings.load(Ordering::Relaxed),
+            chat_frames: self.chat_frames.load(Ordering::Relaxed),
+            chat_closed: self.chat_closed.load(Ordering::Relaxed),
         }
     }
 }
@@ -73,6 +92,8 @@ pub trait Sink: Send + Sync {
     fn send_and_finish(&self, command_id: Option<Uuid>, body: Body) -> bool;
     fn mark_joined(&self) -> bool;
     fn send_web(&self, command_id: Uuid, body: WebBody) -> bool;
+    /// 协作流写出。返回 false 表示本次写不出去，房间层保留队列并只回 `queued`。
+    fn send_chat(&self, frame: ChatOutbound) -> bool;
 }
 
 impl Sink for Peer {
@@ -95,6 +116,11 @@ impl Sink for Peer {
     fn send_web(&self, command_id: Uuid, body: WebBody) -> bool {
         Peer::send_web(self, command_id, body).is_ok()
     }
+
+    /// 传输层尚未提供协作流的写出通道；B 接入第二条流后在这里落地。
+    fn send_chat(&self, _frame: ChatOutbound) -> bool {
+        false
+    }
 }
 
 enum Event {
@@ -105,6 +131,14 @@ enum Event {
     Web {
         sink: Arc<dyn Sink>,
         control: Control,
+    },
+    Chat {
+        sink: Arc<dyn Sink>,
+        input: ChatInput,
+    },
+    ChatDeadline {
+        room_id: Uuid,
+        token: u64,
     },
     Disconnected(ConnectionContext),
     Bot(Uuid),
@@ -213,6 +247,32 @@ impl RoomService {
         }
     }
 
+    /// 协作流入口：传输层按第 7.2 节校验完外层帧后调用。
+    ///
+    /// 房间与座位只取自连接绑定，调用方不能指定收件人；未入房的连接只会收到
+    /// `reject{NOT_ELIGIBLE}`，不会创建房间或改变计数。
+    pub fn chat<S: Sink + 'static>(&self, sink: &Arc<S>, input: ChatInput) {
+        let sink: Arc<dyn Sink> = sink.clone();
+        self.submit_chat(&sink, input);
+    }
+
+    fn submit_chat(&self, sink: &Arc<dyn Sink>, input: ChatInput) {
+        let connection = sink.connection_id();
+        let event = Event::Chat {
+            sink: sink.clone(),
+            input,
+        };
+        match self.inner.tx.try_send(event) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                println!("event=chat_submitted result=full connection_id={connection}")
+            }
+            Err(TrySendError::Closed(_)) => {
+                println!("event=chat_submitted result=closed connection_id={connection}")
+            }
+        }
+    }
+
     /// 测试专用入口：与 `Handler::handle` 走同一条入队路径。
     #[cfg(test)]
     pub(crate) fn test_submit<S: Sink + 'static>(&self, sink: &Arc<S>, command: Command) {
@@ -280,6 +340,8 @@ struct Actor {
     bindings: HashMap<Uuid, Binding>,
     bots: HashMap<Uuid, JoinHandle<()>>,
     expiring: HashMap<Uuid, JoinHandle<()>>,
+    /// 协作流的等待期限任务，按（房间，令牌）登记，绑定或取消后立即撤销。
+    chat_deadlines: HashMap<(Uuid, u64), JoinHandle<()>>,
     entropy: Entropy,
     ids: UuidSource,
 }
@@ -295,7 +357,10 @@ impl Actor {
         if let Some(state) = config.fixture.clone() {
             // 启动器已在读取配置时校验过房号，这里只是内部不变量。
             let room_id = Uuid::parse_str(&state.room_id).expect("fixture room_id");
-            rooms.insert(room_id, Room::fixed(state, config.command_budget));
+            rooms.insert(
+                room_id,
+                Room::fixed(state, config.command_budget, config.chat),
+            );
         }
         let actor = Self {
             config,
@@ -306,6 +371,7 @@ impl Actor {
             bindings: HashMap::new(),
             bots: HashMap::new(),
             expiring: HashMap::new(),
+            chat_deadlines: HashMap::new(),
             entropy: Entropy::new(),
             ids: UuidSource,
         };
@@ -329,6 +395,8 @@ impl Actor {
                     self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
                     self.web(sink, control);
                 }
+                Event::Chat { sink, input } => self.chat(sink, input),
+                Event::ChatDeadline { room_id, token } => self.chat_deadline(room_id, token),
                 Event::Disconnected(context) => self.disconnected(context),
                 Event::Bot(room_id) => self.bot(room_id),
                 Event::Expire(room_id) => self.expire(room_id),
@@ -358,6 +426,163 @@ impl Actor {
             self.rooms.values().map(|room| room.cache.len()).sum(),
             Ordering::Relaxed,
         );
+        self.counters.chat_active.store(
+            self.rooms
+                .values()
+                .filter(|room| room.chat.active())
+                .count(),
+            Ordering::Relaxed,
+        );
+    }
+
+    /// 协作流事件：只从连接绑定取房间与座位，绝不把帧送进游戏裁决。
+    fn chat(&mut self, sink: Arc<dyn Sink>, input: ChatInput) {
+        let Some(binding) = self.bindings.get(&sink.connection_id()) else {
+            // 未入房或已断线：只拒绝本次申请，不创建房间、不动计数。
+            let _ = sink.send_chat(ChatOutbound::Reject {
+                reason: ChatReason::NotEligible,
+            });
+            return;
+        };
+        let room_id = binding.room;
+        let player = binding.player.clone();
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            let _ = sink.send_chat(ChatOutbound::Reject {
+                reason: ChatReason::NotEligible,
+            });
+            return;
+        };
+        let seat = room
+            .state
+            .players
+            .iter()
+            .find(|entry| entry.player_id == player && !entry.bot)
+            .map(|entry| entry.seat);
+        let Some(role) = seat.and_then(Role::of) else {
+            // AI 座位、观战与非法座位一律不在协作流范围内。
+            self.rooms.insert(room_id, room);
+            let _ = sink.send_chat(ChatOutbound::Reject {
+                reason: ChatReason::NotEligible,
+            });
+            return;
+        };
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = &mut room;
+            let mut write = chat_writer(state, sinks);
+            chat.submit(state, role, input, Instant::now(), &mut write)
+        };
+        self.settle_chat(room_id, &mut room, step);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// 等待对端同意的期限到达。
+    fn chat_deadline(&mut self, room_id: Uuid, token: u64) {
+        if let Some(handle) = self.chat_deadlines.remove(&(room_id, token)) {
+            handle.abort();
+        }
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = &mut room;
+            let mut write = chat_writer(state, sinks);
+            chat.expire_token(token, Instant::now(), &mut write)
+        };
+        self.settle_chat(room_id, &mut room, step);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// 战斗结束、重开或换绑后按权威状态收尾，不推进游戏版本。
+    fn reconcile_chat(&mut self, room_id: Uuid, room: &mut Room) {
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = room;
+            let mut write = chat_writer(state, sinks);
+            chat.reconcile(state, &mut write)
+        };
+        self.settle_chat(room_id, room, step);
+    }
+
+    /// 玩家离房或断线：作废申请、结束会话，再把剩下的通知发给队友。
+    fn leave_chat(&mut self, room_id: Uuid, room: &mut Room, player: &str) {
+        let role = room
+            .state
+            .players
+            .iter()
+            .find(|entry| entry.player_id == player && !entry.bot)
+            .and_then(|entry| Role::of(entry.seat));
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = room;
+            let mut write = chat_writer(state, sinks);
+            match role {
+                Some(role) => chat.leave(role, &mut write),
+                None => chat.abort(ChatReason::Ended, &mut write),
+            }
+        };
+        self.settle_chat(room_id, room, step);
+    }
+
+    /// 房间关闭或停服：尽力通知在绑两端后清空，不等待传输层排空。
+    fn abort_chat(&mut self, room_id: Uuid, room: &mut Room, reason: ChatReason) {
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = room;
+            let mut write = chat_writer(state, sinks);
+            chat.abort(reason, &mut write)
+        };
+        self.settle_chat(room_id, room, step);
+    }
+
+    /// 应用一次协作流事件的结果：撤销过期期限、更新独立计数并留下脱敏日志。
+    fn settle_chat(&mut self, room_id: Uuid, room: &mut Room, step: Step) {
+        let active = room.chat.pending_token();
+        self.chat_deadlines.retain(|(id, token), handle| {
+            if *id == room_id && Some(*token) != active {
+                handle.abort();
+                false
+            } else {
+                true
+            }
+        });
+        if let Some(token) = step.deadline
+            && !self.chat_deadlines.contains_key(&(room_id, token))
+        {
+            let tx = self.tx.clone();
+            let wait = self.config.chat.wait;
+            let handle = tokio::spawn(async move {
+                sleep(wait).await;
+                let _ = tx.send(Event::ChatDeadline { room_id, token }).await;
+            });
+            self.chat_deadlines.insert((room_id, token), handle);
+        }
+        if let Some(generation) = step.bound {
+            self.counters.chat_bindings.fetch_add(1, Ordering::Relaxed);
+            println!("event=chat_bound room_id={room_id} generation={generation}");
+        }
+        if step.records > 0 {
+            self.counters
+                .chat_frames
+                .fetch_add(step.records, Ordering::Relaxed);
+            println!(
+                "event=chat_forwarded room_id={room_id} records={}",
+                step.records
+            );
+        }
+        if let Some((generation, reason)) = step.closed {
+            self.counters.chat_closed.fetch_add(1, Ordering::Relaxed);
+            println!(
+                "event=chat_closed room_id={room_id} generation={generation} cause={}",
+                reason.as_str()
+            );
+        }
     }
 
     fn command(&mut self, sink: Arc<dyn Sink>, command: Command) {
@@ -437,11 +662,14 @@ impl Actor {
                             .players
                             .iter()
                             .any(|player| !player.bot && player.hp <= 0));
-                self.rooms.insert(room_id, room);
                 if generation_limit {
+                    self.rooms.insert(room_id, room);
                     self.close_room(room_id);
                     return;
                 }
+                // 战斗结束、重开或换绑后协作流一并收尾，但不改游戏版本与裁决计数。
+                self.reconcile_chat(room_id, &mut room);
+                self.rooms.insert(room_id, room);
                 if bot_due {
                     self.schedule_bot(room_id);
                 }
@@ -505,6 +733,7 @@ impl Actor {
                 self.config.scenario,
                 self.config.experiment_run_id,
                 self.config.command_budget,
+                self.config.chat,
             );
             created = true;
         } else {
@@ -636,6 +865,8 @@ impl Actor {
     /// 一个玩家离开后：无幸存者立即回收，否则中止并广播，最后按期限关闭。
     fn depart(&mut self, room_id: Uuid, mut room: Room, player: &str) {
         room.sinks.remove(player);
+        // 成员变更即结束本次协作，队友先收到 close 再收到游戏侧推送。
+        self.leave_chat(room_id, &mut room, player);
         if let Some(entry) = room.state.player_mut(player) {
             entry.connected = false;
         }
@@ -687,6 +918,8 @@ impl Actor {
         };
         room.state.phase = Phase::Closed;
         room.state.revision += 1;
+        // 先释放协作流，再给游戏流封口：聊天不阻塞 RoomClosed。
+        self.abort_chat(room_id, &mut room, ChatReason::Ended);
         for (player, sink) in &room.sinks {
             let snapshot = Box::new(room.snapshot(player));
             let _ = sink.send_and_finish(
@@ -737,6 +970,14 @@ impl Actor {
         if let Some(handle) = self.expiring.remove(&room_id) {
             handle.abort();
         }
+        self.chat_deadlines.retain(|(id, _), handle| {
+            if *id == room_id {
+                handle.abort();
+                false
+            } else {
+                true
+            }
+        });
     }
 
     fn schedule_bot(&mut self, room_id: Uuid) {
@@ -861,6 +1102,7 @@ impl Actor {
             self.config.scenario,
             self.config.experiment_run_id,
             self.config.command_budget,
+            self.config.chat,
         );
         let human = Uuid::new_v4().to_string();
         room.state
@@ -947,13 +1189,13 @@ impl Actor {
     }
 
     fn shutdown(&mut self) {
-        let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
+        let rooms = std::mem::take(&mut self.rooms);
+        let total = rooms.len();
         let mut closed = 0;
-        for room_id in rooms {
-            let Some(room) = self.rooms.get(&room_id) else {
-                continue;
-            };
+        for (room_id, mut room) in rooms {
             closed += room.sinks.len();
+            // 协作流先收尾，再逐个封口游戏流。
+            self.abort_chat(room_id, &mut room, ChatReason::Ended);
             for (player, sink) in &room.sinks {
                 let snapshot = Box::new(room.snapshot(player));
                 let _ = sink.send_and_finish(
@@ -965,8 +1207,6 @@ impl Actor {
                 );
             }
         }
-        let total = self.rooms.len();
-        self.rooms.clear();
         self.bindings.clear();
         for (_, handle) in self.bots.drain() {
             handle.abort();
@@ -974,8 +1214,30 @@ impl Actor {
         for (_, handle) in self.expiring.drain() {
             handle.abort();
         }
+        for (_, handle) in self.chat_deadlines.drain() {
+            handle.abort();
+        }
         self.refresh();
         println!("event=room_shutdown rooms={total} connections={closed}");
+    }
+}
+
+/// 把房间层决定的协作流动作写到对应座位的连接上。
+///
+/// 写出失败只让帧留在队列里（发送端只看到 `queued`），不阻塞游戏流；
+/// 未绑定连接由独立分支直接拒绝，不经过这里。
+fn chat_writer<'a>(
+    state: &'a GameState,
+    sinks: &'a HashMap<String, Arc<dyn Sink>>,
+) -> impl FnMut(ChatTarget, ChatOutbound) -> bool + 'a {
+    move |target, frame| {
+        let ChatTarget::Role(role) = target;
+        state
+            .players
+            .iter()
+            .find(|player| player.seat == role.seat())
+            .and_then(|player| sinks.get(&player.player_id))
+            .is_some_and(|sink| sink.send_chat(frame))
     }
 }
 
