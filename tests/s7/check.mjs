@@ -11,6 +11,32 @@ export function check(ok, label) {
   if (!ok) throw new Error('S7: ' + label);
 }
 
+// Common wall origin for these observations only. Either side of a pipe
+// may run before the writer resumes, including before Popen returns.
+export function checkStartup({ startup_ms: t, readiness: r, clockSkew }) {
+  check(t && !clockSkew, 'startup clock unavailable');
+  function ordered(...names) {
+    return names.every((name, i) => Number.isSafeInteger(t[name]) && t[name] >= 0 &&
+      (!i || t[name] >= t[names[i - 1]]));
+  }
+  // Date.now() in Node may lag precise FILETIME on Windows by one
+  // system tick. Keep the observed values, including small inversions.
+  function received(read, delivered) {
+    return ordered(delivered) && t[delivered] + 20 >= t[read];
+  }
+  check(ordered('popen_start', 'popen_return') && received('popen_return', 'pid_received') &&
+    ordered('popen_start', 'rust_before', 'rust_after') &&
+    ordered('popen_return', 'entry_read') && received('entry_read', 'entry_received') &&
+    ordered('rust_before', 'entry_read') &&
+    ordered('popen_return', 'stdout_read') && received('stdout_read', 'stdout_received') &&
+    ordered('rust_after', 'stdout_read'), 'startup clock order');
+  // Cross-check wall offsets against local monotonic durations. No new
+  // readiness deadline and no ordering between stdout and stderr delivery.
+  check(Math.abs(t.popen_return - t.popen_start - r.popen_ms) <= 20 &&
+    Math.abs(t.entry_read - t.popen_return - r.room_entry_ms) <= 20 &&
+    Math.abs(t.stdout_read - t.popen_return - r.first_line_ms) <= 20, 'startup clock mismatch');
+}
+
 // The suite is stored under the isolated control's alias. The child also
 // runs a separate 'ordinary' probe, which is never the default-port game.
 export function checkParallelLink({ alias, suite, candidate }, manifest, control) {

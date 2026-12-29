@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { readiness, limitMs } from '../server/experiments/readiness.mjs';
 import { supervisorReader } from '../server/experiments/supervisor.mjs';
+import { checkStartup } from './s7/check.mjs';
 import { expectStartupFailure, failureAlias } from './s7/startup-failure.mjs';
 
 test('no-stdout fixture timeout preserves the error and never borrows a prior alias', async () => {
@@ -210,4 +211,34 @@ test('partial bind diagnostics retain only the first port and known phase offset
   assert.deepEqual(stages, ['v4_bound', 'v6_bind_start']);
   assert.deepEqual(report, { readiness: { last: 'room_init' }, boundUdpPort: 43001,
     room_ms: { v4_bound: 10, v6_bind_start: 11 }, supervisorError: true });
+});
+
+test('late startup observations remain relative and cannot change the timeout or grant a permit', () => {
+  const readiness = { last: 'room_spawned', outcome: 'timeout', elapsed_ms: 8005 };
+  const report = { readiness: { ...readiness } };
+  const seen = [];
+  const read = supervisorReader(report, () => {}, assert.fail, assert.fail, key => seen.push(key));
+  for (const line of ['supervisor=clock popen_return 61', 'supervisor=clock entry_read 10589',
+    'room_phase=entered 0', 'supervisor=clock rust_before 10587', 'supervisor=clock rust_after 10588',
+    'supervisor=clock stdout_read 10591']) read(line);
+  assert.deepEqual(seen, ['entry_received']);
+  assert.equal(report.supervisorError, undefined);
+  for (const line of ['supervisor=clock rust_before 2', 'supervisor=clock absolute 12345',
+    'supervisor=clock popen_start 1799000000000', 'supervisor=clock pid_received 6',
+    'supervisor=clock stdout_read 123 private']) read(line);
+  assert.deepEqual(report, { readiness, room_ms: { entered: 0 }, supervisorError: true,
+    startup_ms: { popen_return: 61, entry_read: 10589, rust_before: 10587, rust_after: 10588, stdout_read: 10591 } });
+});
+
+test('clock check allows concurrent delivery but detects missing, reversed and skewed observations', () => {
+  const startup_ms = { popen_start: 40, rust_before: 44, popen_return: 45, pid_received: 49,
+    entry_read: 46, rust_after: 47, stdout_read: 50, stdout_received: 51, entry_received: 9000 };
+  const readiness = { popen_ms: 5, room_entry_ms: 1, first_line_ms: 5 };
+  checkStartup({ startup_ms, readiness });
+  checkStartup({ startup_ms: { ...startup_ms, entry_received: 45, stdout_received: 48 }, readiness });
+  for (const change of [{ entry_read: 43 }, { rust_after: undefined }, { entry_received: 20 },
+    { stdout_read: 99, stdout_received: 100 }]) {
+    assert.throws(() => checkStartup({ startup_ms: { ...startup_ms, ...change }, readiness }), /clock/);
+  }
+  assert.throws(() => checkStartup({ startup_ms, readiness, clockSkew: true }), /clock/);
 });

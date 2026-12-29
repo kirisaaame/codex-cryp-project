@@ -1,7 +1,7 @@
 """Send a real CTRL_C_EVENT only to a dedicated hidden sgl-room console."""
 import time
 
-entered = time.monotonic_ns()
+entered = time.perf_counter_ns()
 import os
 import sys
 
@@ -27,6 +27,30 @@ def diagnostic(line):
     # The phase reader, interrupt watcher and stdout relay share one pipe.
     with diagnostic_lock:
         print(line, file=sys.stderr, flush=True)
+
+
+# Same-host offsets from Node's spawn request. Older Windows Python builds
+# use a coarse system clock for time.time_ns(). Use the precise FILETIME
+# variant there. Keep all deadlines and existing durations monotonic.
+stamp = os.environ.get("SGL_SPAWN_MS", "") if isolated else ""
+origin = int(stamp) if re.fullmatch(r"[0-9]{13}", stamp) else None
+
+
+def offset():
+    if not origin:
+        return None
+    if windows:
+        ticks = ctypes.c_ulonglong()
+        kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(ticks))
+        now = ticks.value // 10000 - 11644473600000
+    else:
+        now = time.time_ns() // 1000000
+    return now - origin
+
+
+def point(name, value):
+    if value is not None:
+        diagnostic(f"supervisor=clock {name} {value}")
 
 
 class InterruptFailure(RuntimeError):
@@ -65,26 +89,38 @@ binary = "target/debug/sgl-room" + (".exe" if windows else "")
 if isolated:
     # One byte authorizes Popen. If Node timed out or disappeared during
     # interpreter startup, EOF must not create a room just to kill it.
-    prepared = time.monotonic_ns()
+    prepared = time.perf_counter_ns()
     diagnostic(f"supervisor=prepared {(prepared - entered) // 1000000}")
     if os.read(sys.stdin.fileno(), 1) != b"1":
         diagnostic("supervisor=spawn_skipped")
         sys.exit(1)
-    diagnostic(f"supervisor=permit_ms {(time.monotonic_ns() - prepared) // 1000000}")
+    diagnostic(f"supervisor=permit_ms {(time.perf_counter_ns() - prepared) // 1000000}")
     signal_ready = threading.Event()
-started = time.monotonic_ns()
+creating = offset()
+started = time.perf_counter_ns()
 with subprocess.Popen(
     [os.path.abspath(binary), *sys.argv[1:]], **options,
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
     stderr=subprocess.PIPE if isolated else subprocess.DEVNULL,
 ) as room:
-    spawned = time.monotonic_ns()
+    spawned = time.perf_counter_ns()
+    returned = offset()
     timing = isolated
     if timing:
+        point("popen_start", creating)
+        point("popen_return", returned)
         diagnostic(f"supervisor=popen_ms {(spawned - started) // 1000000}")
 
         def phases():
             for record in room.stderr:
+                observed = time.perf_counter_ns()
+                if record.startswith(b"room_phase=entered "):
+                    entry_read = offset()
+                write = re.fullmatch(rb"room_entry_write=(\d{1,9}) (\d{1,9})\r?\n", record)
+                if write:
+                    point("rust_before", int(write[1]))
+                    point("rust_after", int(write[2]))
+                    continue
                 port = re.fullmatch(rb"room_udp_port=([1-9][0-9]{0,4})\r?\n", record)
                 if port and int(port[1]) <= 65535:
                     diagnostic(record.rstrip().decode("ascii"))
@@ -97,10 +133,9 @@ with subprocess.Popen(
                     rb"bound|startup_stopping|interrupted|signal_closed) [0-9]{1,9}\r?\n", record)
                 if not phase:
                     continue
-                # Local offsets from Popen return include pipe delivery and
-                # reader scheduling. Never subtract a Rust or Node timestamp.
-                elapsed = (time.monotonic_ns() - spawned) // 1000000
+                elapsed = (observed - spawned) // 1000000
                 if phase[1] == b"entered":
+                    point("entry_read", entry_read)
                     diagnostic(f"supervisor=room_entry_ms {elapsed}")
                 if phase[1] == b"signal_ready":
                     diagnostic(f"supervisor=signal_ms {elapsed}")
@@ -147,7 +182,9 @@ with subprocess.Popen(
     threading.Thread(target=watch, daemon=True).start()
     for line in room.stdout:
         if timing:
-            diagnostic(f"supervisor=first_line_ms {(time.monotonic_ns() - spawned) // 1000000}")
+            first = time.perf_counter_ns()
+            point("stdout_read", offset())
+            diagnostic(f"supervisor=first_line_ms {(first - spawned) // 1000000}")
             timing = False
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()

@@ -7,7 +7,7 @@ import { mock } from 'node:test';
 import { createLauncher, diagnostic } from '../../server/experiments/launcher.mjs';
 import { expectStartupFailure, failureAlias } from './startup-failure.mjs';
 import { limitMs } from '../../server/experiments/readiness.mjs';
-import { check, released, safe } from './check.mjs';
+import { check, checkStartup, released, safe } from './check.mjs';
 
 const block = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, limitMs + 100);
 // Hold up spawn's return, as can happen under load. The real supervisor
@@ -86,14 +86,17 @@ try {
   await assert.rejects(owner.start('cert_untrusted'), { code: 'ROOM_READY_TIMEOUT' });
   const life = JSON.parse(await readFile('artifacts/b17/' + alias + '/lifecycle.json', 'utf8'));
   const { readiness, timeline } = life;
+  checkStartup(life);
   check(life.room_exit === 0 && life.room_ms?.signal_ready <= life.room_ms?.bind_start &&
     life.room_ms.bound >= life.room_ms.bind_start && life.room_ms.interrupted >= life.room_ms.bound,
     'room signal and bind phases');
   check(readiness.outcome === 'timeout' && readiness.elapsed_ms >= limitMs &&
     timeline.filter(t => t.stage === 'ready_timeout').length === 1 &&
     !timeline.some(t => t.stage === 'published') && !life.published && !life.expected &&
-    life.stopped && !life.forced && life.exit === 0 && udpPort, 'timeout classification or cleanup');
+    life.stopped && !life.forced && life.exit === 0 && udpPort && life.elapsed_ms <= 3000 &&
+    life.boundUdpPort === udpPort && !life.supervisorError, 'timeout classification or cleanup');
   await released({ tcpPort: life.tcpPort, udpPort });
-  console.log(safe({ alias, injected: 'blocked_reader', readiness, room_ms: life.room_ms, published: life.published,
+  console.log(safe({ alias, injected: 'blocked_reader', readiness, startup_ms: life.startup_ms,
+    room_ms: life.room_ms, published: life.published,
     released: true, certificate: 'undetermined' }));
 } finally { await owner.stop(); }

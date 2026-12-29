@@ -8,7 +8,7 @@ const phases = new Set([
 
 // Record late observations for diagnosis without granting a second launch.
 // Node offsets include pipe delivery. Python and Rust durations are local.
-export function supervisorReader(report, mark, elapsed, permit) {
+export function supervisorReader(report, mark, elapsed, permit, received = () => {}) {
   const timing = report.readiness;
   return line => {
     if (line === 'supervisor=entered' && timing.supervisor_entry_ms === undefined) {
@@ -31,8 +31,18 @@ export function supervisorReader(report, mark, elapsed, permit) {
       report.boundUdpPort = Number(socket[1]);
       return;
     }
+    // Only fixed names and bounded relative offsets. Late diagnostics cannot
+    // advance readiness or grant another permit.
+    const point = /^supervisor=clock (popen_start|popen_return|rust_before|rust_after|entry_read|stdout_read) (\d{1,9})$/.exec(line);
+    if (point) {
+      report.startup_ms ??= {};
+      if (report.startup_ms[point[1]] === undefined) report.startup_ms[point[1]] = Number(point[2]);
+      else report.supervisorError = true;
+      return;
+    }
     const phase = /^room_phase=([a-z0-9_]+) (\d{1,9})$/.exec(line);
     if (phase && phases.has(phase[1]) && report.room_ms?.[phase[1]] === undefined) {
+      if (phase[1] === 'entered') received('entry_received');
       report.room_ms ??= {};
       report.room_ms[phase[1]] = Number(phase[2]);
       mark(phase[1] === 'entered' ? 'room_entered' : phase[1]);

@@ -100,8 +100,17 @@ async function execute(config, signal, publish, seen, observe) {
     delete env.SSLKEYLOGFILE;
     signal.throwIfAborted();
     mark('spawn');
+    // Same-host wall origin for diagnostics only. Never persist the origin.
+    const origin = Date.now();
+    env.SGL_SPAWN_MS = String(origin);
     ready = readiness(mark);
     report.readiness = ready.report;
+    const offsets = report.startup_ms = {};
+    function received(key) {
+      if (offsets[key] !== undefined) return;
+      offsets[key] = Date.now() - origin;
+      if (Math.abs(offsets[key] - ready.elapsed()) > 20) report.clockSkew = true;
+    }
     // The supervisor uses only the standard library. Don't load site hooks
     // or user-installed packages in the startup path.
     child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-S', '-u', helper, ...args],
@@ -112,7 +121,7 @@ async function execute(config, signal, publish, seen, observe) {
       if (signal.aborted || ready.expired() || !child.stdin.writable) return;
       ready.progress('supervisor_ready');
       if (!ready.report.outcome) child.stdin.write('1');
-    }));
+    }, received));
     exit = new Promise(resolve => child.once('close', (code, sig) => {
       mark(sig ? 'supervisor_signal' : 'supervisor_exit');
       resolve(code);
@@ -122,6 +131,8 @@ async function execute(config, signal, publish, seen, observe) {
     child.stdin.on('error', error => { mark('stdin_error'); ready.fail(error); });
     let fault;
     createInterface({ input: child.stdout }).on('line', line => {
+      if (line.startsWith('room_pid=')) received('pid_received');
+      else if (line.startsWith('event=') && line !== 'event=forced') received('stdout_received');
       if (line === 'event=stopped') { report.stopped = true; mark('stopped'); }
       if (line === 'event=forced') { report.forced = true; mark('forced'); }
       try {

@@ -24,7 +24,22 @@ fn main() -> Result<()> {
             eprintln!("room_phase={name} {}", start.elapsed().as_millis());
         }
     };
-    phase("entered");
+    // Bracket the first stderr write. The supervisor may already have read
+    // the line before this thread resumes. Never use wall time for deadlines.
+    if isolated {
+        let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let before = clock();
+        phase("entered");
+        let after = clock();
+        if let Ok(origin) = std::env::var("SGL_SPAWN_MS")
+            && let Ok(origin) = origin.parse::<u128>()
+            && let (Ok(before), Ok(after)) = (before, after)
+            && let Some(before) = before.as_millis().checked_sub(origin)
+            && let Some(after) = after.as_millis().checked_sub(origin)
+        {
+            eprintln!("room_entry_write={before} {after}");
+        }
+    }
     // On Windows the console listener can subscribe synchronously. A PID
     // cancellation can then be queued while Tokio and the fixture load.
     #[cfg(windows)]

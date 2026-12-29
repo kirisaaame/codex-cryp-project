@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createLauncher } from '../../server/experiments/launcher.mjs';
 import { roomShutdown } from '../room-shutdown.mjs';
-import { check, released, safe } from './check.mjs';
+import { check, checkStartup, released, safe } from './check.mjs';
 
 const runs = new Map();
 const cancel = new AbortController();
@@ -45,6 +45,7 @@ async function cancelOnPid(scenario) {
       life.elapsed_ms <= 3000 && stages.includes('startup_cancelled') && stages.includes('sent_interrupt') &&
       !stages.some(s => ['published', 'stop_timeout', 'signal_unconfirmed'].includes(s)), 'PID cancellation');
     if (process.platform === 'win32') {
+      checkStartup(life);
       const socket = lines.find(line => line.startsWith('event=isolation '));
       if (socket) check(life.boundUdpPort === Number(/ udp_port=(\d+) /.exec(socket)?.[1]), 'PID socket');
       check(Boolean(life.boundUdpPort) === stages.includes('v4_bound'), 'partial bind evidence');
@@ -68,6 +69,7 @@ async function verify(run) {
   activeAlias = run.alias;
   const result = await run.closed;
   const timing = result.readiness;
+  checkStartup(result);
   check(timing.outcome === 'ready' && timing.last === 'ready' && timing.elapsed_ms <= timing.limit_ms &&
     ['spawn_ms', 'supervisor_entry_ms', 'supervisor_ms', 'init_ms', 'permit_ms', 'popen_ms',
       'room_entry_ms', 'signal_ms', 'first_line_ms']
@@ -118,6 +120,7 @@ async function switches() {
   roomShutdown(runs.get(cancelled.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
   await released(cancelled);
   return { cold: summary[0].alias, switched: summary.length - 1, cancelled: cancelled.alias,
+    sequence: summary.map(s => s.alias),
     max_ready_ms: Math.max(...summary.map(s => s.elapsed_ms)), max_stop_ms: Math.max(...summary.map(s => s.stop_ms)),
     max_supervisor_ms: Math.max(...summary.map(s => s.supervisor_ms)),
     max_popen_ms: Math.max(...summary.map(s => s.popen_ms)),
@@ -133,4 +136,20 @@ try {
 } catch (e) {
   console.error('Switch failed', e.message.match(/B17-[0-9a-f]{20}/)?.[0] ?? activeAlias ?? 'unknown', e.name);
   process.exitCode = 1;
+  // A timeout before the PID must not reuse the previous switch's alias.
+  // The launcher has already joined this child. Check even a partial bind.
+  if (e.code === 'ROOM_READY_TIMEOUT' && /^B17-[0-9a-f]{20}$/.test(e.alias)) {
+    const life = await lifecycle(e.alias);
+    check(life.alias === e.alias && life.readiness.outcome === 'timeout', 'timeout alias');
+    let rebound = false;
+    try {
+      await released(life);
+      rebound = true;
+    } finally {
+      console.error(safe({ alias: e.alias, naturalTimeout: true, readiness: life.readiness,
+        startup_ms: life.startup_ms, clockSkew: life.clockSkew, timeline: life.timeline,
+        room_ms: life.room_ms, exit: life.exit, room_exit: life.room_exit, forced: life.forced,
+        stop_ms: life.elapsed_ms, published: life.published, udpObserved: !!life.boundUdpPort, rebound }));
+    }
+  }
 } finally { await owner.stop(); }
