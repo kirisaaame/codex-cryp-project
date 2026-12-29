@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
 // Counts include the two confirmation records once both users have verified.
 const records = new Map(Object.entries({
-  default: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14,
+  default: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
 }));
 if (!checkout || !records.has(mode) || rest.length) {
   throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
@@ -45,7 +45,7 @@ async function send(sender, peer, text) {
   await expect(messages.last().locator('p')).toHaveText(text);
 }
 
-async function checkExport(host, both, views, code) {
+async function checkExport(host, both, views, code, afterClose = false) {
   stage = 'export';
   const [file] = await Promise.all([host.waitForEvent('download'), click(host, 'export-events')]);
   let data;
@@ -61,8 +61,14 @@ async function checkExport(host, both, views, code) {
     .filter(v => typeof v === 'string' && v.length > 0);
   const chat = JSON.stringify(data.chat_events ?? []);
   const body = JSON.stringify(data);
-  result.chatEvents = Array.isArray(data.chat_events) ? data.chat_events.length : 0;
-  check(result.chatEvents > 0, 'missing-chat-events');
+  const events = Array.isArray(data.chat_events) ? data.chat_events.length : 0;
+  if (afterClose) {
+    result.afterCloseEvents = events;
+    result.afterCloseRoomId = data.room_id === views[0].room_id;
+  } else {
+    result.chatEvents = events;
+    check(events > 0, 'missing-chat-events');
+  }
   check(data.room_id !== views[0].room_id, 'export-room-id');
   check(!ids.some(id => body.includes(JSON.stringify(id))), 'export-identifiers');
   check(!ids.some(id => chat.includes(JSON.stringify(id))), 'chat-identifiers');
@@ -236,6 +242,12 @@ async function exercise(browser) {
     const warning = host.locator('#chat-error');
     await sleep(250);
     check(await warning.isVisible() && (await warning.textContent()).includes('未发送'), 'limit-notice');
+    await sleep(1100);
+    check(await host.inputValue('#chat-text') === '连续发送5', 'lost-draft');
+    check(await warning.isVisible() && (await warning.textContent()).includes('未发送'), 'notice-cleared');
+    await expect(guest.locator('.chat-message')).toHaveCount(5);
+    await host.fill('#chat-text', '改写草稿');
+    check(!(await warning.textContent()).includes('未发送'), 'notice-after-edit');
   } else {
     stage = 'messages';
     let before;
@@ -269,6 +281,12 @@ async function exercise(browser) {
   await click(host, 'chat-close');
   await locked();
   assert.equal((await snapshot(guest)).revision, 6);
+  // An empty chat history does not turn the current /game-chat transport into /game.
+  if (mode === 'closed') {
+    await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
+    assert.equal((await snapshot(host)).room_id, views[0].room_id);
+    await checkExport(host, both, views, a, true);
+  }
 }
 
 // Check two same-name pairs via visible messages, without intercepting their streams.

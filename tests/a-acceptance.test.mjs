@@ -204,6 +204,19 @@ test('S7 probe reports the launcher alias even before the first room line, witho
   assert.equal(shutdownFailure({ message: timeout.message }), 'probe error');
 });
 
+test('S7 AI probe keeps only a fixed observation stage and a local alias after launch', () => {
+  const alias = 'B17-0123456789abcdef0123';
+  const error = new Error('private material from page or process');
+  for (const stage of ['browser', 'launch', 'observe', 'navigate', 'join', 'end-turn', 'stop',
+    'callback', 'read-events', 'teardown']) {
+    assert.equal(shutdownFailure(error, { stage, alias }), 'probe error stage=' + stage + ' ' + alias);
+  }
+  assert.equal(shutdownFailure(error, { stage: 'stop', alias: alias + '/raw' }), 'probe error stage=stop');
+  assert.equal(shutdownFailure(error, { stage: 'private', alias }), 'probe error');
+  assert.equal(shutdownFailure(new Error('隔离启动或运行失败 ' + alias), { stage: 'launch' }),
+    'ROOM_FAILED ' + alias);
+});
+
 function chatRound() {
   const peers = [0, 1, 2, 3].map(i => (i < 2 ? [1, 2] : [1]).map(generation => {
     const row = { generation, relay: [], received: [], terminated: 1 };
