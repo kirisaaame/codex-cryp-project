@@ -1,0 +1,362 @@
+// Run against a prepared D checkout. Never log Playwright errors, raw events or page data.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
+// Counts include the two confirmation records once both users have verified.
+const records = new Map(Object.entries({
+  default: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14,
+}));
+if (!checkout || !records.has(mode) || rest.length) {
+  throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
+}
+process.chdir(resolve(checkout));
+const local = path => import(pathToFileURL(resolve(path)));
+const { expect } = createRequire(resolve('package.json'))('@playwright/test');
+const { startRoom } = await local('tests/s6/room-process.mjs');
+const { withFirefox } = await local('prototypes/quic-echo/firefox.mjs');
+const { serveStatic } = await local('server/static.mjs');
+const { playOne } = await local('tests/e2e/actions.mjs');
+
+const result = { mode, errors: 0, failures: [] };
+let stage = 'setup', room, stop;
+const check = (ok, name) => { if (!ok) result.failures.push(name); };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const snapshot = page => page.evaluate(async () => (await import('/game/view.mjs')).state.snapshot);
+const click = (page, id) => page.locator('#' + id).click();
+const fingerprint = async page => (await page.locator('#chat-fingerprint').textContent())
+  .replace(/[\s:]/g, '').toLowerCase();
+const timeline = page => page.locator('#chat-trace-nodes button').evaluateAll(
+  buttons => buttons.map(button => button.dataset.state));
+const paused = async page => await page.locator('#pause-animation').getAttribute('aria-label') === '继续动画';
+
+const incoming = page => page.locator('.chat-message').filter({
+  has: page.locator('.chat-message-meta', { hasText: '队友' }),
+});
+
+async function send(sender, peer, text) {
+  const messages = incoming(peer);
+  const prior = await messages.count();
+  await sender.fill('#chat-text', text);
+  await click(sender, 'chat-send');
+  await expect(messages).toHaveCount(prior + 1);
+  await expect(messages.last().locator('p')).toHaveText(text);
+}
+
+async function checkExport(host, both, views, code) {
+  stage = 'export';
+  const [file] = await Promise.all([host.waitForEvent('download'), click(host, 'export-events')]);
+  let data;
+  try {
+    const chunks = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } finally {
+    await file.delete();
+  }
+  const sensitive = ['中文合成测试', '双端联调', '队友收到', '联调标签', 'a'.repeat(512), code];
+  const ids = [views[0].room_id, views[0].battle_id, ...views.map(v => v.viewer_player_id)]
+    .filter(v => typeof v === 'string' && v.length > 0);
+  const chat = JSON.stringify(data.chat_events ?? []);
+  const body = JSON.stringify(data);
+  result.chatEvents = Array.isArray(data.chat_events) ? data.chat_events.length : 0;
+  check(result.chatEvents > 0, 'missing-chat-events');
+  check(data.room_id !== views[0].room_id, 'export-room-id');
+  check(!ids.some(id => body.includes(JSON.stringify(id))), 'export-identifiers');
+  check(!ids.some(id => chat.includes(JSON.stringify(id))), 'chat-identifiers');
+  const normalized = body.replace(/[\s:]/g, '').toLowerCase();
+  check(!sensitive.some(text => body.includes(text)) && !normalized.includes(code), 'export-content');
+  const stored = await both(page => page.evaluate(strings => [localStorage, sessionStorage].some(area => {
+    const serialized = JSON.stringify(area);
+    return strings.some(text => serialized.includes(text)) ||
+      serialized.replace(/[\s:]/g, '').toLowerCase().includes(strings.at(-1));
+  }), sensitive));
+  check(!stored.some(Boolean), 'web-storage');
+}
+
+async function keyboard(host, guest) {
+  stage = 'bytes';
+  await sleep(1200);
+  for (const text of ['', '   ', 'a'.repeat(513)]) {
+    await host.fill('#chat-text', text);
+    await expect(host.locator('#chat-send')).toBeDisabled();
+  }
+  for (const text of ['x', 'a'.repeat(512), '<b>联调标签</b>']) await send(host, guest, text);
+  await expect(guest.locator('#chat-messages b')).toHaveCount(0);
+  stage = 'composition';
+  await guest.setViewportSize({ width: 960, height: 640 });
+  await click(guest, 'chat-collapse');
+  await expect(guest.locator('#chat-body')).toBeHidden();
+  await click(guest, 'chat-collapse');
+  const messages = incoming(host);
+  const old = await messages.count();
+  await guest.fill('#chat-text', '中文合成测试');
+  await guest.dispatchEvent('#chat-text', 'compositionstart');
+  await guest.press('#chat-text', 'Enter');
+  await sleep(120);
+  assert.equal(await messages.count(), old);
+  await guest.dispatchEvent('#chat-text', 'compositionend');
+  await guest.fill('#chat-text', '中文合成测试');
+  await guest.press('#chat-text', 'Enter');
+  await expect(messages).toHaveCount(old + 1);
+  await expect(messages.last().locator('p')).toHaveText('中文合成测试');
+}
+
+async function replay(host) {
+  stage = 'replay';
+  const count = await host.locator('.chat-message').count();
+  const before = await timeline(host);
+  await host.selectOption('#animation-speed', '4');
+  // Observe only state transitions during playback, never collect event contents.
+  await host.evaluate(() => {
+    const list = document.querySelector('#chat-trace-nodes');
+    const states = () => [...list.querySelectorAll('button')].map(b => b.dataset.state).join(',');
+    const initial = states();
+    let changed = false;
+    const observer = new MutationObserver(() => { changed ||= states() !== initial; });
+    observer.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
+    window.finishChatProbe = () => { observer.disconnect(); return changed; };
+  });
+  await click(host, 'replay-animation');
+  await sleep(2200);
+  const changed = await host.evaluate(() => window.finishChatProbe());
+  check(before.length === 9 && changed, 'chat-replay-not-observed');
+  assert.equal(await host.locator('.chat-message').count(), count);
+}
+
+async function exercise(browser) {
+  const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  const [host, guest] = pages;
+  const both = fn => Promise.all(pages.map(fn));
+  const locked = () => both(p => expect(p.locator('#chat-text')).toBeDisabled());
+  const noise = pages.map(() => new Set());
+  for (const [i, page] of pages.entries()) {
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', () => result.errors++);
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (path.startsWith('/noise/') && response.ok()) noise[i].add(path);
+    });
+  }
+  stage = 'join';
+  await both(p => p.goto('https://localhost:3000'));
+  for (const page of pages) {
+    await click(page, 'room-button');
+    await expect(page.locator('#chat-entry-input')).toBeVisible();
+    assert.equal(await page.isChecked('#chat-entry-input'), false);
+    if (mode !== 'default') await page.check('#chat-entry-input');
+    if (page === guest) {
+      await page.locator('#room-form input[value=join]').check();
+      await page.fill('#room-id-input', (await snapshot(host)).room_id);
+    }
+    await page.fill('#player-name', '联调');
+    await page.click('#room-form button[type=submit]');
+    await expect(page.locator('#phase-pill')).toHaveText('等待准备');
+  }
+  stage = 'battle';
+  for (const page of pages) await click(page, 'ready-player');
+  await click(host, 'start-battle');
+  await both(p => expect(p.locator('#phase-pill')).toHaveText('玩家行动'));
+  const views = await both(snapshot);
+  assert.equal(views[0].room_id, views[1].room_id);
+  assert.equal(views[0].revision, 5);
+  const play = async () => {
+    stage = 'authority';
+    assert.deepEqual(await both(snapshot), views);
+    assert.ok(await playOne(host));
+    await both(p => expect.poll(async () => (await snapshot(p)).revision).toBe(6));
+    result.played = true;
+  };
+  if (mode === 'default') {
+    await play();
+    assert.ok(noise.every(files => files.size === 0));
+    return;
+  }
+  const pair = async () => {
+    stage = 'consent';
+    await click(host, 'chat-open');
+    await locked();
+    await expect(host.locator('#chat-status')).toHaveText('等待队友同意');
+    if (mode === 'timeout' || mode === 'cancel') {
+      if (mode === 'cancel') await click(host, 'chat-cancel');
+      else await sleep(32000);
+      await expect(host.locator('#chat-open')).toBeVisible();
+      await locked();
+      await play();
+      return;
+    }
+    stage = 'pair';
+    await click(guest, 'chat-open');
+    await both(p => expect(p.locator('#chat-verify')).toBeEnabled({ timeout: 16500 }));
+    assert.ok(noise.every(files => files.has('/noise/worker.mjs') && files.has('/noise/chat_noise_bg.wasm')));
+    const [a, b] = await both(fingerprint);
+    assert.ok(a === b && /^[0-9a-f]{64}$/.test(a));
+    const verify = async (page, code) => {
+      await page.fill('#chat-fingerprint-input', code);
+      await click(page, 'chat-verify');
+    };
+    stage = 'verify';
+    if (mode === 'mismatch') {
+      await verify(host, (a[0] === '0' ? '1' : '0') + a.slice(1));
+      await sleep(750);
+      await locked();
+      await play();
+      return;
+    }
+    await verify(host, b);
+    await sleep(240);
+    await locked();
+    await verify(guest, a);
+    await both(p => expect(p.locator('#chat-text')).toBeEnabled());
+    return a;
+  };
+  const a = await pair();
+  if (!a) return;
+  if (mode === 'rooms') return { host, guest, pages, both, locked, views, pair, code: a };
+  if (mode === 'burst') {
+    stage = 'burst';
+    await sleep(1100);
+    const elapsed = await host.evaluate(() => {
+      const start = performance.now(), input = document.querySelector('#chat-text');
+      for (let i = 0; i < 6; i++) {
+        input.value = '连续发送' + i;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#chat-send').click();
+      }
+      return performance.now() - start;
+    });
+    assert.ok(elapsed < 1000);
+    await expect(guest.locator('.chat-message')).toHaveCount(5);
+    // The node and the composer's "not sent" warning are separate user-visible results.
+    const block = host.locator('#chat-trace-nodes [data-chat-node="block"]');
+    await expect(block).toContainText('超限');
+    result.limited = true;
+    const warning = host.locator('#chat-error');
+    await sleep(250);
+    check(await warning.isVisible() && (await warning.textContent()).includes('未发送'), 'limit-notice');
+  } else {
+    stage = 'messages';
+    let before;
+    if (mode === 'extended') {
+      await click(guest, 'pause-animation');
+      assert.ok(await paused(guest));
+      before = await timeline(guest);
+    }
+    await send(host, guest, '双端联调');
+    await send(guest, host, '队友收到');
+    if (mode === 'extended') {
+      const after = await timeline(guest);
+      result.passedNodes = [before, after].map(states => states.filter(s => s === 'passed').length);
+      check(await paused(guest) && before.length === 9 && before.join() === after.join(), 'chat-pause');
+      if (await paused(guest)) await click(guest, 'pause-animation');
+    }
+    stage = 'markers';
+    await click(host, 'chat-mark-focus');
+    await expect(guest.locator('#chat-messages')).toContainText('集火');
+    await click(guest, 'chat-mark-heal');
+    await expect(host.locator('#chat-messages')).toContainText('治疗');
+    if (mode === 'extended') {
+      await keyboard(host, guest);
+      await checkExport(host, both, views, a);
+      await replay(host);
+    }
+  }
+  await play();
+  stage = 'close';
+  await both(p => expect(p.locator('#chat-trace-mount .chat-flow-node')).toHaveCount(9));
+  await click(host, 'chat-close');
+  await locked();
+  assert.equal((await snapshot(guest)).revision, 6);
+}
+
+// Check two same-name pairs via visible messages, without intercepting their streams.
+async function rooms(browser) {
+  const left = await exercise(browser);
+  const right = await exercise(browser);
+  stage = 'two-rooms';
+  assert.notEqual(left.views[0].room_id, right.views[0].room_id);
+  assert.notEqual(left.code, right.code);
+  const exchange = async ({ host, guest }, tag) => {
+    await send(host, guest, tag + '甲');
+    await send(guest, host, tag + '乙');
+  };
+  const close = async group => {
+    await click(group.host, 'chat-close');
+    await group.locked();
+    await group.both(p => expect(p.locator('.chat-message')).toHaveCount(0));
+  };
+  const checkMessages = async (group, count, other) => {
+    await group.both(p => expect(incoming(p)).toHaveCount(count));
+    await group.both(p => expect(p.locator('#chat-messages')).not.toContainText(other));
+  };
+  await Promise.all([exchange(left, '左一'), exchange(right, '右一')]);
+  await checkMessages(left, 1, '右');
+  await checkMessages(right, 1, '左');
+  stage = 'one-room-closed';
+  await close(left);
+  await exchange(right, '右二');
+  await checkMessages(left, 0, '右');
+  stage = 'reopen';
+  const fresh = await left.pair();
+  assert.ok(fresh && fresh !== left.code && fresh !== right.code);
+  await exchange(left, '左二');
+  await checkMessages(left, 1, '右');
+  await checkMessages(right, 2, '左');
+  for (const group of [right, left]) {
+    assert.deepEqual(await group.both(snapshot), group.views);
+    await close(group);
+  }
+  stage = 'leave-rooms';
+  for (const page of [...left.pages, ...right.pages]) {
+    await click(page, 'leave-game');
+    await click(page, 'confirm-leave');
+    await expect(page.locator('#notice-text')).toContainText('已离开');
+  }
+  result.rooms = 2;
+}
+
+function counters(lines) {
+  const expected = records.get(mode);
+  for (const key of ['forwarded', 'written']) {
+    const pattern = new RegExp('^event=chat_' + key + ' records=([0-9]+)$');
+    result[key] = lines.reduce((n, line) => n + Number(pattern.exec(line)?.[1] ?? 0), 0);
+    check(result[key] === expected, key);
+  }
+  if (mode === 'rooms') {
+    const generations = key => lines.filter(line => line.startsWith('event=chat_' + key + ' '))
+      .map(line => Number(/generation=([0-9]+)/.exec(line)?.[1]));
+    check(generations('bound').join() === '1,1,2', 'bound-generations');
+    check(generations('closed').join() === '1,1,2', 'closed-generations');
+    result.cleaned = lines.filter(line => line.startsWith('event=room_cleaned ')).length;
+    check(result.cleaned === 2, 'room-cleanup');
+    check(lines.includes('event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0'),
+      'room-shutdown');
+    return;
+  }
+  const bound = expected > 0 || mode === 'mismatch';
+  check(lines.filter(line => line.startsWith('event=chat_bound ')).length === Number(bound), 'bindings');
+  if (bound) {
+    const cause = expected > 0 ? 'ENDED' : 'AUTH_FAILED';
+    check(lines.includes('event=chat_closed generation=1 cause=' + cause), 'close-cause');
+  }
+}
+
+try {
+  stop = await serveStatic();
+  room = await startRoom(process.cwd());
+  await withFirefox(mode === 'rooms' ? rooms : exercise);
+} catch {
+  result.failures.push(stage);
+} finally {
+  if (room) {
+    try { counters((await room.stop()).lines); } catch { result.failures.push('shutdown'); }
+  }
+  if (stop) {
+    try { await stop(); } catch { result.failures.push('static-stop'); }
+  }
+  check(result.errors === 0, 'page-errors');
+  console.log(JSON.stringify(result));
+  if (result.failures.length) process.exitCode = 1;
+}
