@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rules, secondary } from './a-acceptance/cases.mjs';
 import { template, check } from './a-acceptance/check.mjs';
-import { assessAiStop } from './a-acceptance/ai-shutdown.mjs';
+import { assessAiStop, assessEmptyStop } from './a-acceptance/ai-shutdown.mjs';
 import { project } from './a-acceptance/trace.mjs';
 
 const commit = 'a'.repeat(40);
@@ -176,4 +176,17 @@ test('S7 AI shutdown checks UDP and one RoomClosed before FIN and callback indep
   const result = assessAiStop([stop, reclaimed, empty, reclaimed, udp], closed);
   assert.deepEqual(result, { ok: false, counts: true, udp: true, notified: true,
     shutdownLines: 2, reclaimedLines: 2 });
+});
+
+test('S7 empty process stops once without a client or an AI room', () => {
+  const init = 'event=room_init rooms=0';
+  const lines = [init, empty, reclaimed];
+  assert.deepEqual(assessEmptyStop(lines), {
+    ok: true, counts: true, idle: true, shutdownLines: 1, reclaimedLines: 1,
+  });
+  for (const invalid of [[empty, reclaimed], [init, stop, reclaimed], [init, reclaimed, empty],
+    [init, empty], [...lines, empty, reclaimed], [init, 'session=1 event=incoming', empty, reclaimed],
+    [init, 'event=room_enqueued', empty, reclaimed], [init, empty, reclaimed.replace('rooms=0', 'rooms=1')]]) {
+    assert.equal(assessEmptyStop(invalid).ok, false);
+  }
 });
