@@ -1,6 +1,7 @@
 mod chat;
 pub mod frame;
 mod isolation;
+pub mod lan;
 mod server;
 mod session;
 pub use chat::ChatWrite;

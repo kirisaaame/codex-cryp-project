@@ -4,7 +4,41 @@ import { endpoint } from './endpoint.mjs';
 export { endpoint };
 export const transportName = 'webtransport_quic';
 
-export function openWebTransport({ onText, onClose, onStatus = () => {}, chat = false }) {
+export function openWebTransport(callbacks) {
+  return connect(callbacks, false);
+}
+
+// Only the explicit, trusted LAN entry may select this factory.
+export function openLanWebTransport(callbacks) {
+  if (callbacks.chat !== true) throw new Error('UNSUPPORTED');
+  return connect(callbacks, true);
+}
+
+async function admit(writer, signal) {
+  const response = await fetch('/api/lan/ticket', {
+    method: 'POST', mode: 'same-origin', credentials: 'same-origin',
+    redirect: 'error', cache: 'no-store', signal,
+  });
+  if (response.status !== 200 || response.redirected ||
+      response.headers.get('content-type') !== 'application/octet-stream' ||
+      !response.headers.get('cache-control')?.split(',').some(v => v.trim().toLowerCase() === 'no-store')) {
+    throw new Error('LAN_ADMISSION_FAILED');
+  }
+  const ticket = new Uint8Array(await response.arrayBuffer());
+  const prefix = new Uint8Array(36);
+  try {
+    if (ticket.byteLength !== 32 || signal.aborted) throw new Error('LAN_ADMISSION_FAILED');
+    prefix.set([76, 65, 67, 49]); // ASCII LAC1
+    prefix.set(ticket, 4);
+    await writer.write(prefix);
+  } finally {
+    ticket.fill(0);
+    prefix.fill(0);
+  }
+}
+
+function connect({ onText, onClose, onStatus = () => {}, chat = false }, lan) {
+  const admission = lan ? new AbortController() : null;
   if (typeof chat !== 'boolean') throw new Error('UNSUPPORTED');
   let activeChat;
   let transport, reader, writer, connecting, writing;
@@ -36,6 +70,7 @@ export function openWebTransport({ onText, onClose, onStatus = () => {}, chat = 
   function stop(error, code) {
     if (closed) return;
     closed = true;
+    admission?.abort();
     activeChat?.abort();
     decoder.close();
     clearTimeout(connecting);
@@ -82,7 +117,9 @@ export function openWebTransport({ onText, onClose, onStatus = () => {}, chat = 
       status('connecting');
       connecting = setTimeout(() => stop(new Error('QUIC 连接超时。'), 'timeout'), LIMIT_MS);
       if (!globalThis.WebTransport) throw new Error('浏览器不支持 WebTransport。');
-      const url = chat ? new URL('/game-chat', endpoint).href : endpoint;
+      const url = lan ? (await import('./lan-target.mjs')).lanTarget()
+        : chat ? new URL('/game-chat', endpoint).href : endpoint;
+      if (closed) return;
       transport = new WebTransport(url, { allowPooling: false, requireUnreliable: true });
       transport.closed.then(() => stop(), stop);
       await transport.ready;
@@ -92,6 +129,11 @@ export function openWebTransport({ onText, onClose, onStatus = () => {}, chat = 
       reader = stream.readable.getReader();
       writer = stream.writable.getWriter();
       writer.closed.catch(stop);
+      if (lan) {
+        try { await admit(writer, admission.signal); }
+        catch { throw new Error('LAN_ADMISSION_FAILED'); }
+        if (closed) return;
+      }
       clearTimeout(connecting);
       open = true;
       status('ready');
