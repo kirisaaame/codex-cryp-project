@@ -29,8 +29,32 @@ enum Event {
     Closed(ConnectionContext),
 }
 
-struct Mock(mpsc::UnboundedSender<Event>);
+enum ChatEvent {
+    Input(Peer, u64, String),
+    Written(u64, ChatWrite),
+    Writable(u64),
+    Closed(u64),
+}
+struct Mock(
+    mpsc::UnboundedSender<Event>,
+    mpsc::UnboundedSender<ChatEvent>,
+);
 impl Handler for Mock {
+    fn handle_chat(&self, peer: &Peer, id: u64, frame: ChatFrame) {
+        let kind = frame.value()["kind"].as_str().unwrap();
+        self.1
+            .send(ChatEvent::Input(peer.clone(), id, kind.into()))
+            .unwrap();
+    }
+    fn chat_written(&self, _: ConnectionContext, id: u64, item: ChatWrite) {
+        let _ = self.1.send(ChatEvent::Written(id, item));
+    }
+    fn chat_writable(&self, _: ConnectionContext, id: u64) {
+        let _ = self.1.send(ChatEvent::Writable(id));
+    }
+    fn chat_closed(&self, _: ConnectionContext, id: u64) {
+        let _ = self.1.send(ChatEvent::Closed(id));
+    }
     fn handle(&self, peer: &Peer, request: Request) {
         let id = request.id();
         self.0.send(Event::Request(peer.clone(), id)).unwrap();
@@ -105,6 +129,7 @@ struct Lab {
     port: u16,
     client: Endpoint<wtransport::endpoint::endpoint_side::Client>,
     seen: mpsc::UnboundedReceiver<Event>,
+    chat: mpsc::UnboundedReceiver<ChatEvent>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<Result<()>>,
 }
@@ -132,7 +157,8 @@ impl Lab {
         let port = server.port();
         let (events, seen) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(server.serve(Mock(events), async {
+        let (notices, chat) = mpsc::unbounded_channel();
+        let task = tokio::spawn(server.serve(Mock(events, notices), async {
             stopped.await?;
             Ok(())
         }));
@@ -153,14 +179,18 @@ impl Lab {
             port,
             client,
             seen,
+            chat,
             stop,
             task,
         })
     }
 
     async fn connect(&self) -> Result<Streams> {
+        self.connect_path(PATH).await
+    }
+    async fn connect_path(&self, path: &str) -> Result<Streams> {
         let port = self.port;
-        let url = format!("https://localhost:{port}/game");
+        let url = format!("https://localhost:{port}{path}");
         let c = self
             .client
             .connect(
@@ -224,6 +254,133 @@ impl Lab {
         );
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn chat_at_allowed_rate_fills_real_window_and_drains_without_commands() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let mut lab = Lab::start(0)?;
+        let mut game = lab.connect_path(CHAT_PATH).await?;
+        lab.admit(&mut game).await?;
+        let (mut tx, mut rx) = game.connection.open_bi().await?.await?;
+        frame::write(&mut tx, r#"{"v":1,"kind":"open","purpose":"tactics"}"#).await?;
+        let Some(ChatEvent::Input(peer, 1, _)) = lab.chat.recv().await else {
+            panic!()
+        };
+        let q = peer.chat.as_ref().unwrap();
+        let send = |seq| {
+            peer.send_chat(ChatFrame::outbound(json!({
+            "v":1,"generation":7,"direction":"r2i","kind":"record","seq":seq,"data":"A".repeat(3000)
+        })).unwrap())
+        };
+        // Confirm uses its own allowance. It consumes most of the 4096-byte
+        // receive window before the first user record can finish.
+        send(1)?;
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Written(1, ChatWrite::Record { seq: 1, .. }))
+        ));
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Writable(1))
+        ));
+        for seq in 2..=17 {
+            send(seq)?;
+            tokio::time::sleep(Duration::from_millis(205)).await;
+        }
+        assert_eq!(send(18), Err(SendError::Full));
+        lab.request(&mut game, 2).await?;
+        assert_eq!(q.sample(), (16, 16, 1, 1));
+        // The only activity from here until all callbacks arrive is reading.
+        for seq in 1..=17 {
+            let text = frame::read(&mut rx).await?.unwrap();
+            let f =
+                sgl_protocol::decode_chat_body(text.as_bytes(), sgl_protocol::ChatSource::Server)?;
+            assert_eq!(f.value()["seq"], seq);
+            if seq > 1 {
+                let receipt = ChatWrite::Record {
+                    generation: 7,
+                    direction: "r2i",
+                    seq,
+                };
+                assert!(
+                    matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt)
+                );
+                assert!(matches!(
+                    lab.chat.recv().await,
+                    Some(ChatEvent::Writable(1))
+                ));
+            }
+        }
+        assert_eq!(q.sample(), (0, 16, 1, 17));
+        drop(tx);
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(1))));
+        game.tx.finish().await?;
+        lab.closed(game.ctx).await;
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn chat_backpressure_and_stream_replacement() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let mut lab = Lab::start(0)?;
+        let mut s = lab.connect_path(CHAT_PATH).await?;
+        let game = lab.admit(&mut s).await?;
+        let open = r#"{"v":1,"kind":"open","purpose":"tactics"}"#;
+        let record = |seq: u32| ChatFrame::outbound(json!({
+            "v":1,"generation":4,"direction":"i2r","kind":"record","seq":seq,"data":"A".repeat(3000)
+        })).unwrap();
+        assert_eq!(game.send_chat(record(1)), Err(SendError::Closed));
+        let (mut tx, mut rx) = s.connection.open_bi().await?.await?;
+        frame::write(&mut tx, open).await?;
+        let Some(ChatEvent::Input(peer, 1, kind)) = lab.chat.recv().await else { panic!() };
+        assert_eq!(kind, "open");
+        let (mut extra, mut rejected) = s.connection.open_bi().await?.await?;
+        frame::write(&mut extra, open).await?;
+        let reject: Value = serde_json::from_str(&frame::read(&mut rejected).await?.unwrap())?;
+        assert_eq!(reject["reason"], "ALREADY_OPEN");
+
+        // Single-threaded runtime: fill all slots before yielding. The client
+        // advertises 4096 bytes per stream, so write two must stall.
+        for seq in 1..=16 { peer.send_chat(record(seq))?; }
+        assert_eq!(peer.send_chat(record(17)), Err(SendError::Full));
+        lab.request(&mut s, 2).await?;
+        let receipt = |seq| ChatWrite::Record { generation:4, direction:"i2r", seq };
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt(1)));
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Writable(1))));
+        assert!(timeout(Duration::from_millis(80), lab.chat.recv()).await.is_err());
+        // No more game commands or chat input to drive the writer.
+        for seq in 1..=16 {
+            let received: Value = serde_json::from_str(&frame::read(&mut rx).await?.unwrap())?;
+            assert_eq!(received["seq"], seq);
+            if seq > 1 {
+                assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt(seq)));
+                assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Writable(1))));
+            }
+        }
+        frame::write(&mut tx, r#"{"v":1,"kind":"cancel"}"#).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,1,k)) if k == "cancel"));
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(1))));
+        let (mut next, _read) = s.connection.open_bi().await?.await?;
+        frame::write(&mut next, open).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,2,_))));
+        assert_eq!(peer.send_chat(record(1)), Err(SendError::Closed));
+        // A stale close is a room decision and cannot stop the new reader.
+        frame::write(&mut next, r#"{"v":1,"kind":"close","generation":1,"reason":"ENDED"}"#).await?;
+        frame::write(&mut next, r#"{"v":1,"kind":"handshake","generation":2,"direction":"i2r","step":1,"data":"AQ=="}"#).await?;
+        for kind in ["close", "handshake"] {
+            assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,2,k)) if k == kind));
+        }
+        // An overlong declaration is rejected before waiting for the body.
+        next.write_all(&4097u32.to_be_bytes()).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(2))));
+        lab.request(&mut s, 3).await?;
+        s.tx.finish().await?;
+        lab.closed(s.ctx).await;
+        lab.shutdown().await
+    }).await?
 }
 
 #[tokio::test]

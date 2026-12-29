@@ -4,13 +4,23 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { startup } from '../../prototypes/quic-echo/startup.mjs';
 
+// Never print raw child output. Only fixed shutdown event names and numeric
+// stream totals may leave the test runner.
+const tailEvent = /(?:^| )event=(room_shutdown|room_reclaimed|drained|endpoint_idle|chat_transport|closed|stopped|forced|error|timeout|fin|disconnected|udp)(?: |$)/;
+const counts = /^event=chat_transport accepted=\d+ completed=\d+ discarded=\d+ peak=\d+ full=\d+ records=\d+ record_peak=\d+ record_callbacks=\d+$/;
+
 export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000 } = {}) {
   const windows = process.platform === 'win32';
   const helper = fileURLToPath(new URL('./ctrl_c.py', import.meta.url));
   const env = { ...process.env };
   delete env.SSLKEYLOGFILE;
   const child = spawnRoom(windows ? 'python' : join(cwd, 'target/debug/sgl-room'), windows ? ['-u', helper] : [],
-    { cwd, windowsHide: true, env, stdio: ['pipe', 'pipe', 'ignore'] });
+    { cwd, windowsHide: true, env, stdio: ['pipe', 'pipe', windows ? 'pipe' : 'ignore'] });
+  const supervisor = [];
+  if (child.stderr) createInterface({ input: child.stderr }).on('line', line => {
+    const kind = /^supervisor=(sent_interrupt|stop_timeout|interrupt_failed|child_exit)$/.exec(line)?.[1];
+    if (kind) supervisor.push(kind);
+  });
   const gate = startup({ udp: 4433, seen });
   const lines = [], ready = Promise.withResolvers();
   const closed = new Promise(resolve => child.once('close', resolve));
@@ -30,12 +40,24 @@ export async function startRoom(cwd, { seen, spawnRoom = spawn, timeoutMs = 8000
   async function stop() {
     if (windows) child.stdin.end('stop\n');
     else child.kill('SIGINT');
-    const timeout = setTimeout(() => child.kill(), 9000);
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; child.kill(); }, 9000);
     try {
-      if (await closed !== 0 || lines.at(-1) !== 'event=stopped') throw new Error('room shutdown failure');
+      const code = await closed;
+      const shutdown = {
+        code, signal: child.signalCode ?? null, timedOut,
+        forced: lines.includes('event=forced'), supervisor,
+        tail: lines.slice(-6).map(line => tailEvent.exec(line)?.[1] ?? 'other'),
+      };
+      if (process.env.SGL_CHAT_COUNTS === '1') {
+        for (const line of lines) if (counts.test(line)) console.log(line);
+      }
+      if (code !== 0 || timedOut || shutdown.forced || lines.at(-1) !== 'event=stopped') {
+        throw new Error('room shutdown failure ' + JSON.stringify(shutdown));
+      }
       const pid = windows ? Number(/^room_pid=(\d+)$/.exec(lines.shift())?.[1]) : child.pid;
       if (!pid) throw new Error('missing room process');
-      return { lines, pid };
+      return { lines, pid, shutdown };
     } finally { clearTimeout(timeout); }
   }
   const timer = setTimeout(() => ready.reject(new Error('room timeout')), timeoutMs);

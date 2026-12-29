@@ -2,7 +2,8 @@ const secure = location.protocol === 'https:';
 export const transportName = secure ? 'wss' : 'ws_unencrypted';
 
 // The game session deals with complete JSON messages, never socket events or frames.
-export function openWebSocket({ onText, onClose, onStatus = () => {} }) {
+export function openWebSocket({ onText, onClose, onStatus = () => {}, chat = false }) {
+  if (chat) throw new Error('UNSUPPORTED');
   const socket = new WebSocket(`${secure ? 'wss' : 'ws'}://${location.host}/socket`);
   const ready = new Promise((resolve, reject) => {
     let failed = false;
