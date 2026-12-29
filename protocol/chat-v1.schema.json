@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:securegamelink:chat:1",
+  "title": "Tactical chat v1 — wire envelopes",
+  "description": "Only the root union is valid on the stream. plaintext and event are separate local contracts. Apply byte, state and identity checks in docs/20.",
+  "oneOf": [
+    {"$ref":"#/$defs/open"},
+    {"$ref":"#/$defs/cancel"},
+    {"$ref":"#/$defs/reject"},
+    {"$ref":"#/$defs/bound"},
+    {"$ref":"#/$defs/handshake"},
+    {"$ref":"#/$defs/record"},
+    {"$ref":"#/$defs/relay"},
+    {"$ref":"#/$defs/close"}
+  ],
+  "$defs": {
+    "counter": {"type":"integer","minimum":1,"maximum":4294967295},
+    "direction": {"enum":["i2r","r2i"]},
+    "opaque": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4096,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    },
+    "reason": {
+      "enum": [
+        "CANCELLED",
+        "UNSUPPORTED",
+        "NOT_ELIGIBLE",
+        "ALREADY_OPEN",
+        "TIMEOUT",
+        "BAD_FRAME",
+        "BAD_ORDER",
+        "STALE",
+        "DUPLICATE",
+        "GAP",
+        "LIMIT",
+        "HANDSHAKE_FAILED",
+        "UNVERIFIED",
+        "AUTH_FAILED",
+        "INVALID_CONTENT",
+        "EXPIRED",
+        "ENDED"
+      ]
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","purpose"],
+      "properties": {"v":{"const":1},"kind":{"const":"open"},"purpose":{"const":"tactics"}}
+    },
+    "cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind"],
+      "properties": {"v":{"const":1},"kind":{"const":"cancel"}}
+    },
+    "reject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","reason"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"reject"},
+        "reason": {
+          "enum": [
+            "UNSUPPORTED",
+            "NOT_ELIGIBLE",
+            "ALREADY_OPEN",
+            "TIMEOUT",
+            "BAD_FRAME",
+            "BAD_ORDER",
+            "LIMIT",
+            "CANCELLED"
+          ]
+        }
+      }
+    },
+    "bound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","role"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"bound"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "role": {"enum":["initiator","responder"]}
+      }
+    },
+    "handshake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","step","data"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"handshake"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "step": {"type":"integer","minimum":1,"maximum":3},
+        "data": {"$ref":"#/$defs/opaque"}
+      },
+      "oneOf": [
+        {"properties":{"step":{"enum":[1,3]},"direction":{"const":"i2r"}}},
+        {"properties":{"step":{"const":2},"direction":{"const":"r2i"}}}
+      ]
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","seq","data"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"record"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "seq": {"$ref":"#/$defs/counter"},
+        "data": {"$ref":"#/$defs/opaque"}
+      }
+    },
+    "relay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","seq","status"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"relay"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "seq": {"$ref":"#/$defs/counter"},
+        "status": {"enum":["queued","written"]}
+      }
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","reason"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"close"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "reason": {
+          "enum": [
+            "CANCELLED",
+            "TIMEOUT",
+            "BAD_FRAME",
+            "BAD_ORDER",
+            "STALE",
+            "GAP",
+            "LIMIT",
+            "HANDSHAKE_FAILED",
+            "UNVERIFIED",
+            "AUTH_FAILED",
+            "INVALID_CONTENT",
+            "ENDED"
+          ]
+        }
+      }
+    },
+    "confirm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","seq"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"confirm"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "seq": {"const":1}
+      }
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","seq","text"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"text"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "seq": {"type":"integer","minimum":2,"maximum":4294967295},
+        "text": {"type":"string","minLength":1,"maxLength":512,"pattern":"\\S"}
+      }
+    },
+    "marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v","kind","generation","direction","seq","battle_id","round","mark"],
+      "properties": {
+        "v": {"const":1},
+        "kind": {"const":"marker"},
+        "generation": {"$ref":"#/$defs/counter"},
+        "direction": {"$ref":"#/$defs/direction"},
+        "seq": {"type":"integer","minimum":2,"maximum":4294967295},
+        "battle_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "round": {"type":"integer","minimum":1,"maximum":1000000},
+        "mark": {"enum":["focus","heal"]}
+      }
+    },
+    "plaintext": {"oneOf":[{"$ref":"#/$defs/confirm"},{"$ref":"#/$defs/text"},{"$ref":"#/$defs/marker"}]},
+    "alias": {"type":"string","pattern":"^C[1-9][0-9]{0,5}$"},
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"select"},
+            "source": {"const":"client"},
+            "result": {"enum":["game","tactics"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"handshake"},
+            "source": {"const":"client"},
+            "result": {"enum":["started"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"derive"},
+            "source": {"const":"client"},
+            "result": {"enum":["ready"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"verify"},
+            "source": {"const":"client"},
+            "result": {"enum":["pending","verified"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","direction","seq","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"encrypt"},
+            "source": {"const":"sender"},
+            "direction": {"$ref":"#/$defs/direction"},
+            "seq": {"$ref":"#/$defs/counter"},
+            "result": {"enum":["sealed","written"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","direction","seq","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"relay"},
+            "source": {"const":"server"},
+            "direction": {"$ref":"#/$defs/direction"},
+            "seq": {"$ref":"#/$defs/counter"},
+            "result": {"enum":["queued","written"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","direction","seq","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"authenticate"},
+            "source": {"const":"receiver"},
+            "direction": {"$ref":"#/$defs/direction"},
+            "seq": {"$ref":"#/$defs/counter"},
+            "result": {"enum":["passed","failed"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","direction","seq","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"deliver"},
+            "source": {"const":"receiver"},
+            "direction": {"$ref":"#/$defs/direction"},
+            "seq": {"$ref":"#/$defs/counter"},
+            "result": {"enum":["delivered"]}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"block"},
+            "source": {"enum":["client","sender","server","receiver"]},
+            "result": {"$ref":"#/$defs/reason"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["alias","node","source","direction","seq","result"],
+          "properties": {
+            "alias": {"$ref":"#/$defs/alias"},
+            "node": {"const":"block"},
+            "source": {"enum":["sender","server","receiver"]},
+            "direction": {"$ref":"#/$defs/direction"},
+            "seq": {"$ref":"#/$defs/counter"},
+            "result": {"$ref":"#/$defs/reason"}
+          }
+        }
+      ]
+    }
+  }
+}

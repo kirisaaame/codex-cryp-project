@@ -246,6 +246,7 @@ export function createSession(openTransport, {
       if (current !== channel) throw new Error('连接已结束。');
       if (reply.type !== 'HelloAck') throw new Error('服务端未确认连接。');
       handshake?.ready();
+      return reply;
     } catch (error) {
       if (current === channel) end('failed', failure);
       throw error;

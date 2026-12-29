@@ -1,0 +1,159 @@
+{
+  "note": "Independent structural fixtures, not a transcript. Opaque bytes are placeholders, never cryptographic test vectors.",
+  "wire": {
+    "accept": [
+      {"v":1,"kind":"open","purpose":"tactics"},
+      {"v":1,"kind":"cancel"},
+      {"v":1,"kind":"reject","reason":"NOT_ELIGIBLE"},
+      {"v":1,"generation":7,"kind":"bound","role":"initiator"},
+      {"v":1,"generation":7,"direction":"i2r","kind":"handshake","step":1,"data":"AQ=="},
+      {"v":1,"generation":7,"direction":"r2i","kind":"handshake","step":2,"data":"Ag=="},
+      {"v":1,"generation":7,"direction":"i2r","kind":"handshake","step":3,"data":"Aw=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":1,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"relay","status":"queued"},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"relay","status":"written"},
+      {"v":1,"generation":7,"kind":"close","reason":"ENDED"}
+    ],
+    "reject": [
+      {"v":1,"kind":"open","purpose":"tactics","peer":"C2"},
+      {"v":1,"kind":"open","purpose":"game"},
+      {"v":2,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":0,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":0,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":7,"direction":"self","seq":2,"kind":"record","data":"AQIDBA=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA==","text":"明文"},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA==","target":"C2"},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"!!=="},
+      {"v":1,"generation":7,"direction":"i2r","kind":"handshake","step":2,"data":"AQ=="},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"relay","status":"read"},
+      {"v":1,"generation":7,"kind":"close","reason":"free text"},
+      {"v":1,"kind":"PlayCard"},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"text","text":"下一回合给你治疗"}
+    ]
+  },
+  "plaintext": {
+    "accept": [
+      {"v":1,"generation":7,"direction":"i2r","kind":"confirm","seq":1},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"text","text":"下一回合给你治疗"},
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "i2r",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "00000000-0000-4000-8000-000000000001",
+        "round": 1,
+        "mark": "focus"
+      },
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "r2i",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "00000000-0000-4000-8000-000000000001",
+        "round": 1,
+        "mark": "heal"
+      }
+    ],
+    "reject": [
+      {"v":1,"generation":7,"direction":"i2r","seq":1,"kind":"text","text":"下一回合给你治疗"},
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"text","text":" \t"},
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "i2r",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "00000000-0000-4000-8000-000000000001",
+        "round": 1,
+        "mark": "attack"
+      },
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "i2r",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "00000000-0000-4000-8000-000000000001",
+        "round": 0,
+        "mark": "focus"
+      },
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "i2r",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "old",
+        "round": 1,
+        "mark": "focus"
+      },
+      {
+        "v": 1,
+        "generation": 7,
+        "direction": "i2r",
+        "seq": 2,
+        "kind": "marker",
+        "battle_id": "00000000-0000-4000-8000-000000000001",
+        "round": 1,
+        "mark": "focus",
+        "peer": "C2"
+      },
+      {"v":1,"generation":7,"direction":"i2r","seq":2,"kind":"record","data":"AQIDBA=="}
+    ]
+  },
+  "event": {
+    "accept": [
+      {"alias":"C1","node":"select","source":"client","result":"tactics"},
+      {"alias":"C1","node":"handshake","source":"client","result":"started"},
+      {"alias":"C1","node":"derive","source":"client","result":"ready"},
+      {"alias":"C1","node":"verify","source":"client","result":"verified"},
+      {"alias":"C1","direction":"i2r","seq":2,"node":"encrypt","source":"sender","result":"sealed"},
+      {"alias":"C1","direction":"i2r","seq":2,"node":"relay","source":"server","result":"written"},
+      {
+        "alias": "C1",
+        "direction": "i2r",
+        "seq": 2,
+        "node": "authenticate",
+        "source": "receiver",
+        "result": "passed"
+      },
+      {"alias":"C1","direction":"i2r","seq":2,"node":"deliver","source":"receiver","result":"delivered"},
+      {"alias":"C1","direction":"i2r","seq":2,"node":"block","source":"receiver","result":"EXPIRED"},
+      {"alias":"C1","node":"block","source":"client","result":"UNVERIFIED"}
+    ],
+    "reject": [
+      {"alias":"C1","direction":"i2r","seq":2,"node":"relay","source":"server","result":"read"},
+      {"alias":"C1","direction":"i2r","seq":2,"node":"relay","source":"sender","result":"written"},
+      {
+        "alias": "C1",
+        "direction": "i2r",
+        "seq": 2,
+        "node": "relay",
+        "source": "server",
+        "result": "written",
+        "battle_id": "00000000-0000-4000-8000-000000000001"
+      },
+      {
+        "alias": "C1",
+        "direction": "i2r",
+        "seq": 2,
+        "node": "relay",
+        "source": "server",
+        "result": "written",
+        "text": "明文"
+      },
+      {
+        "alias": "00000000-0000-4000-8000-000000000001",
+        "direction": "i2r",
+        "seq": 2,
+        "node": "relay",
+        "source": "server",
+        "result": "written"
+      },
+      {"alias":"C1","direction":"i2r","seq":2,"node":"deliver","source":"receiver","result":"failed"}
+    ]
+  }
+}

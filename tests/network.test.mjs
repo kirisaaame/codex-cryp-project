@@ -43,6 +43,7 @@ test('browser modules and the response schema are served without exposing server
   const app = await createApp({ port: 0, lab: false });
   try {
     for (const path of ['/main.mjs', '/game/controller.mjs', '/transport/session.mjs', '/visualization/player.mjs', '/visualization/lessons.mjs',
+      '/chat/model.mjs', '/chat/ui.mjs',
       '/shared/cards.mjs', '/protocol/schema.mjs', '/protocol/replies.mjs', '/protocol/web-demo.schema.json',
       '/protocol/server-message.schema.json']) {
       const response = await fetch(app.url + path);
