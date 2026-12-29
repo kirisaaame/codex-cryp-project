@@ -5,13 +5,14 @@ export const limitMs = 8000;
 
 export function readiness(mark, now = () => performance.now()) {
   const start = now();
+  const elapsed = () => Math.ceil(now() - start);
   const pending = Promise.withResolvers();
   const report = { limit_ms: limitMs, last: 'spawn' };
   let timer;
   function settle(outcome, error) {
     if (report.outcome) return;
     clearTimeout(timer);
-    report.elapsed_ms = Math.ceil(now() - start);
+    report.elapsed_ms = elapsed();
     report.outcome = outcome;
     if (error) pending.reject(error);
     else pending.resolve();
@@ -28,7 +29,7 @@ export function readiness(mark, now = () => performance.now()) {
   }
   arm();
   return {
-    report, promise: pending.promise, expired,
+    report, promise: pending.promise, expired, elapsed,
     progress(stage) {
       if (expired()) return;
       report.last = stage;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { readiness, limitMs } from '../server/experiments/readiness.mjs';
+import { supervisorReader } from '../server/experiments/supervisor.mjs';
 
 test('Windows supervisor preserves high-bit room status separately from its own exit',
   { skip: process.platform !== 'win32' }, () => {
@@ -21,7 +22,7 @@ runpy.run_path("tests/s6/ctrl_c.py")
 `;
     for (const status of [0, 1, 0xc000013a, 0xffffffff]) {
       const result = spawnSync('python', ['-I', '-S', '-u', '-c', probe, String(status)], {
-        windowsHide: true, encoding: 'utf8', timeout: 8000,
+        windowsHide: true, encoding: 'utf8', timeout: 8000, input: '1',
         env: { ...process.env, SGL_QUIC_ISOLATION: 'test' },
       });
       assert.ifError(result.error);
@@ -31,6 +32,50 @@ runpy.run_path("tests/s6/ctrl_c.py")
         result.stderr.includes('supervisor=room_exit ' + status + '\r\n'));
       assert.doesNotMatch(result.stderr, /OverflowError|unrecognized diagnostic/);
     }
+  });
+
+test('no room is created on EOF or a malformed startup permit', () => {
+  for (const input of ['', '0']) {
+    const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+      ['-I', '-S', '-u', 'tests/s6/ctrl_c.py'], {
+        windowsHide: true, encoding: 'utf8', timeout: 8000, input,
+        env: { ...process.env, SGL_QUIC_ISOLATION: 'test' },
+      });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^supervisor=prepared \d+\r?\nsupervisor=spawn_skipped\r?\n$/);
+  }
+});
+
+test('supervisor diagnostic parser only grants once and never stores unexpected details', () => {
+  const report = { readiness: {} }, marks = [];
+  let permits = 0;
+  const read = supervisorReader(report, s => marks.push(s), () => 8150, () => { permits++; });
+  for (const line of ['supervisor=prepared 25', 'supervisor=prepared 33',
+    'supervisor=interrupt_failed console_attach_failed private', 'room_phase=signal_closed 15',
+    'supervisor=spawn_skipped']) read(line);
+  assert.equal(permits, 1);
+  assert.deepEqual(marks, ['supervisor_prepared', 'spawn_skipped']);
+  assert.deepEqual(report, { readiness: { supervisor_ms: 8150, init_ms: 25 },
+    supervisorError: true, room_ms: { signal_closed: 15 } });
+});
+
+test('Windows interrupt failures are distinct and never signal an unverified console',
+  { skip: process.platform !== 'win32' }, () => {
+    const result = spawnSync('python', ['-I', '-S', '-u', 'tests/s7/interrupt.py'], {
+      windowsHide: true, encoding: 'utf8', timeout: 8000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const failures = [];
+    for (const line of result.stdout.trim().split(/\r?\n/)) {
+      const report = { readiness: {} };
+      supervisorReader(report, stage => assert.equal(stage, 'interrupt_failed'))(line);
+      failures.push(report.interrupt_failure);
+    }
+    assert.deepEqual(failures, ['console_attach_failed', 'console_list_failed',
+      'console_members_mismatch', 'console_members_mismatch', 'console_handler_failed', 'signal_send_failed']);
   });
 
 test('partial progress never renews the ready budget, even if stdout beats the timer', async () => {

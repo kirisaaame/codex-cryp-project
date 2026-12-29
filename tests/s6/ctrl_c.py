@@ -1,4 +1,7 @@
 """Send a real CTRL_C_EVENT only to a dedicated hidden sgl-room console."""
+import time
+
+entered = time.monotonic_ns()
 import ctypes
 import os
 import re
@@ -6,7 +9,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 
 windows = os.name == "nt"
 diagnostic_lock = threading.Lock()
@@ -20,20 +22,28 @@ def diagnostic(line):
         print(line, file=sys.stderr, flush=True)
 
 
+class InterruptFailure(RuntimeError):
+    """Only fixed codes may cross the diagnostic pipe."""
+
+
 def interrupt(pid):
     if not windows:
         os.kill(pid, signal.SIGINT)
         return
     kernel.FreeConsole()
     if not kernel.AttachConsole(pid):
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise InterruptFailure("console_attach_failed")
     try:
         ids = (ctypes.c_ulong * 3)()
-        if (kernel.GetConsoleProcessList(ids, 3) != 2
-                or set(ids[:2]) != {pid, os.getpid()}
-                or not kernel.SetConsoleCtrlHandler(None, True)
-                or not kernel.GenerateConsoleCtrlEvent(0, 0)):
-            raise RuntimeError("Cannot safely send Ctrl+C")
+        count = kernel.GetConsoleProcessList(ids, 3)
+        if not count:
+            raise InterruptFailure("console_list_failed")
+        if count != 2 or set(ids[:2]) != {pid, os.getpid()}:
+            raise InterruptFailure("console_members_mismatch")
+        if not kernel.SetConsoleCtrlHandler(None, True):
+            raise InterruptFailure("console_handler_failed")
+        if not kernel.GenerateConsoleCtrlEvent(0, 0):
+            raise InterruptFailure("signal_send_failed")
     finally:
         kernel.FreeConsole()
 
@@ -46,6 +56,16 @@ if windows:
     options = dict(creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
 binary = "target/debug/sgl-room" + (".exe" if windows else "")
 isolated = "SGL_QUIC_ISOLATION" in os.environ
+if isolated:
+    # One byte authorizes Popen. If Node timed out or disappeared during
+    # interpreter startup, EOF must not create a room just to kill it.
+    prepared = time.monotonic_ns()
+    diagnostic(f"supervisor=prepared {(prepared - entered) // 1000000}")
+    if os.read(sys.stdin.fileno(), 1) != b"1":
+        diagnostic("supervisor=spawn_skipped")
+        sys.exit(1)
+    diagnostic(f"supervisor=permit_ms {(time.monotonic_ns() - prepared) // 1000000}")
+    signal_ready = threading.Event()
 started = time.monotonic_ns()
 with subprocess.Popen(
     [os.path.abspath(binary), *sys.argv[1:]], **options,
@@ -59,7 +79,9 @@ with subprocess.Popen(
 
         def phases():
             for record in room.stderr:
-                if re.fullmatch(rb"room_phase=(entered|signal_ready|bind_start|bound|interrupted) [0-9]{1,9}\r?\n", record):
+                if re.fullmatch(rb"room_phase=(entered|signal_ready|bind_start|bound|interrupted|signal_closed) [0-9]{1,9}\r?\n", record):
+                    if record.startswith(b"room_phase=signal_ready "):
+                        signal_ready.set()
                     diagnostic(record.rstrip().decode("ascii"))
 
         reader = threading.Thread(target=phases)
@@ -69,14 +91,25 @@ with subprocess.Popen(
     def watch():
         # Also clean up if the parent disappears.
         os.read(sys.stdin.fileno(), 1)
+        deadline = time.monotonic() + (3 if isolated else 6)
+        if isolated and windows and room.poll() is None and not signal_ready.is_set():
+            # Popen can return before the hidden console and Rust handler
+            # are ready. Allow a bounded registration window within stop.
+            diagnostic("supervisor=waiting_signal")
+            if not signal_ready.wait(0.5):
+                diagnostic("supervisor=signal_unconfirmed")
         if room.poll() is None:
             try:
                 interrupt(room.pid)
                 diagnostic("supervisor=sent_interrupt")
-                room.wait(timeout=6)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-                reason = "stop_timeout" if isinstance(error, subprocess.TimeoutExpired) else "interrupt_failed"
-                diagnostic("supervisor=" + reason)
+                room.wait(timeout=max(0, deadline - time.monotonic()))
+                return
+            except subprocess.TimeoutExpired:
+                diagnostic("supervisor=stop_timeout")
+            except (OSError, InterruptFailure) as error:
+                code = str(error) if isinstance(error, InterruptFailure) else "signal_os_error"
+                diagnostic("supervisor=interrupt_failed " + code)
+            if room.poll() is None:
                 print("event=forced", flush=True)
                 room.kill()
 

@@ -13,6 +13,7 @@ import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { checkLoopback, launcherQueue } from '../../prototypes/quic-echo/isolation.mjs';
 import { business, roomGate } from './gate.mjs';
 import { readiness } from './readiness.mjs';
+import { supervisorReader } from './supervisor.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const helper = join(root, 'tests/s6/ctrl_c.py');
@@ -105,29 +106,13 @@ async function execute(config, signal, publish, seen, observe) {
     // or user-installed packages in the startup path.
     child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-S', '-u', helper, ...args],
       { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    createInterface({ input: child.stderr }).on('line', line => {
-      // The room's offsets begin in async main, independently of the
-      // supervisor clock and the Node pipe delivery timeline.
-      const phase = /^room_phase=(entered|signal_ready|bind_start|bound|interrupted) (\d{1,9})$/.exec(line);
-      if (phase) {
-        report.room_ms ??= {};
-        report.room_ms[phase[1]] = Number(phase[2]);
-        return;
-      }
-      const status = /^supervisor=room_exit (-?\d{1,10})$/.exec(line);
-      if (status) {
-        report.room_exit = Number(status[1]);
-        return;
-      }
-      const metric = /^supervisor=(popen_ms|first_line_ms) (\d{1,9})$/.exec(line);
-      if (metric) {
-        report.readiness[metric[1]] = Number(metric[2]);
-        return;
-      }
-      const tag = /^supervisor=(interrupt_failed|stop_timeout|sent_interrupt|child_exit)$/.exec(line)?.[1];
-      if (tag) mark(tag);
-      else if (!report.supervisorError) report.supervisorError = true;
-    });
+    report.readiness.spawn_ms = ready.elapsed();
+    mark('spawn_returned');
+    createInterface({ input: child.stderr }).on('line', supervisorReader(report, mark, ready.elapsed, () => {
+      if (signal.aborted || ready.expired() || !child.stdin.writable) return;
+      ready.progress('supervisor_ready');
+      if (!ready.report.outcome) child.stdin.write('1');
+    }));
     exit = new Promise(resolve => child.once('close', (code, sig) => {
       mark(sig ? 'supervisor_signal' : 'supervisor_exit');
       resolve(code);

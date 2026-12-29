@@ -125,14 +125,38 @@ async fn main() -> Result<()> {
         server.port()
     );
     // 关房必须早于传输关闭端点：此时在房连接仍可写，RoomClosed(server_shutdown) 才能发出。
-    let stop = async {
-        interrupts.recv().await.context("中断信号通道已关闭")?;
-        phase("interrupted");
-        service.shutdown().await;
-        Ok(())
-    };
+    let stop = async { shutdown_on_signal(&service, interrupts.recv().await, phase).await };
     let result = server.serve(service.clone(), stop).await;
     // serve 异常返回时 stop 未触发，这里兜底；正常路径第二次调用返回 None，不会再打一组。
     service.shutdown().await;
     result
+}
+
+async fn shutdown_on_signal(
+    service: &RoomService,
+    signal: Option<()>,
+    phase: impl FnOnce(&str),
+) -> Result<()> {
+    phase(if signal.is_some() {
+        "interrupted"
+    } else {
+        "signal_closed"
+    });
+    service.shutdown().await;
+    signal.context("中断信号通道已关闭")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn signal_channel_closure_shuts_down_before_reporting_error() {
+        let service = RoomService::spawn(RoomConfig::default());
+        let error = shutdown_on_signal(&service, None, |name| assert_eq!(name, "signal_closed"))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "中断信号通道已关闭");
+        assert!(service.shutdown().await.is_none());
+    }
 }
