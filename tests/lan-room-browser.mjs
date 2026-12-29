@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { text } from 'node:stream/consumers';
 import { launchRoom } from '../server/lan/room.mjs';
 import { joinRoom } from '../server/lan/seat.mjs';
-import { selectAddress } from '../server/lan/access.mjs';
+import { cookieName, selectAddress } from '../server/lan/access.mjs';
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
 const { expect } = await import('@playwright/test');
@@ -16,6 +17,28 @@ function open(onForm) {
   const done = launchRoom({ headless: true, port: 0, onForm, onGame: p => ready.resolve(p) });
   done.catch(ready.reject);
   return { page: ready.promise, done };
+}
+
+async function checkExports(players, code, secret) {
+  const room = await players[1].inputValue('#room-id-input');
+  assert.ok(room.length === 36);
+  const sensitive = [room, code];
+  if (secret) sensitive.push(secret);
+  for (const player of players) {
+    const cookie = (await player.context().cookies(player.url())).find(c => c.name === cookieName);
+    assert.ok(cookie?.value);
+    sensitive.push(cookie.value);
+  }
+  for (const player of players) {
+    const download = player.waitForEvent('download');
+    await player.click('#export-events');
+    const body = await text(await (await download).createReadStream());
+    const data = JSON.parse(body);
+    assert.ok(data.traces.some(trace => trace.events.some(event => event.source === 'server_runtime')));
+    assert.ok(data.room_id === null);
+    assert.ok(!sensitive.some(value => body.includes(value) || player.url().includes(value)));
+  }
+  console.log('Both exports retain server events without room ID, code, password or access tokens.');
 }
 
 async function run(locked, previous) {
@@ -32,8 +55,7 @@ async function run(locked, previous) {
   try {
     page = await host.page;
     const code = await page.inputValue('#lan-invite');
-    assert.match(code, /^[\w-]{30}$/);
-    assert.notEqual(code, previous);
+    assert.ok(/^[\w-]{30}$/.test(code) && code !== previous);
     assert.equal(await page.locator('#lan-copy').innerText(), '复制房间码');
     assert.ok(!page.url().includes(code));
     if (locked) assert.ok(!(await page.content()).includes(secret));
@@ -53,7 +75,7 @@ async function run(locked, previous) {
         await expect(form.locator('#submit')).toBeEnabled({ timeout: 22000 });
         await expect(form.locator('#msg')).toContainText('密码不正确');
         await expect(form.locator('#password')).toHaveValue('');
-        assert.equal(await form.inputValue('#code'), code);
+        assert.ok(await form.inputValue('#code') === code);
         await expect(page.locator('#revision-label')).toContainText('REV 1 ·');
         await expect(page.locator('#peer-name')).toContainText('等待队友');
         await form.fill('#password', secret); await form.click('#submit');
@@ -88,6 +110,7 @@ async function run(locked, previous) {
     }
     await page.click('#end-turn'); await guest.click('#end-turn');
     for (const p of [page, guest]) await expect(p.locator('#round-label')).toContainText('第 2 回合');
+    await checkExports([page, guest], code, secret);
     await guest.close(); await peer.done;
     await expect(page.locator('#phase-pill')).toHaveText('战斗中止');
     console.log(locked ? 'Password required, wrong denied, correct joined.' : 'Code only, no password prompt.');

@@ -289,7 +289,10 @@ export function exportEvents({ scenario, snapshot, sceneResult }, transport) {
   const data = { exported_at: new Date().toISOString(), app: 'SecureGameLink Web 0.1', transport,
     scenario, room_id: snapshot?.room_id ?? null, experiment_run_id: snapshot?.experiment_run_id ?? sceneResult?.run_id ?? null,
     traces: state.traces, connection: connectionSnapshot(), certificate_result: sceneResult, note: 'Runtime trace export, not the formal five-round performance report. No message payloads, private deck, keys or credentials.' };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  // Room-code exports include nested command and server events. Redact only
+  // the exported copy so replay and the live protocol keep their original IDs.
+  const redact = window.sglRoom?.code ? (key, value) => key === 'room_id' ? null : value : null;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, redact, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = `sgl-events-${Date.now()}.json`;
