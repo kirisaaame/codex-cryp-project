@@ -37,8 +37,16 @@ const stop = await serveHttps((req, res) => {
 async function connect() {
   const { createSession } = await import('/transport/session.mjs');
   const { openWebTransport } = await import('/transport/webtransport.mjs');
-  let view, stream, worker, closed, chatClosed = false, pending = 0, peak = 0;
+  let view, stream, worker, generation, closed, chatClosed = false, pending = 0, peak = 0;
+  let writes = 0, writePeak = 0, queued = 0, written = 0;
   const inbox = [], receipts = [];
+  // Count pending record sends, not the private transport/QUIC queue.
+  const sendRecord = frame => {
+    const sent = stream.send(frame);
+    writePeak = Math.max(writePeak, ++writes);
+    peak = Math.max(peak, ++pending);
+    return sent.finally(() => { writes--; });
+  };
   const session = createSession(openWebTransport, {
     chat:true, onMessage(m) { if (m.payload.snapshot) view = m.payload.snapshot; },
     onActivity() {}, onClose() { closed = true; }, onError() { closed = true; },
@@ -88,13 +96,15 @@ async function connect() {
       stream = await session.openChat({
         onFrame(f) {
           if (f.kind === 'relay') {
-            if (f.status === 'written') pending--;
+            if (f.status === 'written') { pending--; written++; }
+            if (f.status === 'queued') queued++;
             receipts.push(f);
           } else inbox.push(f);
         },
         onClose() { chatClosed = true; },
       });
       const bound = await next('bound');
+      generation = bound.generation;
       worker = new Worker('/noise/worker.mjs', { type:'module' });
       await call('start', { instance:hello.server_instance_id, snapshot:view, bound });
       return bound.role;
@@ -114,8 +124,7 @@ async function connect() {
       const f = seq === 1 ? await call('verify', digest) : await call('send', mark ?
         { kind:'marker', mark } : { kind:'text', text:'双端联调' + seq });
       check(f.kind === 'record' && f.seq === seq);
-      peak = Math.max(peak, ++pending);
-      await stream.send(f);
+      await sendRecord(f);
       await until(() => receipts.length >= 2);
       for (const status of ['queued','written']) {
         const ack = receipts.shift();
@@ -139,11 +148,7 @@ async function connect() {
       }
       // Submit a single legal burst. Count unacknowledged records, not
       // private QUIC buffer slots or plaintext seen by the room.
-      await Promise.all(batch.map(f => {
-        const submitted = stream.send(f);
-        peak = Math.max(peak, ++pending);
-        return submitted;
-      }));
+      await Promise.all(batch.map(sendRecord));
       await until(() => receipts.length >= batch.length * 2);
       for (const f of batch) {
         const pair = receipts.filter(r => r.seq === f.seq);
@@ -174,7 +179,8 @@ async function connect() {
         await new Promise(done => setTimeout(done, 20));
       }
       if (inbox.length) {
-        check(inbox.shift().kind === 'close');
+        const f = inbox.shift();
+        check(f.kind === 'close' && f.reason === 'ENDED' && f.generation === generation);
         return 'close';
       }
       return chatClosed ? 'stream' : 'none';
@@ -186,9 +192,10 @@ async function connect() {
     },
     finish(allowChatClose) {
       check(!closed && (allowChatClose || !chatClosed) && pending === 0 && !inbox.length && !receipts.length);
+      check(writes === 0 && queued === 8 && written === 8);
       worker.terminate();
       session.disconnect();
-      return peak;
+      return { peak, writePeak, queued, written };
     },
   };
 }
@@ -260,7 +267,10 @@ try {
     }
     stage = 'complete';
     const peaks = await both('finish', abort);
-    observations = { directions:2, handshakeSteps:3, records:16, revisionDelta:2, clientUnacknowledgedPeak:peaks, closure };
+    observations = { directions:2, handshakeSteps:3, records:16, revisionDelta:2,
+      clientUnacknowledgedPeak:peaks.map(p => p.peak),
+      clientPendingWritePeak:peaks.map(p => p.writePeak),
+      queuedReceipts:peaks.map(p => p.queued), writtenReceipts:peaks.map(p => p.written), closure };
   });
   stage = 'shutdown';
   const report = await room.stop();
@@ -282,9 +292,22 @@ try {
     roomPeak = Math.max(roomPeak, outstanding);
   }
   requireThat(outstanding === 0 && roomPeak > 0);
-  console.log(JSON.stringify({ ...observations, forwarded, written, roomPeak }));
-  if (observations.closure?.peer === 'none') {
-    stage = 'no peer closure observed within 8s';
+  // Before binding there are two joins, two ready requests and one start.
+  // Later only the two plays and (for --abort) two syncs enter the game actor.
+  const boundAt = report.lines.findIndex(l => /^event=chat_bound /.test(l));
+  requireThat(boundAt >= 0);
+  const game = lines => {
+    const count = tag => lines.filter(l => l.startsWith('event=room_' + tag + ' ')).length;
+    return { enqueued:count('enqueued'), dequeued:count('dequeued'), decided:count('decided') };
+  };
+  const before = game(report.lines.slice(0, boundAt));
+  const during = game(report.lines.slice(boundAt));
+  console.log(JSON.stringify({ ...observations, forwarded, written, roomPeak, before, during }));
+  stage = 'game actor isolation';
+  requireThat(before.enqueued === 5 && before.dequeued === 5 && before.decided === 3);
+  requireThat(during.enqueued === (abort ? 4 : 2) && during.dequeued === during.enqueued && during.decided === 2);
+  if (abort && observations.closure.peer !== 'close') {
+    stage = 'no matching peer close frame within 8s';
     requireThat(false);
   }
 } catch {
