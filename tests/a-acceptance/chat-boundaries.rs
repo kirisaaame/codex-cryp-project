@@ -282,3 +282,7 @@ fn bound_is_delivered_to_both_or_binding_is_released() {
         }
     }
 }
+
+#[cfg(feature = "lifecycle")]
+#[path = "chat-lifecycle.rs"]
+mod lifecycle;
