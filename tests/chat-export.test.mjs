@@ -92,3 +92,39 @@ test('malformed chat events still force anonymization for the whole export', () 
   assert.deepEqual(data.chat_events, []);
   assert.equal(JSON.stringify(data).includes(ROOM), false);
 });
+
+test('chat-enabled export remains anonymized before chat, during chat, after close and after reopen', () => {
+  const states = [
+    ['fresh', []],
+    ['chatting', chatEvents],
+    ['closed', []],
+    ['reopened', [{ alias: 'C2', node: 'select', source: 'client', result: 'tactics' }]],
+  ];
+  for (const [state, events] of states) {
+    const data = buildExport({ ...fixture(), chatEvents: events, chatEnabled: true });
+    assert.equal(data.room_id, null, `${state}: room_id`);
+    assert.equal(data.experiment_run_id, null, `${state}: experiment_run_id`);
+    assert.equal(data.privacy, 'anonymized_for_chat_export', `${state}: privacy`);
+    assert.equal(data.traces[0].trace, 1, `${state}: trace`);
+    assert.equal(data.traces[0].events.length, 2, `${state}: events`);
+    assert.equal('command_id' in data.traces[0], false, `${state}: command_id`);
+    assert.equal(data.connection.status, 'ready', `${state}: connection`);
+    assert.equal('trace_id' in data.connection, false, `${state}: trace_id`);
+    assert.equal(data.certificate_result.code, 'ERR_TLS_CERT_ALTNAME_INVALID', `${state}: certificate`);
+    assert.equal('run_id' in data.certificate_result, false, `${state}: certificate run_id`);
+    assert.equal(data.chat_events.length, Math.min(events.length, 3), `${state}: chat_events`);
+    const body = JSON.stringify(data);
+    for (const raw of [ROOM, BATTLE, ME, PEER, RUN, TRACE, COMMAND, ATTEMPT, EVENT, 'drop-me', 'certificate_fingerprint256']) {
+      assert.equal(body.includes(raw), false, `${state}: leaked ${raw}`);
+    }
+  }
+});
+
+test('explicit single-stream export keeps its original shape when chat mode is off', () => {
+  const data = buildExport({ ...fixture(), chatEvents: [], chatEnabled: false });
+  assert.equal(data.room_id, ROOM);
+  assert.equal(data.experiment_run_id, RUN);
+  assert.equal('privacy' in data, false);
+  assert.equal(data.note.startsWith('Runtime trace export'), true);
+  assert.deepEqual(data.chat_events, []);
+});

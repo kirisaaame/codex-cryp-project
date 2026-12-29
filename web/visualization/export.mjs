@@ -89,9 +89,11 @@ function sanitizeCertificateResult(result) {
   return out;
 }
 
-export function buildExport({ scenario, snapshot, sceneResult, transport, traces, connection, chatEvents = [] }) {
+export function buildExport({ scenario, snapshot, sceneResult, transport, traces, connection, chatEvents = [], chatEnabled = false }) {
   const sanitizedChat = sanitizeChatEvents(chatEvents);
-  const chatUsed = Array.isArray(chatEvents) && chatEvents.length > 0;
+  // Keep the selected entry mode as the primary signal: chat_events is empty
+  // before the first chat opens and again after a chat is closed.
+  const chatUsed = chatEnabled === true || (Array.isArray(chatEvents) && chatEvents.length > 0);
   const base = { exported_at: new Date().toISOString(), app: APP, transport, scenario };
   if (!chatUsed) {
     // Preserve the original single-stream export shape and identifiers.

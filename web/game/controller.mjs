@@ -341,7 +341,7 @@ export function initGame() {
           $('#leave-dialog').close(); if (state.connected && state.snapshot) await request(buildCommand('LeaveRoom')).catch(() => {});
           disconnect(); state.snapshot = null; state.selected = null; state.lastPlay = null; renderGame(); notice('已离开。你可以重新开始或加入新的房间。'); break;
         case 'retry-command': if (state.uncertain) { const command = state.uncertain; await request(command, { trace: '查询原请求裁决' }); } break;
-        case 'export-events': exportEvents(state, transportName, chatController.getEvents()); break;
+        case 'export-events': exportEvents(state, transportName, chatController.getEvents(), session.canChat()); break;
       }
     });
   });

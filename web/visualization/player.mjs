@@ -289,10 +289,10 @@ $('#replay-animation').addEventListener('click', () => {
   renderFlow();
 });
 
-export function exportEvents({ scenario, snapshot, sceneResult }, transport, chatEvents = []) {
+export function exportEvents({ scenario, snapshot, sceneResult }, transport, chatEvents = [], chatEnabled = false) {
   const data = buildExport({
     scenario, snapshot, sceneResult, transport,
-    traces: state.traces, connection: connectionSnapshot(), chatEvents,
+    traces: state.traces, connection: connectionSnapshot(), chatEvents, chatEnabled,
   });
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
