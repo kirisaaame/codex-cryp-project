@@ -14,4 +14,4 @@ mod service;
 mod tests;
 
 pub use config::RoomConfig;
-pub use service::{Metrics, RoomService, Sink};
+pub use service::{Metrics, RoomService, ShutdownCounts, ShutdownReport, Sink};

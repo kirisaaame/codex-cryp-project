@@ -2,7 +2,7 @@
 //! 因此任何越界投影或事件次序错误都会在这里失败。
 
 use crate::config::RoomConfig;
-use crate::service::{RoomService, Sink};
+use crate::service::{RoomService, ShutdownCounts, Sink};
 use serde_json::Value;
 use sgl_domain::GameState;
 use sgl_protocol::{
@@ -1019,6 +1019,77 @@ async fn shutdown_closes_rooms() {
     let metrics = service.metrics();
     assert_eq!(metrics.rooms, 0);
     assert_eq!(metrics.bindings, 0);
+}
+
+#[tokio::test]
+async fn shutdown_logs_pending_ai_then_zeros() {
+    // AI 等待行动时停服：第一行保留清理前实测值，第二行四项必须归零。
+    let service = RoomService::spawn(RoomConfig {
+        bot_delay: Duration::from_secs(30),
+        ..RoomConfig::default()
+    });
+    let (human, mut rx) = mock();
+    let id = Uuid::new_v4();
+    service.test_submit_web(
+        &human,
+        Control::QuickStart {
+            web_demo_version: 1,
+            command_id: id,
+            scenario: "normal".to_string(),
+            display_name: "旅人".to_string(),
+        },
+    );
+    assert_eq!(status(&reply(&mut rx, id).await), "applied");
+    let started = push(&mut rx, "battle_started").await;
+    let snapshot = &payload(&started)["snapshot"];
+    let room = Uuid::parse_str(snapshot["room_id"].as_str().unwrap()).unwrap();
+    let battle = Uuid::parse_str(snapshot["battle_id"].as_str().unwrap()).unwrap();
+    let round = snapshot["round"].as_u64().unwrap() as u32;
+
+    let end = Uuid::new_v4();
+    service.test_submit(
+        &human,
+        cmd(
+            end,
+            Some(room),
+            Some(battle),
+            Some(round),
+            Action::EndTurn {},
+        ),
+    );
+    assert_eq!(status(&reply(&mut rx, end).await), "applied");
+    let pending = service.metrics();
+    assert_eq!(pending.ai_tasks, 1, "AI 行动应仍挂在任务表里");
+    assert_eq!(pending.cache_entries, 2, "开战与结束回合的裁决应已进缓存");
+
+    let report = service.shutdown().await;
+    assert_eq!(
+        report.at_stop,
+        ShutdownCounts {
+            rooms: 1,
+            bindings: 1,
+            cache_entries: 2,
+            ai_tasks: 1,
+        },
+        "清理前的四项资源量必须非零"
+    );
+    assert_eq!(
+        report.reclaimed,
+        ShutdownCounts::default(),
+        "回收后四项必须归零"
+    );
+    assert_eq!(report.connections, 1);
+    assert_eq!(
+        report.lines(),
+        [
+            "event=room_shutdown rooms=1 connections=1 bindings=1 cache_entries=2 ai_tasks=1"
+                .to_string(),
+            "event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0".to_string(),
+        ],
+        "两行日志的字段顺序与取值必须稳定"
+    );
+    let closed = until(&mut rx, |value| value["type"] == "RoomClosed").await;
+    assert_eq!(payload(&closed)["reason"], "server_shutdown");
 }
 
 #[tokio::test]

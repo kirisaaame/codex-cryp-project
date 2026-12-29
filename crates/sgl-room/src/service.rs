@@ -37,6 +37,46 @@ pub struct Metrics {
     pub cleaned: u64,
 }
 
+/// 停服日志的四项资源量。`at_stop` 是清理前的实测值，`reclaimed` 是清理后的计数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShutdownCounts {
+    pub rooms: usize,
+    pub bindings: usize,
+    pub cache_entries: usize,
+    pub ai_tasks: usize,
+}
+
+/// 停服报告：日志与回归用例共用同一份数据，计数与格式不会各写一遍。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShutdownReport {
+    pub connections: usize,
+    pub at_stop: ShutdownCounts,
+    pub reclaimed: ShutdownCounts,
+}
+
+impl ShutdownReport {
+    /// 两行日志的字段顺序固定，验收解析器按位置读取。
+    pub fn lines(&self) -> [String; 2] {
+        [
+            format!(
+                "event=room_shutdown rooms={} connections={} bindings={} cache_entries={} ai_tasks={}",
+                self.at_stop.rooms,
+                self.connections,
+                self.at_stop.bindings,
+                self.at_stop.cache_entries,
+                self.at_stop.ai_tasks
+            ),
+            format!(
+                "event=room_reclaimed rooms={} bindings={} cache_entries={} ai_tasks={}",
+                self.reclaimed.rooms,
+                self.reclaimed.bindings,
+                self.reclaimed.cache_entries,
+                self.reclaimed.ai_tasks
+            ),
+        ]
+    }
+}
+
 #[derive(Default)]
 struct Counters {
     rooms: AtomicUsize,
@@ -109,7 +149,7 @@ enum Event {
     Disconnected(ConnectionContext),
     Bot(Uuid),
     Expire(Uuid),
-    Shutdown(oneshot::Sender<()>),
+    Shutdown(oneshot::Sender<ShutdownReport>),
 }
 
 struct Inner {
@@ -152,11 +192,15 @@ impl RoomService {
     }
 
     /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。
-    pub async fn shutdown(&self) {
+    /// 返回本次停服的实测报告；actor 已退出时返回空报告。
+    pub async fn shutdown(&self) -> ShutdownReport {
         let (done, wait) = oneshot::channel();
-        if self.inner.tx.send(Event::Shutdown(done)).await.is_ok() {
-            let _ = wait.await;
+        if self.inner.tx.send(Event::Shutdown(done)).await.is_ok()
+            && let Ok(report) = wait.await
+        {
+            return report;
         }
+        ShutdownReport::default()
     }
 
     fn submit(&self, sink: &Arc<dyn Sink>, request: Request) {
@@ -333,8 +377,8 @@ impl Actor {
                 Event::Bot(room_id) => self.bot(room_id),
                 Event::Expire(room_id) => self.expire(room_id),
                 Event::Shutdown(done) => {
-                    self.shutdown();
-                    let _ = done.send(());
+                    let report = self.shutdown();
+                    let _ = done.send(report);
                     break;
                 }
             }
@@ -946,7 +990,8 @@ impl Actor {
         );
     }
 
-    fn shutdown(&mut self) {
+    /// 清理并返回两行日志的实测数据：清理前非零、清理后为零才能证明真的回收。
+    fn shutdown(&mut self) -> ShutdownReport {
         let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
         let mut closed = 0;
         for room_id in rooms {
@@ -965,16 +1010,13 @@ impl Actor {
                 );
             }
         }
-        let total = self.rooms.len();
         // 停服时刻的四项资源量：与回收后的 0 对照，才能证明清零而非本来为空。
-        let at_stop = (
-            self.bindings.len(),
-            self.rooms
-                .values()
-                .map(|room| room.cache.len())
-                .sum::<usize>(),
-            self.bots.len(),
-        );
+        let at_stop = ShutdownCounts {
+            rooms: self.rooms.len(),
+            bindings: self.bindings.len(),
+            cache_entries: self.rooms.values().map(|room| room.cache.len()).sum(),
+            ai_tasks: self.bots.len(),
+        };
         self.rooms.clear();
         self.bindings.clear();
         for (_, handle) in self.bots.drain() {
@@ -984,17 +1026,20 @@ impl Actor {
             handle.abort();
         }
         self.refresh();
-        println!(
-            "event=room_shutdown rooms={total} connections={closed} bindings={} cache_entries={} ai_tasks={}",
-            at_stop.0, at_stop.1, at_stop.2
-        );
-        println!(
-            "event=room_reclaimed rooms={} bindings={} cache_entries={} ai_tasks={}",
-            self.counters.rooms.load(Ordering::Relaxed),
-            self.counters.bindings.load(Ordering::Relaxed),
-            self.counters.cache_entries.load(Ordering::Relaxed),
-            self.counters.ai_tasks.load(Ordering::Relaxed),
-        );
+        let report = ShutdownReport {
+            connections: closed,
+            at_stop,
+            reclaimed: ShutdownCounts {
+                rooms: self.counters.rooms.load(Ordering::Relaxed),
+                bindings: self.counters.bindings.load(Ordering::Relaxed),
+                cache_entries: self.counters.cache_entries.load(Ordering::Relaxed),
+                ai_tasks: self.counters.ai_tasks.load(Ordering::Relaxed),
+            },
+        };
+        for line in report.lines() {
+            println!("{line}");
+        }
+        report
     }
 }
 
