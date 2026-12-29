@@ -3,6 +3,7 @@
 import { parseObservation, uuid } from '../../prototypes/quic-echo/evidence/records.mjs';
 import { traceIndex } from '../../prototypes/quic-echo/evidence/trace-index.mjs';
 import { collect } from '../s5/real-evidence.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 function check(ok, reason) {
   if (!ok) throw new Error('S6 evidence: ' + reason);
@@ -132,7 +133,7 @@ function correlate(c, wire, aliases, observations, restarted) {
     client_fin: fin.order, callback: callback.order, disconnected: c.disconnected, closed: c.closed };
 }
 
-function generation(source, pid, run, restarted) {
+function generation(source, pid, run, restarted, format) {
   const lines = source.split(/\r?\n/);
   const wire = indexTransport(lines, pid, run);
   const aliases = links(lines, wire.id);
@@ -149,23 +150,24 @@ function generation(source, pid, run, restarted) {
     active.rooms === 1 && active.bindings === count && active.decided === (restarted ? 0 : 5) &&
     final.decided === active.decided && final.enqueued === (restarted ? 2 : 7) &&
     final.enqueued === final.dequeued && !final.rooms && !final.bindings && !final.cache_entries &&
-    !final.ai_tasks && lines.includes('event=room_shutdown rooms=1 connections=' + count), 'resource counts');
+    !final.ai_tasks, 'resource counts');
+  const resources = roomShutdown(lines, { initial: 0, rooms: 1, connections: count, cache: active.cache_entries }, format);
   // Order numbers point into two independent lists. No cross-clock comparison.
   const transport = transportTable(wire, aliases);
   const application = observations.map(({ order, event, connection, command, attempt, room,
     battle, seq, revision, commits }) => ({ order, event, connection, command, attempt, room,
     battle, message_seq: frames.has(event) ? seq : undefined, revision, commits }));
   return { id: wire.id, port: wire.port, summary: { instance: restarted ? 'I2' : 'I1',
-    room: restarted ? 'R2' : 'R1', connections, metrics, drain_ms: wire.drain.elapsed_ms,
+    room: restarted ? 'R2' : 'R1', connections, metrics, resources, drain_ms: wire.drain.elapsed_ms,
     transport, application } };
 }
 
-export function summarize(stdout, pid, run) {
+export function summarize(stdout, pid, run, format) {
   const parts = stdout.split(/^b16_generation=(\d+) run=(B16-[0-9a-f]{20})\r?$/m);
   check(parts.length === 7 && parts[1] === '0' && parts[4] === '1' && parts[2] === run &&
     parts[5] === run, 'generation boundaries');
-  const first = generation(parts[3], pid, run, false);
-  const next = generation(parts[6], pid, run, true);
+  const first = generation(parts[3], pid, run, false, format);
+  const next = generation(parts[6], pid, run, true, format);
   check(first.id !== next.id && first.port === next.port, 'restart identity');
   const [a,b] = first.summary.connections;
   const [fresh] = next.summary.connections;

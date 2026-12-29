@@ -61,7 +61,7 @@ test('game launcher rejects outside configuration before spawn', async () => {
 
 test('missing or ambiguous evidence never certifies a browser failure', () => {
   const verify = (lines, result = 'WebTransportError', code = 20, hash = fingerprint) =>
-    verifyFailure(run, [...before, ...lines], result, { code, fingerprint: hash });
+    verifyFailure(run, [...before, ...lines], result, { code, fingerprint: hash }, 'legacy');
   assert.equal(verify(after).stage, 'handshake_failure');
   for (const [i] of after.entries()) assert.throws(() => verify(after.toSpliced(i, 1)));
   for (const extra of [after[0], after[1], 'session=1 event=accepted', 'event=room_enqueued', 'event=decode']) {

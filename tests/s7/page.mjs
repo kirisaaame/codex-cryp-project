@@ -10,6 +10,7 @@ import { capture, observe, view } from '../s6/page-observer.mjs';
 import { paired, plays, session, shutdown } from '../s6/page-check.mjs';
 import { indexTransport } from '../s6/correlate.mjs';
 import { check, verifyFailure, wireFor } from './check.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 const ca = fileURLToPath(new URL('ca.pem', labCerts));
 const hash = file => new X509Certificate(readFileSync(file)).fingerprint256.replaceAll(':', '').toLowerCase();
@@ -131,13 +132,13 @@ export async function game(browser, run) {
       if (standard) lines = stopped.lines;
       const wire = standard ? indexTransport(lines, stopped.pid, run.alias) : wireFor(run, lines);
       check(wire.id === run.instance && wire.port === run.udpPort, 'control instance');
-      check(wire.connections.length === 2 && !Object.values(counts).some(Boolean) &&
-        lines.includes('event=room_shutdown rooms=1 connections=2'), 'duel');
+      check(wire.connections.length === 2 && !Object.values(counts).some(Boolean), 'duel');
+      const resources = roomShutdown(lines, { initial: 0, rooms: 1, connections: 2, cache: 4 });
       const tables = clients.map((c, i) => session(c, wire, 'C' + (i + 1)));
       const result = plays({ clients, views, first: { lines } }, wire, tables, 1);
       const notices = await Promise.all(pages.map(async (p, i) =>
         shutdown(clients[i], views[1][i], await view(p), tables[i])));
-      return { join_ms, counts, tables, result, notices };
+      return { join_ms, counts, tables, result, notices, resources };
     } finally { await ctx.close(); }
   }
   return { finish };

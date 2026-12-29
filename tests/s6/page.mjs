@@ -9,6 +9,7 @@ import { startRoom } from './room-process.mjs';
 import { missingCerts } from './missing-certs.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { assess, negatives } from './page-check.mjs';
+import { roomFormat } from '../room-shutdown.mjs';
 
 const cwd = resolve(process.argv[2] ?? '.');
 const load = file => import(pathToFileURL(join(cwd, file)));
@@ -130,7 +131,7 @@ async function exercise(browser, probe) {
     const second = await room.stop();
     step = 'correlation';
     for (const key of Object.keys(counts)) counts[key] += probe.counts[key];
-    const data = { run, first, second, offline: probe.offline, control, views, clients, end, old, opening, current,
+    const data = { run, first, second, format: roomFormat(cwd), offline: probe.offline, control, views, clients, end, old, opening, current,
       teammate, after, cancelled, exit, elapsed, counts };
     const result = assess(data);
     const rejected = negatives(data);

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import { uuid } from '../../prototypes/quic-echo/evidence/records.mjs';
 import { indexTransport, transportTable } from './correlate.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 function check(ok, reason) {
   if (!ok) throw new Error('B163: ' + reason);
@@ -160,7 +161,8 @@ export function assess(d) {
   const a = indexTransport(d.first.lines, d.first.pid, d.run);
   const b = indexTransport(d.second.lines, d.second.pid, d.run);
   check(a.connections.length === 2 && b.connections.length === 3 && a.id !== b.id && a.port === b.port &&
-    a.port === 4433 && d.first.lines.includes('event=room_shutdown rooms=1 connections=2'), 'generations');
+    a.port === 4433, 'generations');
+  const resources = roomShutdown(d.first.lines, { initial: 0, rooms: 1, connections: 2, cache: 5 }, d.format);
   const [host, peer] = d.clients;
   summary(d.offline, d.run, 'failed');
   check(!frames(d.offline).length && !events(d.offline, 'sent').length, 'offline');
@@ -193,7 +195,7 @@ export function assess(d) {
   check(leave.data.room_id === d.opening[0].room_id && receipt.command_id === leave.data.command_id &&
     receipt.type === 'LeaveRoomResult' && receipt.payload.status === 'applied' && d.elapsed <= 3000 &&
     binding(d.teammate, b) && equal(frames(d.teammate).at(-1).payload.snapshot, d.opening[1]), 'exit');
-  return { offline: 'failed', control_unchanged: true, sessions: [...tables, old, exit],
+  return { offline: 'failed', control_unchanged: true, resources, sessions: [...tables, old, exit],
     transport: { I1: transport(a, d.clients, 1), I2: transport(b, [d.old, d.exit, d.teammate], 3) },
     plays: plays(d, a, tables),
     shutdown: shutdowns, restart: { same_port: true, new_instance: true, old_room: 'ROOM_NOT_FOUND',

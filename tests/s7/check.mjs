@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { verifyCodes } from '../../prototypes/quic-echo/certificate-evidence.mjs';
 import { indexTransport } from '../s6/correlate.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 export function check(ok, label) {
   if (!ok) throw new Error('S7: ' + label);
@@ -38,22 +39,23 @@ export function wireFor(run, lines) {
   return wire;
 }
 
-export function verifyFailure(run, lines, outcome, diagnostic) {
+export function verifyFailure(run, lines, outcome, diagnostic, format) {
   const { fixture, fingerprint, udpPort } = run;
   check(outcome === 'WebTransportError' && diagnostic.code > 0 && diagnostic.code === verifyCodes[fixture] &&
     diagnostic.fingerprint === fingerprint && /^[0-9a-f]{64}$/.test(fingerprint), 'leaf diagnostic');
   const events = lines.slice(8);
+  const resources = roomShutdown(lines, { initial: 0, rooms: 0, connections: 0, cache: 0 }, format);
   check(lines[7] === 'event=ready url=https://localhost:' + udpPort + '/game' &&
     lines[2] === 'event=room_init rooms=0' &&
     events[0]?.startsWith('session=1 event=incoming port=' + udpPort + ' peer=') &&
     events[1] === 'event=cert_selected sha256=' + fingerprint &&
     events[2] === 'session=1 event=error' && events[3] === 'session=1 event=closed' &&
-    events[4] === 'event=room_shutdown rooms=0 connections=0' &&
-    events.slice(4, -3).every(l => l === events[4]) &&
+    events.length === (resources.legacyTail || resources.reclaimed ? 9 : 8) &&
+    events.slice(4, -3).every(l => /^event=room_(shutdown|reclaimed) /.test(l)) &&
     /^event=drained elapsed_ms=\d+ cancelled=0$/.test(events.at(-3)) &&
     /^event=endpoint_idle elapsed_ms=\d+ timeout=false$/.test(events.at(-2)) &&
     events.at(-1) === 'event=stopped', 'single failed handshake, no application');
-  return { stage: 'handshake_failure', browser: outcome, browserCause: 'undetermined',
+  return { stage: 'handshake_failure', browser: outcome, browserCause: 'undetermined', resources,
     ready: true, selectedLeaf: fingerprint, incoming: 1, accepted: 0,
     openssl: diagnostic.code, hello: 0, join: 0, newRooms: 0 };
 }

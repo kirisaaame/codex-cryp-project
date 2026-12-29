@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { check, wireFor } from './check.mjs';
 import { paired } from '../s6/page-check.mjs';
+import { roomShutdown } from '../room-shutdown.mjs';
 
 // The S6 UI has no S7 controls yet. Drive the same browser session module
 // through its public API. No fabricated frames, replies or server decisions.
@@ -225,7 +226,7 @@ export async function business(browser, run, lines, stop, oldRun, mode) {
       check(ok, 'ordinary opening');
       await stop();
       await p.waitForFunction(() => window.testRoom.received.at(-1).type === 'RoomClosed');
-      return { clients: await verify(1) };
+      return verify(1);
     } else {
       if (mode === 'duplicate') {
         await seat(null, false);
@@ -239,17 +240,19 @@ export async function business(browser, run, lines, stop, oldRun, mode) {
       const result = await ({ duplicate, forged, rules })[mode](a, b, before);
       await stop();
       for (const p of [a, b]) await p.waitForFunction(() => window.testRoom.received.at(-1).type === 'RoomClosed');
-      return { ...result, clients: await verify(2) };
+      return { ...result, ...await verify(2) };
     }
   } finally { await ctx.close(); }
 
   async function verify(count) {
-    check(lines.includes('event=room_shutdown rooms=' + Number(count > 0) + ' connections=' + count), 'occupied seats');
+    const cache = { ordinary: 0, duplicate: 5, forged: 1, rules: 6 }[mode];
+    const resources = roomShutdown(lines, { initial: Number(mode !== 'ordinary'), rooms: 1, connections: count, cache });
     const wire = wireFor(run, lines);
     check(wire.connections.length === pages.length, 'session count');
-    return Promise.all(pages.map(async (p, i) => correlate(wire, lines, await p.evaluate(() => {
+    const clients = await Promise.all(pages.map(async (p, i) => correlate(wire, lines, await p.evaluate(() => {
       const { received, sent, traces } = window.testRoom;
       return { received, sent, traces: [...traces.values()] };
     }), i)));
+    return { clients, resources };
   }
 }
