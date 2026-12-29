@@ -643,7 +643,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         let mut lab = Lab::start(0)?;
         let mut healthy = lab.connect().await?;
         let peer = lab.admit(&mut healthy).await?;
-        let hello = lab.connect().await?;
+        let mut hello = lab.connect().await?;
         let mut stalled = Vec::new();
         for _ in 0..2 {
             let mut stream = lab.connect().await?;
@@ -662,7 +662,20 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         stop.send(()).unwrap();
         receive(&mut healthy.rx, 2, id, "SERVER_BUSY").await;
         assert!(frame::read(&mut healthy.rx).await?.is_none());
-        lab.closed(healthy.ctx).await;
+        // Both responsive streams finish before the stalled writers. Their
+        // independent QUIC acknowledgements can arrive in either order.
+        assert!(frame::read(&mut hello.rx).await?.is_none());
+        let mut responsive = vec![healthy.ctx, hello.ctx];
+        while !responsive.is_empty() {
+            let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
+                panic!("missing responsive disconnect")
+            };
+            let i = responsive
+                .iter()
+                .position(|c| *c == ctx)
+                .expect("unexpected early disconnect");
+            responsive.swap_remove(i);
+        }
         assert!(start.elapsed() < Duration::from_secs(1));
         // No new handshake may reach the application during the drain.
         assert!(
@@ -670,7 +683,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
                 .await
                 .is_err()
         );
-        let mut pending = vec![hello.ctx, stalled[0].ctx, stalled[1].ctx];
+        let mut pending = vec![stalled[0].ctx, stalled[1].ctx];
         while !pending.is_empty() {
             let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
                 panic!("missing disconnect")
