@@ -47,6 +47,7 @@ export async function ordinaryRoom(cwd, records, { seen, spawnRoom = spawn, time
         /^event=(room_config|room_init|room_listen|room_ready|instance|policy|ready|startup_error|stopped|forced)\b/.exec(line)?.[1];
       if (!stage) return;
       received(pid ? 'pid_received' : 'stdout_received');
+      if (stage === 'ready') received('ready_received');
       mark(stage);
       if (stage === 'stopped' || stage === 'forced') report[stage] = true;
       else if (!readiness.outcome && stopStarted === undefined && elapsed() < timeoutMs) readiness.last = stage;

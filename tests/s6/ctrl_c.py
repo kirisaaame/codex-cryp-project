@@ -122,6 +122,12 @@ with subprocess.Popen(
                     point("rust_before", int(write[1]))
                     point("rust_after", int(write[2]))
                     continue
+                if ordinary_trace and record.startswith(b"room_clock="):
+                    clock = re.fullmatch(
+                        rb"room_clock=(prepare_start|prepared|ready_before|ready_after) (\d{1,9})\r?\n", record)
+                    if clock:
+                        point(clock[1].decode("ascii"), int(clock[2]))
+                    continue
                 port = re.fullmatch(rb"room_udp_port=([1-9][0-9]{0,4})\r?\n", record)
                 if port and int(port[1]) <= 65535:
                     diagnostic(record.rstrip().decode("ascii"))
@@ -182,6 +188,9 @@ with subprocess.Popen(
 
     threading.Thread(target=watch, daemon=True).start()
     for line in room.stdout:
+        final_ready = ordinary_trace and line.startswith(b"event=ready ")
+        if final_ready:
+            point("ready_read", offset())
         if timing:
             first = time.perf_counter_ns()
             point("stdout_read", offset())
@@ -193,6 +202,8 @@ with subprocess.Popen(
                 signal_ready.set()
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
+        if final_ready:
+            point("ready_forwarded", offset())
     code = room.wait()
     if observed_room:
         reader.join()

@@ -13,7 +13,7 @@ export function check(ok, label) {
 
 // Common wall origin for these observations only. Either side of a pipe
 // may run before the writer resumes, including before Popen returns.
-export function checkStartup({ startup_ms: t, readiness: r, clockSkew }) {
+export function checkStartup({ startup_ms: t, readiness: r, clockSkew, generation }) {
   check(t && !clockSkew, 'startup clock unavailable');
   function ordered(...names) {
     return names.every((name, i) => Number.isSafeInteger(t[name]) && t[name] >= 0 &&
@@ -30,6 +30,14 @@ export function checkStartup({ startup_ms: t, readiness: r, clockSkew }) {
     ordered('rust_before', 'entry_read') &&
     ordered('popen_return', 'stdout_read') && received('stdout_read', 'stdout_received') &&
     ordered('rust_after', 'stdout_read'), 'startup clock order');
+  if (generation !== undefined) {
+    // Reader and writer can resume in either order after a pipe write.
+    // Never require ready_after <= ready_read or flushed <= received.
+    check(ordered('rust_after', 'prepare_start', 'prepared', 'ready_before', 'ready_after') &&
+      ordered('ready_before', 'ready_read', 'ready_forwarded') &&
+      ordered('stdout_read', 'ready_read') && received('ready_read', 'ready_received'),
+      'ordinary final ready clock order');
+  }
   // Cross-check wall offsets against local monotonic durations. No new
   // readiness deadline and no ordering between stdout and stderr delivery.
   check(Math.abs(t.popen_return - t.popen_start - r.popen_ms) <= 20 &&
