@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createLauncher, diagnostic } from '../../server/experiments/launcher.mjs';
+import { confirmStart } from '../../server/experiments/confirm.mjs';
 import { labCerts } from '../../prototypes/quic-echo/serve.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { revision } from '../s5/evidence.mjs';
@@ -52,9 +53,18 @@ async function transitions() {
   await assert.rejects(launcher.start('normal', { signal: AbortSignal.abort() }), { name: 'AbortError' });
   check(records.size === before, 'cancel started a process');
   stage = 'switch';
-  const previous = await launcher.start('duplicate_request');
+  const ask = (switching, answer) => prompt => {
+    check(prompt.includes('输入 yes 确认') && prompt.includes('中止并清理当前实验') === switching &&
+      prompt.includes(switching ? '数值伪造' : '重复请求'), 'confirmation prompt');
+    return answer;
+  };
+  check(!await confirmStart(launcher, 'duplicate_request', null, ask(false, 'no')) &&
+    records.size === before, 'cancelled confirmation started a room');
+  const previous = await confirmStart(launcher, 'duplicate_request', null, ask(false, 'yes'));
+  check(!await confirmStart(launcher, 'forged_value', previous, ask(true, '')) &&
+    records.size === before + 1 && !records.get(previous.alias).includes('event=stopped'), 'cancelled switch');
   const cancel = new AbortController();
-  const next = await launcher.start('forged_value', { signal: cancel.signal });
+  const next = await confirmStart(launcher, 'forged_value', previous, ask(true, 'yes'), cancel.signal);
   check(previous.run_id !== next.run_id && previous.instance !== next.instance &&
     previous.alias !== next.alias && records.get(previous.alias).at(-1) === 'event=stopped', 'switch');
   await finish(previous);
@@ -62,7 +72,8 @@ async function transitions() {
   await Promise.all([launcher.stop(), launcher.stop()]);
   await finish(next);
   const idle = run => roomShutdown(records.get(run.alias), { initial: 1, rooms: 1, connections: 0, cache: 0 });
-  results.push({ stage, alias: previous.alias, interrupted: next.alias, resources: [idle(previous), idle(next)] });
+  results.push({ stage, alias: previous.alias, interrupted: next.alias, resources: [idle(previous), idle(next)],
+    prompts: { cancelBeforeStart: true, confirmed: true, cancelKeptRoom: true, switchWarning: true } });
   stage = 'abnormal';
   const own = await launcher.start('normal');
   // PID is from the private supervisor pipe, before any browser can enter.

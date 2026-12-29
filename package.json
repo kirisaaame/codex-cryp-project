@@ -7,6 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "s7:lab": "node server/experiments/lab.mjs",
     "start": "node server/index.mjs",
     "lan": "node server/lan/host.mjs",
     "lan:open": "node server/lan/browser.mjs",
