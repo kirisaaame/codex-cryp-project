@@ -1,6 +1,8 @@
+mod chat;
 mod replies;
 mod strict;
 
+pub use chat::*;
 pub use replies::*;
 
 use jsonschema::{Validator, error::ValidationErrorKind};
