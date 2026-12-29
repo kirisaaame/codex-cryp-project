@@ -126,6 +126,7 @@ impl Lab {
                 Duration::from_secs(30),
                 cert.clone(),
                 PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec()).unwrap(),
+                false,
             )
         })?;
         let port = server.port();
