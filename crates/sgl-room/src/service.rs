@@ -192,15 +192,13 @@ impl RoomService {
     }
 
     /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。
-    /// 返回本次停服的实测报告；actor 已退出时返回空报告。
-    pub async fn shutdown(&self) -> ShutdownReport {
+    /// 返回本次停服的实测报告；actor 已退出时返回 `None`，调用方不会重复打印。
+    pub async fn shutdown(&self) -> Option<ShutdownReport> {
         let (done, wait) = oneshot::channel();
-        if self.inner.tx.send(Event::Shutdown(done)).await.is_ok()
-            && let Ok(report) = wait.await
-        {
-            return report;
+        if self.inner.tx.send(Event::Shutdown(done)).await.is_ok() {
+            return wait.await.ok();
         }
-        ShutdownReport::default()
+        None
     }
 
     fn submit(&self, sink: &Arc<dyn Sink>, request: Request) {
@@ -379,13 +377,14 @@ impl Actor {
                 Event::Shutdown(done) => {
                     let report = self.shutdown();
                     let _ = done.send(report);
-                    break;
+                    // 显式停服只走一次：两行日志在这里产出，actor 随后退出。
+                    return;
                 }
             }
             self.refresh();
         }
-        // 通道关闭时不再有客户端可通知，直接回收。
-        self.shutdown();
+        // 通道关闭时不再有客户端可通知，只回收，不打印停服两行。
+        self.cleanup();
     }
 
     fn refresh(&self) {
@@ -990,8 +989,18 @@ impl Actor {
         );
     }
 
-    /// 清理并返回两行日志的实测数据：清理前非零、清理后为零才能证明真的回收。
+    /// 显式停服：清理一次并打印两行日志，报告与日志同源于一份数据。
     fn shutdown(&mut self) -> ShutdownReport {
+        let report = self.cleanup();
+        for line in report.lines() {
+            println!("{line}");
+        }
+        report
+    }
+
+    /// 清理并返回两行日志的实测数据：清理前非零、清理后为零才能证明真的回收。
+    /// 只做清理，不打印：通道自然关闭时没有客户端可通知，也不该再打一组日志。
+    fn cleanup(&mut self) -> ShutdownReport {
         let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
         let mut closed = 0;
         for room_id in rooms {
@@ -1026,7 +1035,7 @@ impl Actor {
             handle.abort();
         }
         self.refresh();
-        let report = ShutdownReport {
+        ShutdownReport {
             connections: closed,
             at_stop,
             reclaimed: ShutdownCounts {
@@ -1035,11 +1044,7 @@ impl Actor {
                 cache_entries: self.counters.cache_entries.load(Ordering::Relaxed),
                 ai_tasks: self.counters.ai_tasks.load(Ordering::Relaxed),
             },
-        };
-        for line in report.lines() {
-            println!("{line}");
         }
-        report
     }
 }
 

@@ -1062,7 +1062,7 @@ async fn shutdown_logs_pending_ai_then_zeros() {
     assert_eq!(pending.ai_tasks, 1, "AI 行动应仍挂在任务表里");
     assert_eq!(pending.cache_entries, 2, "开战与结束回合的裁决应已进缓存");
 
-    let report = service.shutdown().await;
+    let report = service.shutdown().await.expect("首次停服必须返回报告");
     assert_eq!(
         report.at_stop,
         ShutdownCounts {
@@ -1088,8 +1088,36 @@ async fn shutdown_logs_pending_ai_then_zeros() {
         ],
         "两行日志的字段顺序与取值必须稳定"
     );
+    // 重复调用不得再产出报告：进程输出每组实例只有一对停服日志。
+    assert!(
+        service.shutdown().await.is_none(),
+        "第二次停服必须返回 None，不能再打一组"
+    );
     let closed = until(&mut rx, |value| value["type"] == "RoomClosed").await;
     assert_eq!(payload(&closed)["reason"], "server_shutdown");
+}
+
+#[tokio::test]
+async fn shutdown_empty_instance_prints_one_pair() {
+    // 空房停服也必须只产出一对日志：首行四项为零，次行仍为零，且不能因此不打。
+    let service = RoomService::spawn(RoomConfig::default());
+    let report = service.shutdown().await.expect("空房停服同样要返回报告");
+    assert_eq!(report.connections, 0, "没有连接可通知");
+    assert_eq!(report.at_stop, ShutdownCounts::default(), "空房四项本为零");
+    assert_eq!(report.reclaimed, ShutdownCounts::default());
+    assert_eq!(
+        report.lines(),
+        [
+            "event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0"
+                .to_string(),
+            "event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0".to_string(),
+        ],
+        "空房也只输出这两行"
+    );
+    assert!(
+        service.shutdown().await.is_none(),
+        "重复停服返回 None，不得再打一组"
+    );
 }
 
 #[tokio::test]
