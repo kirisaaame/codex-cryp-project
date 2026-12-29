@@ -242,3 +242,37 @@ test('clock check allows concurrent delivery but detects missing, reversed and s
   }
   assert.throws(() => checkStartup({ startup_ms, readiness, clockSkew: true }), /clock/);
 });
+
+test('ordinary final ready measurements distinguish delayed relay and Node handling without imposing writer order', () => {
+  const startup_ms = { popen_start: 12, popen_return: 15, pid_received: 16, rust_before: 21,
+    rust_after: 22, entry_read: 23, entry_received: 24, stdout_read: 25, stdout_received: 25,
+    prepare_start: 35, prepared: 55, ready_before: 56, ready_after: 59,
+    ready_read: 57, ready_forwarded: 60, ready_received: 58 };
+  const readiness = { popen_ms: 3, room_entry_ms: 8, first_line_ms: 10 };
+  const verify = delta => checkStartup({ generation: 1, readiness, startup_ms: { ...startup_ms, ...delta } });
+  verify({});
+  verify({ ready_read: 8300, ready_forwarded: 8301, ready_received: 8300 });
+  verify({ ready_received: 8300 });
+  for (const delta of [{ prepared: 33 }, { ready_before: 54 }, { ready_after: 55 }, { ready_read: 52 },
+    { ready_read: undefined }, { ready_forwarded: 56 }, { ready_received: 20 }]) {
+    assert.throws(() => verify(delta), /final ready/);
+  }
+});
+
+test('final ready diagnostics never authorize startup or replace the first observation', () => {
+  const report = { readiness: { last: 'policy', outcome: 'timeout' } };
+  const read = supervisorReader(report, assert.fail, assert.fail, assert.fail, assert.fail);
+  for (const key of ['prepare_start', 'prepared', 'ready_before', 'ready_after', 'ready_read', 'ready_forwarded']) {
+    read('supervisor=clock ' + key + ' 10');
+    assert.equal(report.startup_ms[key], 10);
+  }
+  assert.equal(report.supervisorError, undefined);
+  for (const item of ['ready_forwarded 9000', 'ready_received 0', 'ready_read 12 private', 'ready_after 1800000000000']) {
+    read('supervisor=clock ' + item);
+  }
+  assert(report.supervisorError);
+  assert.equal(report.startup_ms.ready_forwarded, 10);
+  assert.equal(report.startup_ms.ready_received, undefined);
+  assert.deepEqual(report.readiness, { last: 'policy', outcome: 'timeout' });
+  assert.doesNotMatch(JSON.stringify(report), /private|1800000000000/);
+});

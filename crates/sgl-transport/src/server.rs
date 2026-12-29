@@ -19,6 +19,20 @@ use wtransport::{
 const MAX_SESSIONS: usize = 16;
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
+// Private S6 test observations only. These offsets never drive a deadline,
+// change the public startup sequence or activate the isolated room path.
+fn startup_point(stage: &str) {
+    if std::env::var("SGL_S6_STARTUP_TRACE").as_deref() == Ok("1")
+        && std::env::var_os("SGL_QUIC_ISOLATION").is_none()
+        && let Ok(origin) = std::env::var("SGL_SPAWN_MS")
+        && let Ok(origin) = origin.parse::<u128>()
+        && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        && let Some(ms) = now.as_millis().checked_sub(origin)
+    {
+        eprintln!("room_clock={stage} {ms}");
+    }
+}
+
 // Keep both endpoints alive until the last writers finish or the common
 // deadline expires. Reap cancelled tasks too, so session guards have run.
 async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
@@ -180,12 +194,16 @@ impl Server {
         handler: impl Handler,
         stop: impl Future<Output = Result<()>>,
     ) -> Result<()> {
-        sgl_protocol::prepare();
         let lan = self.lan.as_ref().map(|(gate, _)| gate.clone());
+        if lan.is_none() {
+            startup_point("prepare_start");
+        }
+        sgl_protocol::prepare();
         let instance = if let Some(gate) = &lan {
             ensure!(handler.experiment().is_none());
             gate.instance
         } else {
+            startup_point("prepared");
             let instance = Uuid::new_v4();
             println!("event=instance server_instance_id={instance}");
             instance
@@ -260,7 +278,9 @@ impl Server {
         let exchange = Arc::new(exchange);
         println!("event=policy tls=1.3 suite=TLS_AES_256_GCM_SHA384 group=X25519 early_data=0");
         if lan.is_none() {
+            startup_point("ready_before");
             println!("event=ready url=https://localhost:{port}/game");
+            startup_point("ready_after");
         }
         let mut tasks = JoinSet::new();
         let mut next = 0_u64;

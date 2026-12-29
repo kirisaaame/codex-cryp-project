@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { checkPagePair } from '../a-acceptance/page-pair.mjs';
 import { revision } from '../s5/evidence.mjs';
-import { released } from '../s7/check.mjs';
+import { checkStartup, released } from '../s7/check.mjs';
 
 const candidate = revision('.');
 assert.equal(candidate.dirty, false, 'page-pair requires a clean candidate');
@@ -21,6 +21,27 @@ function round(mode) {
   const report = JSON.parse(readFileSync('artifacts/b163/' + run + '/report.json', 'utf8'));
   assert.equal(report.run, run);
   assert.equal(report.staleMode, mode);
+  const startup = JSON.parse(readFileSync('artifacts/b163/' + run + '/startup.json', 'utf8'));
+  assert.equal(startup.run, run);
+  assert.equal(startup.staleMode, mode);
+  assert.deepEqual(startup.candidate, candidate);
+  assert.deepEqual(startup.observer, candidate);
+  assert.equal(startup.tcp_rebound, true);
+  assert.deepEqual(startup.rooms.map(r => r.generation), [1, 2]);
+  for (const life of startup.rooms) {
+    assert.equal(life.readiness.outcome, 'ready');
+    assert.equal(life.readiness.limit_ms, 8000);
+    assert(life.readiness.elapsed_ms <= 8000 && life.udp_rebound && life.stopped &&
+      !life.forced && !life.cleanup_failed && !life.supervisorError && !life.interrupt_failure);
+    assert.equal(life.exit, 0);
+    assert.equal(life.room_exit, 0);
+    if (process.platform === 'win32') checkStartup(life);
+    const stages = life.timeline.map(s => s.stage);
+    const order = ['room_config', 'room_init', 'room_ready', 'instance', 'policy', 'ready',
+      'confirmed', 'stop_requested', 'stopped', 'close'];
+    assert(order.every((s, i) => stages.includes(s) && stages.indexOf(s) === stages.lastIndexOf(s) &&
+      (!i || stages.indexOf(s) > stages.indexOf(order[i - 1]))));
+  }
   const c3 = report.result.sessions.find(s => s.alias === 'C3');
   assert.deepEqual(c3.messages.map(m => m.action), ['Hello', 'JoinRoom']);
   const steps = c3.steps;

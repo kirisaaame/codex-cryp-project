@@ -142,3 +142,25 @@ test('initialization, early exit or absence of transport ready cannot start a ga
     assert.notEqual(child.exitCode, null);
   }
 });
+
+test('ordinary spawn consumes the original budget and late ready lines cannot confirm', async () => {
+  const { child, spawnRoom } = fake(normal);
+  await assert.rejects(startRoom('.', { timeoutMs: 10, spawnRoom() {
+    const process = spawnRoom();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    return process;
+  } }), e => e.code === 'ROOM_READY_TIMEOUT' && e.elapsed_ms >= 10);
+  assert.equal(child.exitCode, 0);
+});
+
+test('ordinary timeout preserves its own outcome even when cleanup fails', async () => {
+  const { child, spawnRoom } = fake([]);
+  child.stdin.prependOnceListener('finish', () => {
+    child.exitCode = 7;
+    child.stdout.end('event=forced\n');
+    child.emit('close', 7);
+  });
+  await assert.rejects(startRoom('.', { spawnRoom, timeoutMs: 20 }),
+    e => e.code === 'ROOM_READY_TIMEOUT' && e.cleanupFailed && e.stop_ms >= 0);
+  assert.equal(child.exitCode, 7);
+});

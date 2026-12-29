@@ -1,5 +1,8 @@
 // Independent of the browser and all physical interfaces. No machine trust changes.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { certs } from '../../server/loopback-https.mjs';
@@ -51,3 +54,38 @@ try {
 assert.ok((await child.exited).clean);
 await child.close();
 console.log('Two distinct IP leaves, invalid startup rejected, abort/reissue and clean stop passed');
+
+// The launcher ignores stdout/stderr. Inspect both on a real loopback child
+// with S6 tracing inherited, keeping the LAN boot and ready pipes private.
+async function checkPrivateReady() {
+  const binary = 'target/debug/sgl-room' + (process.platform === 'win32' ? '.exe' : '');
+  const env = { ...process.env, SGL_S6_STARTUP_TRACE: '1', SGL_SPAWN_MS: String(Date.now()) };
+  delete env.SSLKEYLOGFILE;
+  delete env.SGL_SESSION_DIAGNOSTICS;
+  const proc = spawn(binary, ['--lan-chat-test'], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 15000,
+  });
+  const done = once(proc, 'close');
+  const [, , , input, output] = proc.stdio;
+  let stdout = '', stderr = '';
+  proc.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  proc.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  const replies = createInterface({ input: output });
+  const ready = [];
+  replies.on('line', line => {
+    const message = JSON.parse(line);
+    if (message.type === 'ready') {
+      ready.push(message.pid);
+      input.end('{"type":"stop"}\n');
+    }
+  });
+  input.write(JSON.stringify({ type: 'boot', address: local.address, page_port: local.testPagePort,
+    ca: local.ca.toString(), cert: local.quic.cert.toString(), key: local.quic.key.toString() }) + '\n');
+  assert.deepEqual(await done, [0, null]);
+  assert.deepEqual(ready, [proc.pid]);
+  assert.ok(stdout.includes('event=policy '));
+  assert.ok(!/event=(ready|instance)\b|room_(phase|clock|entry_write)=/.test(stdout + '\n' + stderr));
+}
+await checkPrivateReady();
+console.log('LAN ready stayed on the private pipe with S6 tracing enabled');

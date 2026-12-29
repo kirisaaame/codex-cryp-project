@@ -23,18 +23,19 @@ fn main() -> Result<()> {
     ) {
         return lan_child::run().map_err(|_| anyhow::anyhow!("LAN child stopped"));
     }
-    // Diagnostic offsets only for the isolated local supervisor. Keep the
-    // public stdout sequence and the ordinary room's logs unchanged.
+    // S6 can opt into the private timing pipe without enabling isolation,
+    // changing the ordinary runtime or polling for early cancellation.
     let start = std::time::Instant::now();
     let isolated = std::env::var_os("SGL_QUIC_ISOLATION").is_some();
+    let observed = isolated || std::env::var("SGL_S6_STARTUP_TRACE").as_deref() == Ok("1");
     let phase = |name: &str| {
-        if isolated {
+        if observed {
             eprintln!("room_phase={name} {}", start.elapsed().as_millis());
         }
     };
     // Bracket the first stderr write. The supervisor may already have read
     // the line before this thread resumes. Never use wall time for deadlines.
-    if isolated {
+    if observed {
         let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let before = clock();
         phase("entered");
@@ -186,11 +187,11 @@ async fn serve(
     let mut service = None;
     let mut received = None;
     let result = start(args, &mut service, |name, port| {
+        if isolated && let Some(port) = port {
+            eprintln!("room_udp_port={port}");
+        }
+        phase(name);
         if isolated {
-            if let Some(port) = port {
-                eprintln!("room_udp_port={port}");
-            }
-            phase(name);
             // Sample the same pinned listener between synchronous operations.
             // A pending listener is polled again by the service with its real
             // waker. A blocking system call itself cannot be preempted here.

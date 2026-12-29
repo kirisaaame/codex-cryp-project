@@ -1,0 +1,453 @@
+{
+  "base": "f7a748f2502df0fdf71e2e3d560cd9158475e5d9",
+  "code": "8acc650f36933b42db3763000539537b3411ebb0",
+  "limit_ms": 8000,
+  "baseline": "53de68a466144c1ecb8dfe5406e03f1fee382d74",
+  "baseline_tree": "ed76d7d59b7412614bc4250c065f6fc02b4748a4",
+  "baseline_binary_sha256": "7E6E0638CDCB91BBED26CE992EE1FF9C84D7D8A142A94E5FFC9BDD537ABF24B5",
+  "candidate": "75fd2dcabd88d51968a8e78356a65372dafce48a",
+  "tree": "39a85ddbc1809c45611bd57499a8cb250f4695b1",
+  "binary_sha256": "B46C2CCBACACB6D0E6F23F887AF8223860857B0752FD21769D8C438D0C85AE8F",
+  "baseline_runs": [
+    {
+      "alias": "B163-0edcd6776eaf02582756",
+      "mode": "closed",
+      "negatives": 21,
+      "cancelled": [
+        0,
+        0
+      ],
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 577,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 331,
+            "popen_return": 393,
+            "pid_received": 393,
+            "entry_read": 512,
+            "entry_received": 511,
+            "rust_before": 512,
+            "rust_after": 512,
+            "stdout_read": 516,
+            "stdout_received": 514
+          },
+          "stop_ms": 144,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        },
+        {
+          "generation": 2,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 474,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 272,
+            "popen_return": 308,
+            "pid_received": 307,
+            "entry_read": 408,
+            "entry_received": 407,
+            "rust_before": 408,
+            "rust_after": 408,
+            "stdout_read": 412,
+            "stdout_received": 410
+          },
+          "stop_ms": 94,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    },
+    {
+      "alias": "B163-7f4bb6da7397a819ccce",
+      "mode": "held",
+      "negatives": 21,
+      "cancelled": [
+        0,
+        0
+      ],
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 456,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 236,
+            "popen_return": 278,
+            "pid_received": 282,
+            "entry_read": 379,
+            "entry_received": 380,
+            "rust_before": 379,
+            "rust_after": 379,
+            "stdout_read": 384,
+            "stdout_received": 384
+          },
+          "stop_ms": 130,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        },
+        {
+          "generation": 2,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 553,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 300,
+            "popen_return": 336,
+            "pid_received": 338,
+            "entry_read": 484,
+            "entry_received": 485,
+            "rust_before": 484,
+            "rust_after": 484,
+            "stdout_received": 486,
+            "stdout_read": 487
+          },
+          "stop_ms": 148,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    }
+  ],
+  "stale_runs": [
+    {
+      "alias": "B163-06ada80455d5543dd59c",
+      "mode": "closed",
+      "negatives": 21,
+      "cancelled": [
+        0,
+        0
+      ],
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 457,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 254,
+            "popen_return": 295,
+            "pid_received": 296,
+            "entry_read": 389,
+            "entry_received": 390,
+            "rust_before": 389,
+            "rust_after": 389,
+            "stdout_read": 394,
+            "stdout_received": 393,
+            "prepare_start": 410,
+            "prepared": 455,
+            "ready_read": 455,
+            "ready_forwarded": 455,
+            "ready_before": 455,
+            "ready_after": 455,
+            "ready_received": 455
+          },
+          "stop_ms": 142,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        },
+        {
+          "generation": 2,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 477,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 233,
+            "popen_return": 277,
+            "pid_received": 280,
+            "entry_read": 410,
+            "entry_received": 411,
+            "rust_before": 410,
+            "rust_after": 410,
+            "stdout_received": 414,
+            "stdout_read": 415,
+            "prepare_start": 430,
+            "ready_received": 475,
+            "prepared": 476,
+            "ready_read": 476,
+            "ready_forwarded": 476,
+            "ready_before": 476,
+            "ready_after": 476
+          },
+          "stop_ms": 112,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    },
+    {
+      "alias": "B163-ba08a96652c64f443447",
+      "mode": "held",
+      "negatives": 21,
+      "cancelled": [
+        0,
+        0
+      ],
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 455,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 245,
+            "popen_return": 280,
+            "pid_received": 282,
+            "entry_read": 391,
+            "entry_received": 392,
+            "rust_before": 391,
+            "rust_after": 391,
+            "stdout_received": 394,
+            "stdout_read": 394,
+            "prepare_start": 409,
+            "prepared": 452,
+            "ready_before": 452,
+            "ready_after": 452,
+            "ready_read": 452,
+            "ready_forwarded": 452,
+            "ready_received": 452
+          },
+          "stop_ms": 124,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        },
+        {
+          "generation": 2,
+          "last": "ready",
+          "outcome": "ready",
+          "elapsed_ms": 478,
+          "confirmed": true,
+          "startup_ms": {
+            "popen_start": 263,
+            "popen_return": 309,
+            "pid_received": 312,
+            "entry_read": 417,
+            "entry_received": 418,
+            "rust_before": 416,
+            "rust_after": 417,
+            "stdout_read": 419,
+            "stdout_received": 419,
+            "prepare_start": 436,
+            "prepared": 477,
+            "ready_before": 477,
+            "ready_received": 477,
+            "ready_read": 477,
+            "ready_forwarded": 477,
+            "ready_after": 477
+          },
+          "stop_ms": 139,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    }
+  ],
+  "delay_runs": [
+    {
+      "alias": "B163-51272c21e493b51fecfb",
+      "mode": "held",
+      "injected": "ordinary_stdout_delay",
+      "delay_ms": 8400,
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "room_spawned",
+          "outcome": "timeout",
+          "elapsed_ms": 8004,
+          "confirmed": false,
+          "startup_ms": {
+            "popen_start": 281,
+            "popen_return": 317,
+            "pid_received": 318,
+            "entry_read": 415,
+            "entry_received": 415,
+            "rust_before": 415,
+            "rust_after": 415,
+            "prepare_start": 436,
+            "prepared": 483,
+            "ready_before": 483,
+            "ready_after": 484,
+            "stdout_read": 8722,
+            "stdout_received": 8721,
+            "ready_received": 8721,
+            "ready_read": 8722,
+            "ready_forwarded": 8722
+          },
+          "stop_ms": 736,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    },
+    {
+      "alias": "B163-de600fdc6a03657d204b",
+      "mode": "held",
+      "injected": "ordinary_ready_delay",
+      "delay_ms": 8400,
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "policy",
+          "outcome": "timeout",
+          "elapsed_ms": 8003,
+          "confirmed": false,
+          "startup_ms": {
+            "popen_start": 281,
+            "popen_return": 315,
+            "pid_received": 317,
+            "entry_read": 412,
+            "entry_received": 413,
+            "rust_before": 412,
+            "rust_after": 412,
+            "stdout_received": 415,
+            "stdout_read": 415,
+            "prepare_start": 430,
+            "prepared": 484,
+            "ready_before": 484,
+            "ready_after": 484,
+            "ready_read": 8884,
+            "ready_received": 8883,
+            "ready_forwarded": 8884
+          },
+          "stop_ms": 894,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    },
+    {
+      "alias": "B163-14d2d085aa5554c2e7a2",
+      "mode": "held",
+      "injected": "ordinary_node_delay",
+      "delay_ms": 8400,
+      "tcp_rebound": true,
+      "rooms": [
+        {
+          "generation": 1,
+          "last": "spawn",
+          "outcome": "timeout",
+          "elapsed_ms": 8425,
+          "confirmed": false,
+          "startup_ms": {
+            "popen_start": 156,
+            "popen_return": 184,
+            "entry_read": 268,
+            "entry_received": 8425,
+            "rust_before": 268,
+            "rust_after": 268,
+            "stdout_read": 269,
+            "prepare_start": 277,
+            "prepared": 296,
+            "ready_before": 296,
+            "ready_after": 296,
+            "ready_read": 296,
+            "ready_forwarded": 296,
+            "pid_received": 8426,
+            "stdout_received": 8426,
+            "ready_received": 8426
+          },
+          "stop_ms": 18,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    }
+  ],
+  "serial": "B17-d458d399ee4163a1cb1e",
+  "parallel": {
+    "alias": "B17-16578bcd010fdbe2321d",
+    "mode": "parallel",
+    "suite": "B17-46a1993783047d4f09d2",
+    "page_stop_ms": 120,
+    "tcp_rebound": true,
+    "rooms": [
+      {
+        "generation": 1,
+        "last": "ready",
+        "outcome": "ready",
+        "elapsed_ms": 430,
+        "confirmed": true,
+        "startup_ms": {
+          "popen_start": 229,
+          "popen_return": 262,
+          "pid_received": 262,
+          "entry_read": 376,
+          "entry_received": 376,
+          "rust_before": 376,
+          "rust_after": 376,
+          "stdout_received": 377,
+          "stdout_read": 379,
+          "prepare_start": 393,
+          "prepared": 429,
+          "ready_received": 428,
+          "ready_before": 429,
+          "ready_after": 429,
+          "ready_read": 429,
+          "ready_forwarded": 429
+        },
+        "stop_ms": 115,
+        "exit": 0,
+        "room_exit": 0,
+        "stopped": true,
+        "forced": false,
+        "udp_rebound": true
+      }
+    ]
+  },
+  "isolated": {
+    "lifecycles": 34,
+    "tcp": 34,
+    "udp": 30,
+    "forced": 0,
+    "timeouts": 0
+  }
+}

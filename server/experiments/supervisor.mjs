@@ -33,7 +33,7 @@ export function supervisorReader(report, mark, elapsed, permit, received = () =>
     }
     // Only fixed names and bounded relative offsets. Late diagnostics cannot
     // advance readiness or grant another permit.
-    const point = /^supervisor=clock (popen_start|popen_return|rust_before|rust_after|entry_read|stdout_read) (\d{1,9})$/.exec(line);
+    const point = /^supervisor=clock (popen_start|popen_return|rust_before|rust_after|entry_read|stdout_read|prepare_start|prepared|ready_before|ready_after|ready_read|ready_forwarded) (\d{1,9})$/.exec(line);
     if (point) {
       report.startup_ms ??= {};
       if (report.startup_ms[point[1]] === undefined) report.startup_ms[point[1]] = Number(point[2]);
