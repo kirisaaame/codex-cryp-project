@@ -3,7 +3,36 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { roomGate } from '../server/experiments/gate.mjs';
 import { createLauncher, diagnostic } from '../server/experiments/launcher.mjs';
-import { safe, verifyFailure } from './s7/check.mjs';
+import { checkParallelLink, safe, verifyFailure } from './s7/check.mjs';
+
+test('parallel reports link two distinct games, not the child ordinary probe', () => {
+  const alias = n => 'B17-' + n.toString(16).padStart(20, '0');
+  const candidate = { commit: 'a'.repeat(40), dirty: false };
+  const parent = { alias: alias(0), suite: alias(16), candidate };
+  const results = Array.from({ length: 16 }, (_, i) => ({
+    stage: i === 15 ? 'control' : i === 0 ? 'ordinary' : 'other', alias: alias(i + 1),
+  }));
+  const manifest = { defaultRoomAlias: parent.alias, controlAlias: parent.suite, candidate, results };
+  const control = { label: 'control', alias: parent.suite, candidate,
+    lifecycle: { alias: parent.suite, scenario: 'normal', expected: true } };
+  checkParallelLink(parent, manifest, control);
+  const reject = (change, reason) => {
+    const copy = structuredClone({ parent, manifest, control });
+    change(copy);
+    assert.throws(() => checkParallelLink(copy.parent, copy.manifest, copy.control), reason);
+  };
+  reject(x => { x.manifest.defaultRoomAlias = null; }, /aliases/);
+  reject(x => { x.manifest.defaultRoomAlias = alias(19); }, /aliases/);
+  reject(x => { x.parent.alias = x.manifest.defaultRoomAlias = parent.suite; }, /aliases/);
+  reject(x => { x.manifest.controlAlias = alias(1); }, /aliases/);
+  reject(x => { x.manifest.candidate = { ...candidate, dirty: true }; }, /candidate/);
+  reject(x => { x.manifest.results[0].alias = parent.alias; }, /control row/);
+  reject(x => { x.manifest.results[0].interrupted = parent.alias; }, /control row/);
+  reject(x => { x.manifest.results[0] = x.manifest.results[15]; }, /control row/);
+  reject(x => { x.manifest.results[15].stage = 'ordinary'; }, /control row/);
+  reject(x => { x.control.label = 'ordinary'; }, /control result/);
+  reject(x => { x.control.lifecycle.alias = alias(17); }, /control result/);
+});
 
 const fingerprint = 'ab'.repeat(32);
 const run = { run_id: randomUUID(), fixture: 'untrusted', scenario: 'cert_untrusted', udpPort: 4700, fingerprint };

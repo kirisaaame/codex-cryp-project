@@ -11,6 +11,21 @@ export function check(ok, label) {
   if (!ok) throw new Error('S7: ' + label);
 }
 
+// The suite is stored under the isolated control's alias. The child also
+// runs a separate 'ordinary' probe, which is never the default-port game.
+export function checkParallelLink({ alias, suite, candidate }, manifest, control) {
+  check(alias !== suite && manifest.defaultRoomAlias === alias && manifest.controlAlias === suite,
+    'parallel room aliases');
+  check(isDeepStrictEqual(candidate, manifest.candidate) && isDeepStrictEqual(candidate, control.candidate),
+    'parallel candidate');
+  const rows = manifest.results;
+  check(rows.length === 16 && rows.every(r => r.alias !== alias && r.interrupted !== alias &&
+    r.interrupted !== suite && (r.stage === 'control') === (r.alias === suite)) &&
+    rows.filter(r => r.stage === 'control').length === 1, 'parallel control row');
+  check(control.alias === suite && control.label === 'control' && control.lifecycle?.alias === suite &&
+    control.lifecycle.scenario === 'normal' && control.lifecycle.expected === true, 'parallel control result');
+}
+
 export async function released({ tcpPort, udpPort }) {
   for (const host of ['127.0.0.1', '::1']) {
     for (const [tcp, port] of [[true, tcpPort], [false, udpPort]]) {

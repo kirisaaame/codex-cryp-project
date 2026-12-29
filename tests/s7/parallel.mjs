@@ -9,7 +9,7 @@ import { certs, origin } from '../../server/loopback-https.mjs';
 import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
 import { revision } from '../s5/evidence.mjs';
 import { startRoom } from '../s6/room-process.mjs';
-import { check, released, save } from './check.mjs';
+import { check, checkParallelLink, released, save } from './check.mjs';
 
 const alias = 'B17-' + randomBytes(10).toString('hex');
 const fingerprint = async name => new X509Certificate(await readFile(new URL(name, certs))).fingerprint256;
@@ -23,9 +23,14 @@ try {
     const { game } = await import('./page.mjs');
     const normal = await game(browser, { origin, udpPort: 4433, alias, instance: room.id });
     stage = 'parallel S7';
-    const { stdout } = await promisify(execFile)(process.execPath, ['tests/s7/run.mjs'], { windowsHide: true });
-    const suite = /^B17 (B17-[a-f0-9]{20}) 16 checks\./m.exec(stdout)?.[1];
-    check(suite, 'missing S7 result');
+    const { stdout } = await promisify(execFile)(process.execPath, ['tests/s7/run.mjs', alias], { windowsHide: true });
+    const summaries = [...stdout.matchAll(/^B17 (B17-[a-f0-9]{20}) 16 checks\./gm)];
+    check(summaries.length === 1, 'missing or duplicate S7 result');
+    const suite = summaries[0][1];
+    // This reference locates the child manifest. Only room.stop() below
+    // supplies the default room's transport and resource observations.
+    const child = file => readFile('artifacts/b17/' + suite + '/' + file + '.json', 'utf8').then(JSON.parse);
+    checkParallelLink({ alias, suite, candidate }, await child('suite'), await child('result'));
     console.log(stdout.trim());
     stage = 'ordinary play and shutdown';
     let elapsed_ms;
@@ -39,7 +44,7 @@ try {
       await released({ tcpPort: 3000, udpPort: 4433 });
       return result;
     });
-    await save(alias, { candidate, suite, firefox: browser.version(), elapsed_ms, data,
+    await save(alias, { candidate, label: 'default_room', suite, firefox: browser.version(), elapsed_ms, data,
       trustRoot: await fingerprint('ca.pem'), fingerprint: await fingerprint('server.pem') });
     console.log('ordinary', alias, 'S7', suite, 'stop_ms', elapsed_ms);
   });

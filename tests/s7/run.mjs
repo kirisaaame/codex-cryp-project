@@ -8,6 +8,9 @@ import { check, released, safe, save } from './check.mjs';
 import { roomShutdown } from '../room-shutdown.mjs';
 
 const candidate = revision('.');
+// The parent is a separate default-port game. A standalone suite has none.
+const defaultRoomAlias = process.argv[2] ?? null;
+check(defaultRoomAlias === null || /^B17-[a-f0-9]{20}$/.test(defaultRoomAlias), 'default room alias');
 const records = new Map();
 const observe = (alias, line) => {
   if (!records.has(alias)) records.set(alias, []);
@@ -131,7 +134,8 @@ async function verify(browser) {
 
 async function saveSummary(alias, env) {
   check(results.length === 16, 'steps');
-  await writeFile('artifacts/b17/' + alias + '/suite.json', safe({ ...env, results }), { flag: 'wx' });
+  await writeFile('artifacts/b17/' + alias + '/suite.json',
+    safe({ ...env, defaultRoomAlias, controlAlias: alias, results }), { flag: 'wx' });
   console.log('B17', alias, results.length, 'checks. Independent acceptance pending.');
 }
 
