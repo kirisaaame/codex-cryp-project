@@ -13,7 +13,7 @@
 
 ## 接下来做什么
 
-1. **双机验收。** A、D 的[三轮免密对战](https://github.com/kirisaaame/ecnu-cryp-project/issues/2#issuecomment-8188600674)已经完成。先按 [#42](https://github.com/kirisaaame/ecnu-cryp-project/issues/42#issuecomment-8190594923) 打通房间码与跨机 QUIC，再按 [#43](https://github.com/kirisaaame/ecnu-cryp-project/issues/43) 的 22 张快照更新页面。之后两台电脑同版互换房主，复验密码房、重启、聊天和出牌。见[现场清单](20-混合信道加密与战术聊天室.md#10-双机复验)。
+1. **双机验收。** A、D 的[三轮免密对战](https://github.com/kirisaaame/ecnu-cryp-project/issues/2#issuecomment-8188600674)已经完成。先按[入房授权约定](progress/A-08-局域网聊天入房授权.md)与 [#42](https://github.com/kirisaaame/ecnu-cryp-project/issues/42#issuecomment-8190594923) 打通房间码与跨机 QUIC，再按 [#43](https://github.com/kirisaaame/ecnu-cryp-project/issues/43) 的 22 张快照更新页面。之后两台电脑同版互换房主，复验密码房、重启、聊天和出牌。见[现场清单](20-混合信道加密与战术聊天室.md#10-双机复验)。
 2. **S7 实验。** [#33](https://github.com/kirisaaame/ecnu-cryp-project/pull/33) 已合入 A。[切换和退出复验](progress/A-13-S7实验验收.md#合入版复验)通过。[#14](https://github.com/kirisaaame/ecnu-cryp-project/issues/14#issuecomment-8190601914) 继续跟踪普通房第一次启动等待 8 秒超时的原因。
 3. **战术聊天室。** [#34](https://github.com/kirisaaame/ecnu-cryp-project/pull/34) 已合入 A。双方须在本机 QUIC 普通房显式选择 `/game-chat`，再核对聊天指纹。[关流后导出、限流和回放](20-混合信道加密与战术聊天室.md#关流后的导出)通过复验。[#19](https://github.com/kirisaaame/ecnu-cryp-project/issues/19#issuecomment-8190720868) 仍按 [TC-X05](20-混合信道加密与战术聊天室.md#6-tc-x05-验收清单) 的 12 项单独签收。
 4. **性能与交付。** [A-14](progress/A-14-性能采样准备.md) 已准备好采样工具。功能冻结后采集五轮。各阶段安排见[四人分工](13-项目交接与四人分工.md)和[实施计划](12-QUIC原型验证到最终落地过程计划.md)。
