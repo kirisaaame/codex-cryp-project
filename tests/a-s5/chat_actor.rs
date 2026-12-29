@@ -31,6 +31,9 @@ enum Scenario {
     Current,
     Full,
     OldInput,
+    OldCancel,
+    PendingCancel,
+    CurrentCancel,
 }
 
 async fn exercise(case: Scenario) -> Result<()> {
@@ -48,6 +51,26 @@ async fn run_case(lab: &Lab, case: Scenario) -> Result<()> {
     for generation in 1..=2 {
         let stream = u64::from(generation);
         room.chat(&one, stream, ChatInput::Open);
+        if generation == 2 && matches!(case, Scenario::PendingCancel | Scenario::CurrentCancel) {
+            sync(&mut a).await?;
+            ensure!(room.metrics().chat_active == 1);
+            let current = matches!(case, Scenario::CurrentCancel);
+            let source = if current { stream } else { 1 };
+            room.chat(&one, source, ChatInput::Cancel);
+            sync(&mut b).await?;
+            let m = room.metrics();
+            println!(
+                "a_result=pending_cancel stream={source} active={} closed={}",
+                m.chat_active, m.chat_closed
+            );
+            ensure!(
+                m.chat_closed == 1 && m.chat_active == usize::from(!current),
+                "cancel affected the wrong pending request"
+            );
+            if current {
+                room.chat(&one, stream, ChatInput::Open);
+            }
+        }
         room.chat(&two, stream, ChatInput::Open);
         sync(&mut b).await?;
         ensure!(room.metrics().chat_active == 1 && room.metrics().chat_bindings == stream);
@@ -58,6 +81,19 @@ async fn run_case(lab: &Lab, case: Scenario) -> Result<()> {
             );
         }
         if generation == 2 {
+            if matches!(case, Scenario::OldCancel) {
+                room.chat(&one, 1, ChatInput::Cancel);
+                sync(&mut a).await?;
+                let m = room.metrics();
+                println!(
+                    "a_result=old_cancel active={} closed={}",
+                    m.chat_active, m.chat_closed
+                );
+                ensure!(
+                    m.chat_active == 1 && m.chat_closed == 1,
+                    "old cancel ended the current binding"
+                );
+            }
             if matches!(case, Scenario::OldInput) {
                 // An old frame must not change which stream owns the next close.
                 room.chat(
@@ -144,4 +180,17 @@ async fn chat_close_full() -> Result<()> {
 #[tokio::test(flavor = "current_thread")]
 async fn chat_close_old_input() -> Result<()> {
     exercise(Scenario::OldInput).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_current_cancel() -> Result<()> {
+    exercise(Scenario::CurrentCancel).await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_cancel_pending() -> Result<()> {
+    exercise(Scenario::PendingCancel).await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_cancel_bound() -> Result<()> {
+    exercise(Scenario::OldCancel).await
 }
