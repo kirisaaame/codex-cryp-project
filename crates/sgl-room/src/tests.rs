@@ -24,6 +24,8 @@ struct Mock {
     chat: Mutex<Vec<ChatOutbound>>,
     /// 模拟写不出去的对端：帧留在房间层队列里，发送端只看到 `queued`。
     chat_down: AtomicBool,
+    /// 模拟已经封口的第二条流：写出一律 `Closed`，帧不得重投、也不得递归收尾。
+    chat_sealed: AtomicBool,
 }
 
 impl Mock {
@@ -77,6 +79,9 @@ impl Sink for Mock {
     }
 
     fn send_chat(&self, frame: ChatOutbound) -> ChatSend {
+        if self.chat_sealed.load(Ordering::Relaxed) {
+            return ChatSend::Closed;
+        }
         if self.chat_down.load(Ordering::Relaxed) {
             return ChatSend::Full;
         }
@@ -99,6 +104,7 @@ fn mock() -> (Arc<Mock>, MockReceiver) {
             seq: AtomicU64::new(0),
             chat: Mutex::new(Vec::new()),
             chat_down: AtomicBool::new(false),
+            chat_sealed: AtomicBool::new(false),
         }),
         rx,
     )

@@ -356,6 +356,10 @@ pub(crate) struct Chat {
     /// 控制帧同样要过第二条流的写队列：写满时留在队首等 `resume` 补投，
     /// 恰好投递一次；旧流封口（`Closed`）时丢弃，不重投到新流。
     outbox: [VecDeque<ChatOutbound>; 2],
+    /// 本次事件里写出返回 `Closed` 的座位：该座位的第二条流已封口。
+    ///
+    /// 收尾推迟到事件末尾统一做，避免在借用座位队列时重入 `end`。
+    sealed: [bool; 2],
 }
 
 impl Chat {
@@ -367,6 +371,7 @@ impl Chat {
             pending: None,
             session: None,
             outbox: [VecDeque::new(), VecDeque::new()],
+            sealed: [false; 2],
         }
     }
 
@@ -391,16 +396,26 @@ impl Chat {
         self.pump(target, write);
     }
 
-    /// 按顺序写出该座位的控制帧：写满即停，旧流封口则丢弃该帧、不重投到新流。
+    /// 按顺序写出该座位的控制帧：写满即停；旧流封口（`Closed`）则清空该座位的队列
+    /// （旧帧不续投到新流）并记下本次事件末尾收尾。
     fn pump(&mut self, target: Role, write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend) {
+        let mut sealed = false;
         let queue = &mut self.outbox[target.index()];
         while let Some(front) = queue.front() {
             match write(ChatTarget::Role(target), front.clone()) {
-                ChatSend::Queued | ChatSend::Closed => {
+                ChatSend::Queued => {
                     queue.pop_front();
+                }
+                ChatSend::Closed => {
+                    queue.clear();
+                    sealed = true;
+                    break;
                 }
                 ChatSend::Full => break,
             }
+        }
+        if sealed {
+            self.sealed[target.index()] = true;
         }
     }
 
@@ -430,6 +445,7 @@ impl Chat {
     ) -> Step {
         let mut step = Step::default();
         self.pump_all(write);
+        self.seal(write, &mut step);
         self.expire(now, write);
         self.reconcile_into(state, write, &mut step);
         match input {
@@ -453,6 +469,7 @@ impl Chat {
                 self.close(generation, reason, write, &mut step)
             }
         }
+        self.seal(write, &mut step);
         step.deadline = self.pending_token();
         step
     }
@@ -473,6 +490,7 @@ impl Chat {
         {
             self.expire(now, write);
         }
+        self.seal(write, &mut step);
         step.deadline = self.pending_token();
         step
     }
@@ -494,6 +512,61 @@ impl Chat {
         }
         step.deadline = self.pending_token();
         step
+    }
+
+    /// 当前绑定的第二条流关闭（对端 FIN、取消读取、写端封口或写出返回 `Closed`）：
+    /// 释放该座位的待定申请并结束本代。
+    ///
+    /// actor 只在「连接 + 流编号」与该座位的记录一致时调用：迟到的旧流通知与同一条
+    /// 流的重复通知都不会重入这里；即便重入，没有会话也没有申请时不留任何后果。
+    /// 游戏连接与房间状态完全不受影响：本代结束后两端重新 `open` 才分配更大的新代次。
+    pub(crate) fn stream_closed(
+        &mut self,
+        role: Role,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+    ) -> Step {
+        let mut step = Step::default();
+        self.pump_all(write);
+        self.close_seat(role, write, &mut step);
+        step.deadline = self.pending_token();
+        step
+    }
+
+    /// 座位对应的流已不存在：撤销它自己的待定申请，并结束本代（两端各一次 `close{ENDED}`）。
+    ///
+    /// `end` 先取走会话再写通知，所以对已封口的端点写 `close` 失败也不会递归收尾。
+    fn close_seat(
+        &mut self,
+        role: Role,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+        step: &mut Step,
+    ) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.role == role)
+        {
+            self.pending = None;
+        }
+        if self.session.is_some() {
+            self.end(ChatReason::Ended, write, step);
+        }
+    }
+
+    /// 本次事件里写出返回 `Closed` 的座位统一收尾：旧代不继续占着绑定。
+    fn seal(
+        &mut self,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+        step: &mut Step,
+    ) {
+        let sealed = std::mem::take(&mut self.sealed);
+        for role in [Role::Initiator, Role::Responder] {
+            if sealed[role.index()] {
+                self.close_seat(role, write, step);
+            }
+        }
+        // 结束本代时写 `close` 失败也会置位：那是「这代已经没有可写端点」，不能留给下一次事件。
+        self.sealed = [false; 2];
     }
 
     /// 房间关闭或停服：尽力通知在绑两端后清空，不等待传输层排空。
@@ -519,7 +592,10 @@ impl Chat {
     ) -> Step {
         let mut step = Step::default();
         self.pump_all(write);
+        // 补投控制帧时写端返回 `Closed`：本代已结束，先收尾，本次不再转发记录。
+        self.seal(write, &mut step);
         self.flush(write, &mut step);
+        self.seal(write, &mut step);
         step.deadline = self.pending_token();
         step
     }
@@ -589,6 +665,7 @@ impl Chat {
         if exhausted {
             self.end(ChatReason::Limit, write, &mut step);
         }
+        self.seal(write, &mut step);
         step.deadline = self.pending_token();
         step
     }
@@ -602,6 +679,7 @@ impl Chat {
         let mut step = Step::default();
         self.pump_all(write);
         self.reconcile_into(state, write, &mut step);
+        self.seal(write, &mut step);
         step.deadline = self.pending_token();
         step
     }
@@ -902,11 +980,14 @@ impl Chat {
             },
             write,
         );
+        // 回执写不进去说明该座位的流已封口：本代到此为止，不再把这条记录交给对端。
+        self.seal(write, step);
         self.flush(write, step);
     }
 
-    /// 按方向逐帧交给第二条流：`Queued` 才出队并转记 inflight，`Full` / `Closed` 停在队首
-    /// 等下一次事件。记录的回执要等 `written`，这里只报 `queued`。
+    /// 按方向逐帧交给第二条流：`Queued` 才出队并转记 inflight，`Full` 停在队首等下一次
+    /// 事件；`Closed` 丢弃该帧并结束本代（本次事件末尾收尾，另一方向不再写）。
+    /// 记录的回执要等 `written`，这里只报 `queued`。
     fn flush(
         &mut self,
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
@@ -916,7 +997,8 @@ impl Chat {
             return;
         };
         let generation = session.generation;
-        for (side, role) in session
+        let mut sealed = [false; 2];
+        'sides: for (side, role) in session
             .sides
             .iter_mut()
             .zip([Role::Initiator, Role::Responder])
@@ -945,12 +1027,20 @@ impl Chat {
                         }
                         side.inflight.push_back(front);
                     }
-                    // 旧流已封口：该帧不再重投（换流后由后续记录继续），直接丢弃。
+                    // 旧流已封口：该帧不再重投（换流后由后续记录继续），直接丢弃；
+                    // 对端流消失说明本代已无意义，本次事件末尾收尾，后续方向也不再写。
                     ChatSend::Closed => {
                         let _ = side.queue.pop_front();
+                        sealed[role.peer().index()] = true;
+                        break 'sides;
                     }
                     ChatSend::Full => break,
                 }
+            }
+        }
+        for role in [Role::Initiator, Role::Responder] {
+            if sealed[role.index()] {
+                self.sealed[role.index()] = true;
             }
         }
     }
@@ -965,6 +1055,8 @@ impl Chat {
         let Some(session) = self.session.take() else {
             return;
         };
+        // 旧代的待发控制帧随本代一起作废：暂时写满的端点只保留本条关闭通知。
+        self.outbox = [VecDeque::new(), VecDeque::new()];
         for role in [Role::Initiator, Role::Responder] {
             self.deliver(
                 role,
