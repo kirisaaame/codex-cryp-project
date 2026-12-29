@@ -1,6 +1,7 @@
 // Isolated proof only. One worker and one snow session per binding.
 import init, { Session } from './chat_noise.js';
 import { chatContext } from '/chat/context.mjs';
+import { createOutbox } from '/chat/outbox.mjs';
 import { parseChat } from '/transport/chat.mjs';
 import { parseStrict } from '/protocol/strict.mjs';
 import { bindChat, canSendChat, markConfirmSent, prepareUserMessage, receiveChatContent,
@@ -9,12 +10,13 @@ import { bindChat, canSendChat, markConfirmSent, prepareUserMessage, receiveChat
 let schema;
 const ready = Promise.all([fetch('/protocol/chat-v1.schema.json').then(r => r.json()), init()]);
 const enc = new TextEncoder(), dec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-let session, state, snapshot, step = 1, deadline, timer, ended = false;
+let session, state, snapshot, outbox, step = 1, deadline, timer, ended = false;
 function end() {
   clearTimeout(timer);
   ended = true;
   session?.free();
-  session = state = snapshot = undefined;
+  outbox?.close();
+  session = state = snapshot = outbox = undefined;
 }
 function expire(ms) {
   clearTimeout(timer);
@@ -44,11 +46,16 @@ function process({ op, arg }) {
     snapshot = arg.snapshot;
     const context = chatContext(arg.instance, snapshot, arg.bound);
     state = bindChat(null, arg.bound);
+    outbox = createOutbox(state);
     expire(15000);
     session = new Session(state.role === 'initiator', context);
     return {};
   }
   if (!session) return fail('BAD_ORDER');
+  if (op === 'relay') {
+    const f = parseChat(JSON.stringify(arg), schema, true);
+    return { released: outbox.relay(f) };
+  }
   if (op === 'write' && step <= 3) {
     const result = frame('handshake', { step }, session.write_step());
     if (++step === 4) finish();
@@ -84,8 +91,9 @@ function process({ op, arg }) {
   if (op === 'verify' && state.fingerprint && !state.localVerified) {
     const result = verifyLocalFingerprint(state, arg);
     if (!result.ok) return fail(result.code);
-    state = result.state;
-    return seal(result.confirm);
+    const record = outbox.send(result.confirm, seal);
+    if (!record.code) state = result.state;
+    return record;
   }
   // Called only after the harness writes the encrypted confirmation.
   if (op === 'confirmWritten' && state.localVerified && !state.confirmSent) {
@@ -96,8 +104,10 @@ function process({ op, arg }) {
   if (op === 'send') {
     const result = prepareUserMessage(state, arg, snapshot);
     if (!result.ok) return { code: result.code };
-    state = result.state;
-    return seal(result.plaintext);
+    // prepareUserMessage returns a proposed state. Commit only after admission.
+    const record = outbox.send(result.plaintext, seal);
+    if (!record.code) state = result.state;
+    return record;
   }
   return fail(op === 'close' ? 'ENDED' : 'BAD_ORDER');
 }

@@ -2,11 +2,68 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chatContext } from '../web/chat/context.mjs';
+import { createOutbox } from '../web/chat/outbox.mjs';
 import { parseChat, startChat } from '../web/transport/chat.mjs';
 import { createDecoder, encodeFrame } from '../web/transport/frame.mjs';
 
 const load = name => JSON.parse(readFileSync(new URL('../protocol/chat-v1.' + name + '.json', import.meta.url)));
 const schema = load('schema'), { wire } = load('examples');
+function sender() {
+  const binding = { generation: 7, outgoingDirection: 'i2r' };
+  let clock = 0, calls = 0;
+  const queue = createOutbox(binding, () => clock);
+  return {
+    send: seq => queue.send({ generation: 7, direction: 'i2r', seq, kind: seq === 1 ? 'confirm' : 'text' },
+      record => { calls++; return record; }),
+    relay: (seq, overrides) => queue.relay({
+      kind: 'relay', status: 'written', generation: 7, direction: 'i2r', seq, ...overrides,
+    }),
+    at: time => { clock = time; },
+    calls: () => calls,
+    close: queue.close,
+  };
+}
+
+test('pre-seal rate limit excludes confirmation, slides at exactly 1000 ms and preserves sequence', () => {
+  const s = sender();
+  for (let seq = 1; seq <= 6; seq++) {
+    s.at(seq === 1 ? 0 : (seq - 2) * 100);
+    assert.equal(s.send(seq).seq, seq);
+    assert.equal(s.relay(seq), true);
+  }
+  s.at(999);
+  assert.equal(s.send(7).code, 'LIMIT');
+  assert.equal(s.calls(), 6);
+  s.at(1000);
+  assert.equal(s.send(7).seq, 7);
+  assert.equal(s.send(8).code, 'LIMIT');
+  s.at(1100);
+  assert.equal(s.send(8).seq, 8);
+  assert.equal(s.calls(), 8);
+});
+
+test('16 pending including confirmation, only unique written for this binding restores a slot', () => {
+  const s = sender();
+  for (let seq = 1; seq <= 16; seq++) {
+    s.at(seq * 205);
+    assert.equal(s.send(seq).seq, seq);
+  }
+  s.at(4000);
+  for (const patch of [{ status: 'queued' }, { generation: 6 }, { direction: 'r2i' }, { seq: 17 }]) {
+    assert.equal(s.relay(1, patch), false);
+    assert.equal(s.send(17).code, 'LIMIT');
+  }
+  assert.equal(s.calls(), 16);
+  assert.equal(s.relay(1), true);
+  assert.equal(s.relay(1), false);
+  assert.equal(s.send(17).seq, 17);
+  assert.equal(s.send(18).code, 'LIMIT');
+  assert.equal(s.calls(), 17);
+  s.close();
+  assert.equal(s.relay(2), false);
+  assert.equal(s.send(18).code, 'ENDED');
+  assert.equal(sender().send(1).seq, 1);
+});
 test('chat-v1: strict directional browser adapter matches all wire fixtures', () => {
   for (const f of wire.accept) for (const server of [true, false]) {
     const decode = () => parseChat(JSON.stringify(f), schema, server);
