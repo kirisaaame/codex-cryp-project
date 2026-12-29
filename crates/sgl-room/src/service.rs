@@ -15,7 +15,7 @@ use sgl_protocol::{
     Action, Body, Command, CommandResult, Control, ControlResult, JoinRoomResult, LeaveRoomResult,
     Request, RoomClosed, StateUpdate, Status, Target, Uuid, WebBody,
 };
-use sgl_transport::{ConnectionContext, Handler, Peer};
+use sgl_transport::{ChatFrame, ChatWrite, ConnectionContext, Handler, Peer, SendError};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -160,9 +160,17 @@ impl Sink for Peer {
         Peer::send_web(self, command_id, body).is_ok()
     }
 
-    /// 传输层尚未提供协作流的写出通道；B 接入第二条流后在这里转发三态结果。
-    fn send_chat(&self, _frame: ChatOutbound) -> ChatSend {
-        ChatSend::Closed
+    /// 协作流写出：外层字段转成 chat-v1 帧后交给第二条流，三态直接来自传输层。
+    /// 编码或校验不通过、以及该连接没有协作流句柄时按 `Closed` 处理，结束本代，不重投。
+    fn send_chat(&self, frame: ChatOutbound) -> ChatSend {
+        let Some(wire) = sgl_transport::ChatFrame::outbound(crate::wire::encode(&frame)) else {
+            return ChatSend::Closed;
+        };
+        match Peer::send_chat(self, wire) {
+            Ok(()) => ChatSend::Queued,
+            Err(SendError::Full) => ChatSend::Full,
+            Err(SendError::Closed) => ChatSend::Closed,
+        }
     }
 }
 
@@ -426,6 +434,32 @@ impl Handler for RoomService {
     fn handle(&self, peer: &Peer, request: Request) {
         let sink: Arc<dyn Sink> = Arc::new(peer.clone());
         self.submit(&sink, request);
+    }
+
+    /// 第二条流带来的当次帧。传输层已完成字节与 Schema 校验，这里只做字段映射；
+    /// 只有形状对不上时才记一行 `bad_frame`，不创建房间、不动计数。
+    fn handle_chat(&self, peer: &Peer, stream: u64, frame: ChatFrame) {
+        let Some(input) = crate::wire::decode(frame.value()) else {
+            println!("event=chat_submitted result=bad_frame");
+            return;
+        };
+        let sink: Arc<dyn Sink> = Arc::new(peer.clone());
+        self.submit_chat(&sink, stream, input);
+    }
+
+    /// 第二条流结束（对端 FIN、取消读取、写端封口）：按连接与流编号结束本代。
+    fn chat_closed(&self, context: ConnectionContext, stream: u64) {
+        RoomService::chat_closed(self, context.connection_id, stream);
+    }
+
+    fn chat_written(&self, context: ConnectionContext, _stream: u64, write: ChatWrite) {
+        if let Some(written) = crate::wire::written(write) {
+            RoomService::chat_written(self, context.connection_id, written);
+        }
+    }
+
+    fn chat_writable(&self, context: ConnectionContext, _stream: u64) {
+        RoomService::chat_writable(self, context.connection_id);
     }
 
     fn disconnected(&self, context: ConnectionContext) {
