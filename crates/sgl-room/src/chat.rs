@@ -592,6 +592,8 @@ impl Chat {
     ) -> Step {
         let mut step = Step::default();
         self.pump_all(write);
+        // 补投控制帧时写端返回 `Closed`：本代已结束，先收尾，本次不再转发记录。
+        self.seal(write, &mut step);
         self.flush(write, &mut step);
         self.seal(write, &mut step);
         step.deadline = self.pending_token();
@@ -1053,6 +1055,8 @@ impl Chat {
         let Some(session) = self.session.take() else {
             return;
         };
+        // 旧代的待发控制帧随本代一起作废：暂时写满的端点只保留本条关闭通知。
+        self.outbox = [VecDeque::new(), VecDeque::new()];
         for role in [Role::Initiator, Role::Responder] {
             self.deliver(
                 role,

@@ -336,11 +336,27 @@ impl RoomService {
     /// 只按「连接 + 流编号」匹配当前绑定：当前流关闭即结束本代并释放该座位的待定
     /// 申请，游戏连接与房间状态都不受影响；旧流或重复通知直接忽略，不会结束新会话，
     /// 也不会重复计数。未绑定的连接不创建房间、不动计数。
+    ///
+    /// 关流通知不能因为房间队列暂时写满而丢：`try_send` 失败时改用异步排队补投，
+    /// 处理端按「连接 + 流编号」去重，重复补投不会多算一次关闭。
     pub fn chat_closed(&self, connection: Uuid, stream: u64) {
         let event = Event::ChatClosed { connection, stream };
         match self.inner.tx.try_send(event) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => println!("event=chat_close_submitted result=full"),
+            Err(TrySendError::Full(event)) => {
+                println!("event=chat_close_submitted result=deferred");
+                let tx = self.inner.tx.clone();
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => {
+                        handle.spawn(async move {
+                            let _ = tx.send(event).await;
+                        });
+                    }
+                    Err(_) => {
+                        let _ = self.inner.tx.blocking_send(event);
+                    }
+                }
+            }
             Err(TrySendError::Closed(_)) => println!("event=chat_close_submitted result=closed"),
         }
     }
@@ -588,9 +604,13 @@ impl Actor {
                 ..
             } = &mut room;
             // 只认当次协作流句柄：入站帧带来的 Peer 就是本次流的写句柄。
-            chat_sinks[role.index()] = Some(sink.clone());
-            // 流编号与句柄一起记：同一连接的新流编号更大，旧流的关闭通知随即失效。
-            chat_streams[role.index()] = Some(stream);
+            // 旧流上的迟到帧仍交给状态机按代次丢弃，但不能把句柄和流编号改回旧值。
+            let current = chat_streams[role.index()];
+            if current.is_none_or(|bound| stream >= bound) {
+                chat_sinks[role.index()] = Some(sink.clone());
+                // 流编号与句柄一起记：同一连接的新流编号更大，旧流的关闭通知随即失效。
+                chat_streams[role.index()] = Some(stream);
+            }
             let mut write = chat_writer(state, sinks, chat_sinks);
             chat.submit(state, role, input, Instant::now(), &mut write)
         };
