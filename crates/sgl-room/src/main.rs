@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
         Ok(())
     };
     let result = server.serve(service.clone(), stop).await;
-    // serve 异常返回时 stop 未触发，这里兜底；正常路径第二次调用为空操作。
+    // serve 异常返回时 stop 未触发，这里兜底；正常路径第二次调用返回 None，不会再打一组。
     service.shutdown().await;
     result
 }
