@@ -14,7 +14,7 @@
 ## 接下来做什么
 
 1. **S6 已签收。** D 的 [#16](https://github.com/kirisaaame/ecnu-cryp-project/pull/16)、[#20](https://github.com/kirisaaame/ecnu-cryp-project/pull/20)，C 的 [#18](https://github.com/kirisaaame/ecnu-cryp-project/pull/18) 和 B 的 [#17](https://github.com/kirisaaame/ecnu-cryp-project/pull/17) 已合入 A。[`95e6c4c`](https://github.com/kirisaaame/ecnu-cryp-project/commit/95e6c4cd14500fbc2e9eebc7ce8f283e5e7f175a) [正式通过 16/16](progress/A-13-S6页面专项验收.md#14-合入后的正式验收)，可作为新任务的基线。
-2. **S7 实验。** 重复请求和三个非法字段已做双端受控检查。B、C 继续对接隔离实例、证书对照与回收记录。A 按[实验标准 18 项](progress/A-13-S7实验验收.md)核对正式页面证据。
+2. **S7 实验。** 重复请求和三个非法字段已做双端受控检查。[复测](progress/A-13-S7实验验收.md#6-ai-停服复测)发现一次停服输出两组记录。C 负责消除重复，B 负责兼容两种格式并拒绝异常记录。A 按[实验标准 18 项](progress/A-13-S7实验验收.md)核对正式页面证据。
 3. **A-08 双机验收。** 本机两进程 WSS 已通过，A、D 已约定现场时间，尚待两台实体电脑实测。开测前两端先核对 `dc670ef` 的完整提交号和[锁文件](https://github.com/kirisaaame/ecnu-cryp-project/issues/6)，再按[启动步骤](../web/README.md#局域网联机)及[清单](06-程序测试与验收设计.md#62-局域网验收)实测。
 4. **复核 #5。** 双机证据齐备后，按 [A-10](progress/A-10-分支审查.md) 检查主线差异并评估是否转为正式 PR。
 5. **复测 S5。** 在 A 分支按[房间交接](19-S5房间服务实现与交接.md)准备环境，运行[真实客户端、24 个场景和停服专项](progress/A-12-S5接口联调.md#9-s5-集成验收)。正式房间暂未进入主线。

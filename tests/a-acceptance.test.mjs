@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rules, secondary } from './a-acceptance/cases.mjs';
 import { template, check } from './a-acceptance/check.mjs';
+import { assessAiStop } from './a-acceptance/ai-shutdown.mjs';
 import { project } from './a-acceptance/trace.mjs';
 
 const commit = 'a'.repeat(40);
@@ -148,4 +149,31 @@ test('wrong SAN cannot reuse the CA trial, unknown fields need separate observat
   }
   assert.deepEqual(check(r).rows.filter(x => x.failed.includes('isolation')).map(x => x.id),
     ['S7-03', 'S7-12', 'S7-14']);
+});
+
+const stop = 'event=room_shutdown rooms=1 connections=1 bindings=1 cache_entries=2 ai_tasks=1';
+const empty = 'event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0';
+const reclaimed = 'event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0';
+const udp = 'session=1 event=udp port=1 rx=3 tx=4 rx_bytes=70 tx_bytes=80';
+const closed = ['server_shutdown', 'fin', 'callback'];
+
+test('S7 AI shutdown requires one stop and one reclamation across the whole process', () => {
+  assert.equal(assessAiStop([stop, reclaimed, udp], closed).ok, true);
+  for (const lines of [[stop], [reclaimed], [reclaimed, stop], [empty, reclaimed],
+    [stop, reclaimed, empty, reclaimed], [stop, stop, reclaimed], [stop, reclaimed, reclaimed],
+    [stop.replace('connections=1', 'connections=2'), reclaimed],
+    [stop.replace(' bindings=1', ''), reclaimed], [stop, reclaimed.replace('ai_tasks=0', 'ai_tasks=1')]]) {
+    assert.equal(assessAiStop([...lines, udp], closed).ok, false);
+  }
+});
+
+test('S7 AI shutdown checks UDP and one RoomClosed before FIN and callback independently', () => {
+  assert.equal(assessAiStop([stop, reclaimed], closed).ok, false);
+  for (const events of [['fin', 'callback'], ['server_shutdown', 'callback', 'fin'],
+    ['server_shutdown', ...closed], ['disconnect', 'fin', 'callback']]) {
+    assert.equal(assessAiStop([stop, reclaimed, udp], events).ok, false);
+  }
+  const result = assessAiStop([stop, reclaimed, empty, reclaimed, udp], closed);
+  assert.deepEqual(result, { ok: false, counts: true, udp: true, notified: true,
+    shutdownLines: 2, reclaimedLines: 2 });
 });
