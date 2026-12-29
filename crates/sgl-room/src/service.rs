@@ -177,7 +177,14 @@ enum Event {
     },
     Chat {
         sink: Arc<dyn Sink>,
+        /// 入站帧所在的第二条流编号：与座位一起记下来，`chat_closed` 只认这一条流。
+        stream: u64,
         input: ChatInput,
+    },
+    /// 传输层报告某座位的第二条流已关闭（FIN、取消读取或写端封口）。
+    ChatClosed {
+        connection: Uuid,
+        stream: u64,
     },
     /// 传输层第二条流恢复可写：按连接重试停在队首的协作流帧。
     ChatWritable {
@@ -304,21 +311,53 @@ impl RoomService {
     /// 协作流入口：传输层按第 7.2 节校验完外层帧后调用。
     ///
     /// 房间与座位只取自连接绑定，调用方不能指定收件人；未入房的连接只会收到
-    /// `reject{NOT_ELIGIBLE}`，不会创建房间或改变计数。
-    pub fn chat<S: Sink + 'static>(&self, sink: &Arc<S>, input: ChatInput) {
+    /// `reject{NOT_ELIGIBLE}`，不会创建房间或改变计数。`stream` 是传输层给这条
+    /// 第二条流的编号，按座位记下，供 `chat_closed` 判断通知是否属于当前绑定。
+    pub fn chat<S: Sink + 'static>(&self, sink: &Arc<S>, stream: u64, input: ChatInput) {
         let sink: Arc<dyn Sink> = sink.clone();
-        self.submit_chat(&sink, input);
+        self.submit_chat(&sink, stream, input);
     }
 
-    fn submit_chat(&self, sink: &Arc<dyn Sink>, input: ChatInput) {
+    fn submit_chat(&self, sink: &Arc<dyn Sink>, stream: u64, input: ChatInput) {
         let event = Event::Chat {
             sink: sink.clone(),
+            stream,
             input,
         };
         match self.inner.tx.try_send(event) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => println!("event=chat_submitted result=full"),
             Err(TrySendError::Closed(_)) => println!("event=chat_submitted result=closed"),
+        }
+    }
+
+    /// 协作流关闭入口：传输层某条第二条流结束时调用。
+    ///
+    /// 只按「连接 + 流编号」匹配当前绑定：当前流关闭即结束本代并释放该座位的待定
+    /// 申请，游戏连接与房间状态都不受影响；旧流或重复通知直接忽略，不会结束新会话，
+    /// 也不会重复计数。未绑定的连接不创建房间、不动计数。
+    ///
+    /// 关流通知不能因为房间队列暂时写满而丢：`try_send` 失败时改用异步排队补投，
+    /// 处理端按「连接 + 流编号」去重，重复补投不会多算一次关闭。
+    pub fn chat_closed(&self, connection: Uuid, stream: u64) {
+        let event = Event::ChatClosed { connection, stream };
+        match self.inner.tx.try_send(event) {
+            Ok(()) => {}
+            Err(TrySendError::Full(event)) => {
+                println!("event=chat_close_submitted result=deferred");
+                let tx = self.inner.tx.clone();
+                match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => {
+                        handle.spawn(async move {
+                            let _ = tx.send(event).await;
+                        });
+                    }
+                    Err(_) => {
+                        let _ = self.inner.tx.blocking_send(event);
+                    }
+                }
+            }
+            Err(TrySendError::Closed(_)) => println!("event=chat_close_submitted result=closed"),
         }
     }
 
@@ -473,7 +512,12 @@ impl Actor {
                     self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
                     self.web(sink, control);
                 }
-                Event::Chat { sink, input } => self.chat(sink, input),
+                Event::Chat {
+                    sink,
+                    stream,
+                    input,
+                } => self.chat(sink, stream, input),
+                Event::ChatClosed { connection, stream } => self.chat_closed(connection, stream),
                 Event::ChatWritable { connection } => self.chat_writable(connection),
                 Event::ChatWritten {
                     connection,
@@ -520,7 +564,7 @@ impl Actor {
     }
 
     /// 协作流事件：只从连接绑定取房间与座位，绝不把帧送进游戏裁决。
-    fn chat(&mut self, sink: Arc<dyn Sink>, input: ChatInput) {
+    fn chat(&mut self, sink: Arc<dyn Sink>, stream: u64, input: ChatInput) {
         let Some(binding) = self.bindings.get(&sink.connection_id()) else {
             // 未入房或已断线：只拒绝本次申请，不创建房间、不动计数。
             let _ = sink.send_chat(ChatOutbound::Reject {
@@ -550,18 +594,76 @@ impl Actor {
             });
             return;
         };
+        if room.chat_streams[role.index()].is_some_and(|bound| stream < bound) {
+            // 旧流上的迟到帧整帧丢弃：`Cancel` 自身不带代次，放行旧流的取消会撤掉
+            // 新流刚提交的申请（active 从 1 掉到 0）。句柄、流编号与计数都不动。
+            self.rooms.insert(room_id, room);
+            return;
+        }
         let step = {
             let Room {
                 chat,
                 state,
                 sinks,
                 chat_sinks,
+                chat_streams,
                 ..
             } = &mut room;
             // 只认当次协作流句柄：入站帧带来的 Peer 就是本次流的写句柄。
+            // 流编号与句柄一起记：同一连接的新流编号更大，旧流的关闭通知随即失效。
             chat_sinks[role.index()] = Some(sink.clone());
+            chat_streams[role.index()] = Some(stream);
             let mut write = chat_writer(state, sinks, chat_sinks);
             chat.submit(state, role, input, Instant::now(), &mut write)
+        };
+        self.settle_chat(room_id, &mut room, step);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// 协作流关闭：只有「连接 + 流编号」都指向该座位当前绑定的流才收尾。
+    ///
+    /// 当前流关闭即结束本代并释放该座位的待定申请：两端重新 `open` 才分配更大的
+    /// 新代次，游戏连接与房间状态不动。迟到的旧流通知与同一条流的重复通知都不匹配
+    /// 记录，自然幂等；完成后清掉座位上的流记录，避免旧句柄再被写。
+    fn chat_closed(&mut self, connection: Uuid, stream: u64) {
+        let Some(binding) = self.bindings.get(&connection) else {
+            return;
+        };
+        let room_id = binding.room;
+        let player = binding.player.clone();
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        let role = room
+            .state
+            .players
+            .iter()
+            .find(|entry| entry.player_id == player && !entry.bot)
+            .and_then(|entry| Role::of(entry.seat));
+        let Some(role) = role else {
+            self.rooms.insert(room_id, room);
+            return;
+        };
+        if room.chat_streams[role.index()] != Some(stream) {
+            // 旧流或重复通知：当前绑定不在这一条流上，不动申请、会话与计数。
+            self.rooms.insert(room_id, room);
+            return;
+        }
+        let step = {
+            let Room {
+                chat,
+                state,
+                sinks,
+                chat_sinks,
+                chat_streams,
+                ..
+            } = &mut room;
+            let mut write = chat_writer(state, sinks, chat_sinks);
+            let step = chat.stream_closed(role, &mut write);
+            drop(write);
+            chat_sinks[role.index()] = None;
+            chat_streams[role.index()] = None;
+            step
         };
         self.settle_chat(room_id, &mut room, step);
         self.rooms.insert(room_id, room);

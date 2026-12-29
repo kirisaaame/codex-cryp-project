@@ -1,7 +1,7 @@
 //! #19 room callbacks on real game connections. Only the chat writers are mocked.
 use super::*;
 use sgl_protocol::{Body, WebBody};
-use sgl_room::{ChatInput, ChatOutbound, ChatReason, ChatSend, Sink};
+use sgl_room::{ChatForward, ChatInput, ChatOutbound, ChatReason, ChatSend, Direction, Sink};
 
 struct Writer(Uuid, Mutex<Vec<ChatOutbound>>);
 impl Sink for Writer {
@@ -31,6 +31,11 @@ enum Scenario {
     Current,
     Full,
     OldInput,
+    OldHandshake,
+    OldStreamClose,
+    OldCancel,
+    PendingCancel,
+    CurrentCancel,
 }
 
 async fn exercise(case: Scenario) -> Result<()> {
@@ -48,6 +53,26 @@ async fn run_case(lab: &Lab, case: Scenario) -> Result<()> {
     for generation in 1..=2 {
         let stream = u64::from(generation);
         room.chat(&one, stream, ChatInput::Open);
+        if generation == 2 && matches!(case, Scenario::PendingCancel | Scenario::CurrentCancel) {
+            sync(&mut a).await?;
+            ensure!(room.metrics().chat_active == 1);
+            let current = matches!(case, Scenario::CurrentCancel);
+            let source = if current { stream } else { 1 };
+            room.chat(&one, source, ChatInput::Cancel);
+            sync(&mut b).await?;
+            let m = room.metrics();
+            println!(
+                "a_result=pending_cancel stream={source} active={} closed={}",
+                m.chat_active, m.chat_closed
+            );
+            ensure!(
+                m.chat_closed == 1 && m.chat_active == usize::from(!current),
+                "cancel affected the wrong pending request"
+            );
+            if current {
+                room.chat(&one, stream, ChatInput::Open);
+            }
+        }
         room.chat(&two, stream, ChatInput::Open);
         sync(&mut b).await?;
         ensure!(room.metrics().chat_active == 1 && room.metrics().chat_bindings == stream);
@@ -58,13 +83,74 @@ async fn run_case(lab: &Lab, case: Scenario) -> Result<()> {
             );
         }
         if generation == 2 {
-            if matches!(case, Scenario::OldInput) {
+            if matches!(case, Scenario::OldHandshake) {
+                // Keep distinct writers on the same connection to catch misrouted replies.
+                let old = Arc::new(Writer(one.0, Mutex::default()));
+                let handshake = |generation, direction, step| ChatInput::Handshake {
+                    generation,
+                    direction,
+                    step,
+                    data: "AQIDBA==".to_owned(),
+                };
+                for (writer, flow, token) in [(&old, 1, 1), (&old, 1, 2), (&one, 2, 1)] {
+                    room.chat(writer, flow, handshake(token, Direction::I2r, 1));
+                    sync(&mut b).await?;
+                    let m = room.metrics();
+                    ensure!(m.chat_active == 1 && m.chat_closed == 1 && m.chat_bindings == 2);
+                    ensure!(
+                        [&old, &one, &two]
+                            .iter()
+                            .all(|w| w.1.lock().unwrap().is_empty()),
+                        "unexpected reply or forward for stream={flow} generation={token}"
+                    );
+                }
+                for (src, dst, direction, step) in [
+                    (&one, &two, Direction::I2r, 1),
+                    (&two, &one, Direction::R2i, 2),
+                    (&one, &two, Direction::I2r, 3),
+                ] {
+                    room.chat(src, stream, handshake(generation, direction, step));
+                    sync(&mut a).await?;
+                    let frames = std::mem::take(&mut *dst.1.lock().unwrap());
+                    ensure!(
+                        frames
+                            == [ChatOutbound::Forward(ChatForward::Handshake {
+                                generation,
+                                direction,
+                                step,
+                                data: "AQIDBA==".to_owned(),
+                            })],
+                        "expected one handshake on the new stream"
+                    );
+                    ensure!(old.1.lock().unwrap().is_empty() && src.1.lock().unwrap().is_empty());
+                }
+                println!("a_result=ignored_handshakes=3 current_forwarded=3 old_replies=0");
+            }
+            if matches!(case, Scenario::OldCancel) {
+                room.chat(&one, 1, ChatInput::Cancel);
+                sync(&mut a).await?;
+                let m = room.metrics();
+                println!(
+                    "a_result=old_cancel active={} closed={}",
+                    m.chat_active, m.chat_closed
+                );
+                ensure!(
+                    m.chat_active == 1 && m.chat_closed == 1,
+                    "old cancel ended the current binding"
+                );
+            }
+            if matches!(case, Scenario::OldInput | Scenario::OldStreamClose) {
                 // An old frame must not change which stream owns the next close.
                 room.chat(
                     &one,
                     1,
                     ChatInput::Close {
-                        generation: 1,
+                        // Matching the active generation never grants ownership to an old stream.
+                        generation: if matches!(case, Scenario::OldStreamClose) {
+                            2
+                        } else {
+                            1
+                        },
                         reason: ChatReason::Ended,
                     },
                 );
@@ -144,4 +230,27 @@ async fn chat_close_full() -> Result<()> {
 #[tokio::test(flavor = "current_thread")]
 async fn chat_close_old_input() -> Result<()> {
     exercise(Scenario::OldInput).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_current_cancel() -> Result<()> {
+    exercise(Scenario::CurrentCancel).await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_cancel_pending() -> Result<()> {
+    exercise(Scenario::PendingCancel).await
+}
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_cancel_bound() -> Result<()> {
+    exercise(Scenario::OldCancel).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_handshake() -> Result<()> {
+    exercise(Scenario::OldHandshake).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chat_stream_old_close_current_generation() -> Result<()> {
+    exercise(Scenario::OldStreamClose).await
 }

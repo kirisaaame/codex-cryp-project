@@ -99,10 +99,22 @@ async function run() {
   }, { dir: labCerts });
 }
 
+// Pre-PID failures have no room stdout. Keep only the launcher's exact, safe alias.
+export function shutdownFailure(error) {
+  if (error?.code === 'ERR_MODULE_NOT_FOUND') return 'run from a prepared S7 candidate';
+  const match = typeof error?.message === 'string' &&
+    /^(隔离启动超时|隔离启动或运行失败) (B17-[0-9a-f]{20})$/.exec(error.message);
+  if (match && match[1] === '隔离启动超时' && error.code === 'ROOM_READY_TIMEOUT') {
+    return 'ROOM_READY_TIMEOUT ' + match[2];
+  }
+  if (match && match[1] === '隔离启动或运行失败') return 'ROOM_FAILED ' + match[2];
+  return 'probe error';
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await run().catch(error => {
-    console.error('AI shutdown probe failed:', error.code === 'ERR_MODULE_NOT_FOUND'
-      ? 'run from a prepared S7 candidate' : error.name);
+    const probe = process.argv[2] === '--empty' ? 'Empty room' : 'AI';
+    console.error(probe + ' shutdown probe failed:', shutdownFailure(error));
     process.exitCode = 1;
   });
 }
