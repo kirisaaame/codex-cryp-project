@@ -43,6 +43,15 @@ test('five scheduled rounds feed the existing CSV calculator without pooling or 
   assert.equal(result.dedup.blocked, 5000);
   assert.deepEqual(result.rounds.map(r => r.play.warmups), [100, 100, 100, 100, 100]);
 });
+test('reject chat traffic instead of counting or skipping it in the five game rounds', () => {
+  // Use only synthetic type tags and counts. No chat body or session data.
+  for (const type of ['chat', 'record', 'relay']) {
+    assert.throws(() => convert(run, modify(100, { type })), /Schedule mismatch/);
+  }
+  const mixed = rows.toSpliced(101, 0, { node: 'relay', source: 'server', result: 'written' });
+  assert.throws(() => convert(run, mixed), /Schedule mismatch/);
+  assert.throws(() => convert(run, modify(100, { chat_events: [] })), /Schedule mismatch/);
+});
 test('bad boundaries, mixed runs, missing or surplus rows, raw values and crossed pairs stop conversion', () => {
   for (const input of [rows.slice(0, -1), rows.concat(rows[0]), modify(0, { run: 'other' }),
     modify(1, { index: 9 }), modify(1, { warmup: false }), modify(3, { command: 'Q1' }),

@@ -10,7 +10,7 @@ const [checkout, mode = 'normal', ...rest] = process.argv.slice(2);
 // Counts include the two confirmation records once both users have verified.
 const records = new Map(Object.entries({
   default: 0, silent: 0, cancel: 0, timeout: 0, mismatch: 0, normal: 6, extended: 10, burst: 7, rooms: 14, closed: 6,
-  retry: 6, stop: 4, disconnect: 4, feedback: 0,
+  retry: 6, stop: 4, disconnect: 4, feedback: 0, records: 0, eligibility: 0, decline: 6, transition: 8,
 }));
 if (!checkout || !records.has(mode) || rest.length) {
   throw new Error('Usage: node chat-page.mjs <checkout> [' + [...records.keys()].join('|') + ']');
@@ -65,7 +65,7 @@ async function readExport(host) {
 
 // Restrict captures to the fixed nine-node display. Only public labels are
 // allowed in the crop. The composer and identity panels stay hidden.
-async function nodeEvidence(page, kind) {
+async function nodeEvidence(page, kind, peer = false) {
   const events = (await readExport(page)).chat_events;
   stage = 'node-evidence-' + kind;
   const nodes = page.locator('#chat-trace-nodes');
@@ -91,7 +91,7 @@ async function nodeEvidence(page, kind) {
   }
   const status = await nodes.locator('.node-state').allTextContents();
   // Record the known teaching-label gaps separately from transport success.
-  result.pendingHandshakeLabel = kind === 'extended' && status[1] === '协商中';
+  result.pendingHandshakeLabel = Boolean(result.pendingHandshakeLabel || (kind === 'extended' && status[1] === '协商中'));
   result.clearedPathLabel = kind === 'mismatch' && status.slice(0, 4).every(s => s === '未发生');
   if (process.env.SGL_CHAT_NODE_PROOF === '1') {
     const safe = new Set(['未发生', '未观测', '战术通讯', '协商中', '已派生', '已确认', '已写出',
@@ -112,7 +112,7 @@ async function nodeEvidence(page, kind) {
       style: 'body * {visibility:hidden!important} #chat-trace-nodes, #chat-trace-nodes * {visibility:visible!important}' });
     const dir = resolve('artifacts/a-chat');
     await mkdir(dir, { recursive: true });
-    await writeFile(resolve(dir, kind + '.png'), png);
+    await writeFile(resolve(dir, kind + (peer ? '-peer' : '') + '.png'), png);
   }
   result.checkedNodes = labels.length;
   return events;
@@ -145,12 +145,20 @@ async function checkExport(host, both, views, code, afterClose = false) {
   check(!ids.some(id => chat.includes(JSON.stringify(id))), 'chat-identifiers');
   const normalized = body.replace(/[\s:]/g, '').toLowerCase();
   check(!sensitive.some(text => body.includes(text)) && !normalized.includes(code), 'export-content');
-  const stored = await both(page => page.evaluate(strings => [localStorage, sessionStorage].some(area => {
-    const serialized = JSON.stringify(area);
-    return strings.some(text => serialized.includes(text)) ||
-      serialized.replace(/[\s:]/g, '').toLowerCase().includes(strings.at(-1));
-  }), sensitive));
-  check(!stored.some(Boolean), 'web-storage');
+  const stored = await both(page => page.evaluate(async strings => {
+    const matches = value => strings.some(text => value.includes(text)) ||
+      value.replace(/[\s:]/g, '').toLowerCase().includes(strings.at(-1));
+    // Fresh, non-persistent Firefox profiles. Count stores without dumping names or contents.
+    return {
+      found: [JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.cookie].some(matches),
+      databases: indexedDB.databases ? (await indexedDB.databases()).length : null,
+      caches: (await caches.keys()).length,
+      workers: (await navigator.serviceWorker.getRegistrations()).length,
+    };
+  }, sensitive));
+  check(stored.every(s => !s.found), 'web-storage');
+  check(stored.every(s => s.databases === 0 && !s.caches && !s.workers), 'persistent-storage');
+  result.emptyStores = stored.every(s => s.databases === 0 && !s.caches && !s.workers);
 }
 
 async function keyboard(host, guest) {
@@ -238,6 +246,12 @@ async function exercise(browser) {
   }
   stage = 'join';
   await both(p => p.goto('https://localhost:3000'));
+  if (mode === 'eligibility') {
+    stage = 'chat eligibility';
+    const { checkEligibility } = await import('./chat-eligibility.mjs');
+    result.gates = await host.evaluate(checkEligibility);
+    return;
+  }
   for (const page of pages) {
     await click(page, 'room-button');
     await expect(page.locator('#chat-entry-input')).toBeVisible();
@@ -258,14 +272,40 @@ async function exercise(browser) {
   const views = await both(snapshot);
   assert.equal(views[0].room_id, views[1].room_id);
   compareViews(views, 5);
-  const play = async () => {
+  const unchanged = async (expected = views) => assert.deepEqual(await both(snapshot), expected);
+  const nextRound = async () => {
+    stage = 'next round';
+    await click(host, 'end-turn');
+    await expect.poll(async () => {
+      const view = await snapshot(host);
+      return view.players.find(p => p.player_id === view.viewer_player_id).ended_turn;
+    }).toBe(true);
+    await expect(host.locator('#end-turn')).toBeDisabled();
+    await expect(host.locator('.card:enabled')).toHaveCount(0);
+    await click(guest, 'end-turn');
+    await both(p => expect.poll(async () => (await snapshot(p)).round).toBe(2));
+    await both(p => expect(p.locator('#phase-pill')).toHaveText('玩家行动'));
+    const next = await both(snapshot);
+    compareViews(next, next[0].revision);
+    assert.ok(next[0].revision > views[0].revision);
+    // The enemy logs one target per surviving player in the same commit.
+    const attacks = next[0].public_log.filter(e => e.kind === 'enemy_action');
+    assert.equal(attacks.length, 2);
+    assert.ok(next[0].players.every(p => attacks.some(e => e.target_id === p.player_id)));
+    result.enemyTurns = new Set(attacks.map(e => e.revision)).size;
+    assert.equal(result.enemyTurns, 1);
+    result.round = next[0].round;
+    return next;
+  };
+  const play = async (expected = views) => {
     stage = 'authority';
-    assert.deepEqual(await both(snapshot), views);
+    await unchanged(expected);
+    const revision = expected[0].revision + 1;
     const before = commits(await readExport(host));
     stage = 'authority';
     assert.ok(await playOne(host));
-    await both(p => expect.poll(async () => (await snapshot(p)).revision).toBe(6));
-    compareViews(await both(snapshot), 6);
+    await both(p => expect.poll(async () => (await snapshot(p)).revision).toBe(revision));
+    compareViews(await both(snapshot), revision);
     result.commits = commits(await readExport(host)) - before;
     check(result.commits === 1, 'single-game-commit');
     result.played = true;
@@ -277,6 +317,14 @@ async function exercise(browser) {
     check(data.room_id === views[0].room_id && !('privacy' in data), 'single-export-room');
     check(data.traces.some(t => t.events.some(e => e.source === 'server_runtime' &&
       e.room_id === views[0].room_id)), 'single-export-events');
+    return;
+  }
+  if (mode === 'records') {
+    stage = 'local endpoints';
+    const { checkChatRecords } = await import('./chat-records.mjs');
+    const next = await checkChatRecords(pages, nextRound, unchanged, label => { stage = label; });
+    await play(next);
+    result.recordChecks = ['valid', 'duplicate', 'expired', 'stale', 'invalid', 'oversized'];
     return;
   }
   if (mode === 'feedback') {
@@ -347,7 +395,25 @@ async function exercise(browser) {
     await expect(host.locator('#chat-open')).toBeVisible();
     await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
   }
+  let declined;
+  if (mode === 'decline') {
+    stage = 'peer declines before verification';
+    await click(host, 'chat-open');
+    await expect(host.locator('#chat-status')).toHaveText('等待队友同意');
+    await click(guest, 'chat-open');
+    await both(p => expect(p.locator('#chat-verify')).toBeEnabled({ timeout: 16500 }));
+    declined = await fingerprint(host);
+    await click(guest, 'chat-cancel');
+    await both(p => expect(p.locator('#chat-open')).toBeVisible());
+    await locked();
+    await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
+    await unchanged();
+  }
   const a = await pair();
+  if (mode === 'decline') {
+    assert.ok(a && declined && a !== declined);
+    result.reverified = true;
+  }
   if (!a) return;
   if (mode === 'rooms') return { host, guest, pages, both, locked, views, pair, code: a };
   if (mode === 'burst') {
@@ -393,6 +459,12 @@ async function exercise(browser) {
       check(await paused(guest) && before.length === 9 && before.join() === after.join(), 'chat-pause');
       if (await paused(guest)) await click(guest, 'pause-animation');
     }
+    if (mode === 'transition') {
+      const { changeBattle } = await import('./chat-transition.mjs');
+      result.transitions = await changeBattle({ pages, views, expect, snapshot, playOne, click,
+        pair, send, fingerprint, compareViews, first: a, stage: label => { stage = label; } });
+      return;
+    }
     if (mode === 'stop' || mode === 'disconnect') {
       stage = 'active ' + mode;
       assert.deepEqual(await both(snapshot), views);
@@ -418,6 +490,14 @@ async function exercise(browser) {
       await keyboard(host, guest);
       await checkExport(host, both, views, a);
       const events = await nodeEvidence(host, 'extended');
+      // The narrow layout puts both export and replay inside the side drawer.
+      const drawer = guest.locator('[data-toggle=flow]');
+      await drawer.click();
+      await expect(guest.locator('#flow-panel')).toBeVisible();
+      await nodeEvidence(guest, 'extended', true);
+      await drawer.click();
+      await expect(guest.locator('#flow-panel')).toBeHidden();
+      result.nodePanels = 2;
       const previous = commits(await readExport(host));
       for (const speed of ['1', '2', '4']) await replay(host, speed);
       const afterReplay = await readExport(host);
@@ -426,13 +506,28 @@ async function exercise(browser) {
       result.speeds = [1, 2, 4];
     }
   }
+  if (mode === 'burst') {
+    stage = 'peer pause';
+    await guest.selectOption('#animation-speed', '4');
+    await click(guest, 'pause-animation');
+    assert.ok(await paused(guest));
+  }
   await play();
+  if (mode === 'burst') {
+    stage = 'peer updated while paused';
+    assert.ok(await paused(guest));
+    assert.equal(await guest.inputValue('#animation-speed'), '4');
+    await click(guest, 'pause-animation');
+    assert.ok(!await paused(guest));
+    result.pausedPeerUpdated = true;
+  }
   if (mode === 'closed') await checkExport(host, both, views, a);
   stage = 'close';
   await both(p => expect(p.locator('#chat-trace-mount .chat-flow-node')).toHaveCount(9));
   await click(host, 'chat-close');
   await locked();
   assert.equal((await snapshot(guest)).revision, 6);
+  if (mode === 'burst') await nextRound();
   // An empty chat history does not turn the current /game-chat transport into /game.
   if (mode === 'closed') {
     await both(p => expect(p.locator('.chat-message')).toHaveCount(0));
@@ -503,6 +598,30 @@ function counters(lines) {
     check(result.cleaned === 2, 'room-cleanup');
     check(lines.includes('event=room_shutdown rooms=0 connections=0 bindings=0 cache_entries=0 ai_tasks=0'),
       'room-shutdown');
+    return;
+  }
+  if (mode === 'eligibility') {
+    const count = name => lines.filter(line => line.startsWith('event=room_' + name + ' ')).length;
+    result.decisions = count('decided');
+    // Two SetReady and one StartBattle. No EndTurn reached the game actor.
+    check(result.decisions === 3, 'game-decisions');
+  }
+  if (mode === 'transition') {
+    const count = kind => lines.filter(l => l.startsWith('event=chat_' + kind + ' ')).length;
+    result.bound = count('bound');
+    result.closed = count('closed');
+    check(result.bound === 2 && result.closed === 2, 'two-bindings-cleaned');
+    check(lines.includes('event=room_reclaimed rooms=0 bindings=0 cache_entries=0 ai_tasks=0'), 'reclaimed');
+    return;
+  }
+  if (mode === 'decline') {
+    const bindings = lines.filter(line => line.startsWith('event=chat_bound '));
+    const closed = lines.filter(line => line.startsWith('event=chat_closed '));
+    check(bindings.length === 2 && closed.length === 2, 'rebound');
+    check(closed[0] === 'event=chat_closed generation=1 cause=CANCELLED', 'decline');
+    check(closed[1] === 'event=chat_closed generation=2 cause=ENDED', 'close-after-retry');
+    check(!lines.slice(0, lines.indexOf(bindings[1])).some(l => /^event=chat_(forwarded|written) /.test(l)),
+      'records-before-consent');
     return;
   }
   const bound = expected > 0 || mode === 'mismatch';

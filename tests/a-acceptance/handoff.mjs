@@ -146,6 +146,89 @@ async function latePlay(page, report) {
     && report.identicalRetry && report.originalThenDuplicate && report.twoAttempts && report.delta === 1;
 }
 
+// S6-09. Capture two games in the local WS reference app. Once the last
+// play has settled, only the test browser sees the three late deliveries.
+// The fixture never resends a command to a server.
+async function staleViews(page, report) {
+  const { playOne } = await import('../e2e/actions.mjs');
+  let display, sequence = 0, receipt, push, outgoing = 0;
+  await page.routeWebSocket('**/socket', client => {
+    display = client;
+    const server = client.connectToServer();
+    client.onMessage(data => { outgoing++; server.send(data); });
+    server.onMessage(data => {
+      const msg = JSON.parse(data);
+      if (msg.protocol_version === 1) sequence = msg.message_seq;
+      if (msg.type === 'CommandResult') receipt = msg;
+      if (msg.type === 'StateUpdate' && msg.command_id === null) push ??= msg;
+      client.send(data);
+    });
+  });
+  const snapshot = async () => {
+    await page.waitForFunction(() => window.testStableView());
+    return page.evaluate(() => window.testStableView());
+  };
+  const playerPhase = () => page.waitForFunction(() =>
+    window.testStableView()?.phase === 'PlayerPhase');
+  report.step = 'first battle';
+  await page.goto(app.url);
+  await page.evaluate(async () => {
+    const { state } = await import('/game/view.mjs');
+    window.testStableView = () => state.connected && !state.busy ? state.snapshot : null;
+    // Wait for actual dispatch in this page, independent of machine speed.
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', event => {
+          const m = JSON.parse(event.data);
+          if (m.protocol_version === 1) window.lastViewSequence = m.message_seq;
+        });
+      }
+    };
+  });
+  await page.click('#quick-start');
+  report.step = 'opening view';
+  await playerPhase();
+  for (let i = 0; i < 55; i++) {
+    report.step = 'read turn';
+    const before = await snapshot();
+    if (before.phase === 'Victory') break;
+    report.step = 'play turn';
+    if (await playOne(page)) continue;
+    report.step = 'advance turn';
+    await page.click('#end-turn');
+    await page.waitForFunction(round => {
+      const view = window.testStableView();
+      return view && (view.round !== round || view.phase === 'Victory');
+    }, before.round);
+  }
+  if ((await snapshot()).phase !== 'Victory' || !push) return false;
+  report.step = 'new battle';
+  await page.click('#restart-battle');
+  await playerPhase();
+  const opening = await snapshot();
+  if (!await playOne(page)) return false;
+  await playerPhase();
+  const settled = await snapshot();
+  if (opening.battle_id === push.payload.snapshot.battle_id ||
+      opening.room_id !== push.payload.snapshot.room_id ||
+      settled.revision !== opening.revision + 1 ||
+      receipt.payload.snapshot.revision !== settled.revision) return false;
+  const original = (await exported(page, report)).traces;
+  const writes = outgoing;
+  const previous = { ...push, payload: { ...push.payload, snapshot: opening } };
+  for (const [label, sample] of [['old view', previous], ['duplicate reply', receipt], ['old battle', push]]) {
+    report.step = label;
+    display.send(JSON.stringify({ ...sample, message_seq: ++sequence }));
+    await page.waitForFunction(seq => window.lastViewSequence === seq, sequence);
+    if (JSON.stringify(await snapshot()) !== JSON.stringify(settled)) return false;
+    if (JSON.stringify((await exported(page, report)).traces) !== JSON.stringify(original)) return false;
+  }
+  report.viewsUnchanged = 3;
+  report.extraRequests = outgoing - writes;
+  return original.length > 0 && !report.extraRequests;
+}
+
 async function playback(page, report, fixture) {
   report.step = 'navigate';
   await page.goto(app.url);
@@ -209,6 +292,7 @@ try {
     await run('normal-close', normalClose);
     if (socketOnly) return;
     await run('late', latePlay);
+    await run('stale-views', staleViews);
     for (const f of fixtures) await run(f.scenario, (p, r) => playback(p, r, f));
   }, { trust: false });
 } finally {
