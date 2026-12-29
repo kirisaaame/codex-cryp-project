@@ -1105,6 +1105,93 @@ async fn chat_counters_stay_separate_and_return_to_baseline() {
     );
 }
 
+/// 第二条流由不可写转为可写时，房间层按 `chat_writable` 重试停在队首的帧。
+#[tokio::test]
+async fn chat_writable_retries_stalled_queue() {
+    let service = RoomService::spawn(chat_config(Duration::from_secs(30)));
+    let (alpha, mut alpha_rx, beta, mut beta_rx, room) = seated(&service).await;
+    let generation = bound(&service, &alpha, &mut alpha_rx, &beta, &mut beta_rx, room).await;
+    handshake_all(
+        &service,
+        &alpha,
+        &mut alpha_rx,
+        &beta,
+        &mut beta_rx,
+        room,
+        generation,
+    )
+    .await;
+
+    // 对端写不出去：帧留在房间层队列，发送端只看到 queued。
+    beta.chat_down.store(true, Ordering::Relaxed);
+    for seq in 1..=3u32 {
+        service.chat(
+            &alpha,
+            ChatInput::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+                data: DATA.to_string(),
+            },
+        );
+    }
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    let queued = alpha.take_chat();
+    assert_eq!(queued.len(), 3, "每帧只回报 queued: {queued:?}");
+    assert!(
+        queued.iter().all(|frame| matches!(
+            frame,
+            ChatOutbound::Relay {
+                status: RelayStatus::Queued,
+                ..
+            }
+        )),
+        "写不出去只回报 queued"
+    );
+    assert!(beta.take_chat().is_empty());
+    assert_eq!(service.metrics().chat_frames, 0);
+
+    // 恢复可写：一次回调把三帧连续写出，发送端才收到 written。
+    beta.chat_down.store(false, Ordering::Relaxed);
+    service.chat_writable(beta.id);
+    settle(&service, &beta, &mut beta_rx, room).await;
+    assert_eq!(
+        beta.take_chat(),
+        (1..=3u32)
+            .map(|seq| ChatOutbound::Forward(ChatForward::Record {
+                generation,
+                direction: Direction::I2r,
+                seq,
+                data: DATA.to_string(),
+            }))
+            .collect::<Vec<_>>(),
+        "队首帧按序补齐"
+    );
+    let relayed = alpha.take_chat();
+    assert_eq!(relayed.len(), 3, "每条记录回一次 written: {relayed:?}");
+    assert!(
+        relayed.iter().all(|frame| matches!(
+            frame,
+            ChatOutbound::Relay {
+                status: RelayStatus::Written,
+                ..
+            }
+        )),
+        "写出成功才回报 written"
+    );
+    assert_eq!(service.metrics().chat_frames, 3);
+    assert_eq!(service.metrics().decided, 0, "重试不进裁决");
+
+    // 未绑定连接的回调直接忽略，不创建房间、不动计数。
+    let before = service.metrics();
+    service.chat_writable(Uuid::new_v4());
+    settle(&service, &alpha, &mut alpha_rx, room).await;
+    let after = service.metrics();
+    assert_eq!(after.rooms, before.rooms);
+    assert_eq!(after.bindings, before.bindings);
+    assert_eq!(after.chat_frames, before.chat_frames);
+}
+
 /// A 的九项复验之一（资格）：实验开局的两端都只能拿到 `NOT_ELIGIBLE`。
 #[tokio::test]
 async fn chat_rejects_experiment_rooms() {

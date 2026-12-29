@@ -413,6 +413,19 @@ impl Chat {
         step
     }
 
+    /// 传输层第二条流可写（或一次写出完成）后重试停在队首的帧。
+    ///
+    /// 不改变申请与会话状态，只补一次 `flush`：写出成功的帧才出队，仍失败的继续留在队首。
+    pub(crate) fn resume(
+        &mut self,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> bool,
+    ) -> Step {
+        let mut step = Step::default();
+        self.flush(write, &mut step);
+        step.deadline = self.pending_token();
+        step
+    }
+
     /// 战斗结束、重开或换绑后清空，不推进游戏状态。
     pub(crate) fn reconcile(
         &mut self,

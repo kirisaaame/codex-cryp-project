@@ -48,6 +48,46 @@ pub struct Metrics {
     pub chat_closed: u64,
 }
 
+/// 停服日志的四项资源量。`at_stop` 是清理前的实测值，`reclaimed` 是清理后的计数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShutdownCounts {
+    pub rooms: usize,
+    pub bindings: usize,
+    pub cache_entries: usize,
+    pub ai_tasks: usize,
+}
+
+/// 停服报告：日志与回归用例共用同一份数据，计数与格式不会各写一遍。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShutdownReport {
+    pub connections: usize,
+    pub at_stop: ShutdownCounts,
+    pub reclaimed: ShutdownCounts,
+}
+
+impl ShutdownReport {
+    /// 两行日志的字段顺序固定，验收解析器按位置读取。
+    pub fn lines(&self) -> [String; 2] {
+        [
+            format!(
+                "event=room_shutdown rooms={} connections={} bindings={} cache_entries={} ai_tasks={}",
+                self.at_stop.rooms,
+                self.connections,
+                self.at_stop.bindings,
+                self.at_stop.cache_entries,
+                self.at_stop.ai_tasks
+            ),
+            format!(
+                "event=room_reclaimed rooms={} bindings={} cache_entries={} ai_tasks={}",
+                self.reclaimed.rooms,
+                self.reclaimed.bindings,
+                self.reclaimed.cache_entries,
+                self.reclaimed.ai_tasks
+            ),
+        ]
+    }
+}
+
 #[derive(Default)]
 struct Counters {
     rooms: AtomicUsize,
@@ -136,6 +176,10 @@ enum Event {
         sink: Arc<dyn Sink>,
         input: ChatInput,
     },
+    /// 传输层第二条流恢复可写：按连接重试停在队首的协作流帧。
+    ChatWritable {
+        connection: Uuid,
+    },
     ChatDeadline {
         room_id: Uuid,
         token: u64,
@@ -143,7 +187,7 @@ enum Event {
     Disconnected(ConnectionContext),
     Bot(Uuid),
     Expire(Uuid),
-    Shutdown(oneshot::Sender<()>),
+    Shutdown(oneshot::Sender<ShutdownReport>),
 }
 
 struct Inner {
@@ -186,11 +230,13 @@ impl RoomService {
     }
 
     /// 关闭全部房间并等待 actor 清空。之后不再接受新请求。
-    pub async fn shutdown(&self) {
+    /// 返回本次停服的实测报告；actor 已退出时返回 `None`，调用方不会重复打印。
+    pub async fn shutdown(&self) -> Option<ShutdownReport> {
         let (done, wait) = oneshot::channel();
         if self.inner.tx.send(Event::Shutdown(done)).await.is_ok() {
-            let _ = wait.await;
+            return wait.await.ok();
         }
+        None
     }
 
     fn submit(&self, sink: &Arc<dyn Sink>, request: Request) {
@@ -265,6 +311,19 @@ impl RoomService {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => println!("event=chat_submitted result=full"),
             Err(TrySendError::Closed(_)) => println!("event=chat_submitted result=closed"),
+        }
+    }
+
+    /// 协作流写通道恢复可写（含一次写出完成）后的回调入口。
+    ///
+    /// 传输层的第二条流由「不可写」转为「可写」时调用；房间层据此重试停在队首的帧，
+    /// 一次调用会连续写出直到再次失败。未绑定的连接直接忽略，不创建房间、不动计数。
+    pub fn chat_writable(&self, connection: Uuid) {
+        let event = Event::ChatWritable { connection };
+        match self.inner.tx.try_send(event) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => println!("event=chat_writable result=full"),
+            Err(TrySendError::Closed(_)) => println!("event=chat_writable result=closed"),
         }
     }
 
@@ -391,20 +450,22 @@ impl Actor {
                     self.web(sink, control);
                 }
                 Event::Chat { sink, input } => self.chat(sink, input),
+                Event::ChatWritable { connection } => self.chat_writable(connection),
                 Event::ChatDeadline { room_id, token } => self.chat_deadline(room_id, token),
                 Event::Disconnected(context) => self.disconnected(context),
                 Event::Bot(room_id) => self.bot(room_id),
                 Event::Expire(room_id) => self.expire(room_id),
                 Event::Shutdown(done) => {
-                    self.shutdown();
-                    let _ = done.send(());
-                    break;
+                    let report = self.shutdown();
+                    let _ = done.send(report);
+                    // 显式停服只走一次：两行日志在这里产出，actor 随后退出。
+                    return;
                 }
             }
             self.refresh();
         }
-        // 通道关闭时不再有客户端可通知，直接回收。
-        self.shutdown();
+        // 通道关闭时不再有客户端可通知，只回收，不打印停服两行。
+        self.cleanup();
     }
 
     fn refresh(&self) {
@@ -486,6 +547,26 @@ impl Actor {
             } = &mut room;
             let mut write = chat_writer(state, sinks);
             chat.expire_token(token, Instant::now(), &mut write)
+        };
+        self.settle_chat(room_id, &mut room, step);
+        self.rooms.insert(room_id, room);
+    }
+
+    /// 第二条流恢复可写：找到连接所在房间，重试没写出去的帧。
+    fn chat_writable(&mut self, connection: Uuid) {
+        let Some(binding) = self.bindings.get(&connection) else {
+            return;
+        };
+        let room_id = binding.room;
+        let Some(mut room) = self.rooms.remove(&room_id) else {
+            return;
+        };
+        let step = {
+            let Room {
+                chat, state, sinks, ..
+            } = &mut room;
+            let mut write = chat_writer(state, sinks);
+            chat.resume(&mut write)
         };
         self.settle_chat(room_id, &mut room, step);
         self.rooms.insert(room_id, room);
@@ -1182,11 +1263,31 @@ impl Actor {
         );
     }
 
-    fn shutdown(&mut self) {
-        let rooms = std::mem::take(&mut self.rooms);
-        let total = rooms.len();
+    /// 显式停服：清理一次并打印两行日志，报告与日志同源于一份数据。
+    fn shutdown(&mut self) -> ShutdownReport {
+        let report = self.cleanup();
+        for line in report.lines() {
+            println!("{line}");
+        }
+        report
+    }
+
+    /// 清理并返回两行日志的实测数据：清理前非零、清理后为零才能证明真的回收。
+    /// 只做清理，不打印：通道自然关闭时没有客户端可通知，也不该再打一组日志。
+    fn cleanup(&mut self) -> ShutdownReport {
+        // 停服时刻的四项资源量与连接数取自清理前的房间、绑定与任务表。
+        let at_stop = ShutdownCounts {
+            rooms: self.rooms.len(),
+            bindings: self.bindings.len(),
+            cache_entries: self.rooms.values().map(|room| room.cache.len()).sum(),
+            ai_tasks: self.bots.len(),
+        };
+        let rooms: Vec<Uuid> = self.rooms.keys().copied().collect();
         let mut closed = 0;
-        for (room_id, mut room) in rooms {
+        for room_id in rooms {
+            let Some(mut room) = self.rooms.remove(&room_id) else {
+                continue;
+            };
             closed += room.sinks.len();
             // 协作流先收尾，再逐个封口游戏流。
             self.abort_chat(room_id, &mut room, ChatReason::Ended);
@@ -1201,6 +1302,7 @@ impl Actor {
                 );
             }
         }
+        self.rooms.clear();
         self.bindings.clear();
         for (_, handle) in self.bots.drain() {
             handle.abort();
@@ -1212,7 +1314,16 @@ impl Actor {
             handle.abort();
         }
         self.refresh();
-        println!("event=room_shutdown rooms={total} connections={closed}");
+        ShutdownReport {
+            connections: closed,
+            at_stop,
+            reclaimed: ShutdownCounts {
+                rooms: self.counters.rooms.load(Ordering::Relaxed),
+                bindings: self.counters.bindings.load(Ordering::Relaxed),
+                cache_entries: self.counters.cache_entries.load(Ordering::Relaxed),
+                ai_tasks: self.counters.ai_tasks.load(Ordering::Relaxed),
+            },
+        }
     }
 }
 

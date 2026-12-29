@@ -18,4 +18,4 @@ pub use chat::{
     ChatForward, ChatInput, ChatLimits, ChatOutbound, ChatReason, Direction, RelayStatus, Role,
 };
 pub use config::RoomConfig;
-pub use service::{Metrics, RoomService, Sink};
+pub use service::{Metrics, RoomService, ShutdownCounts, ShutdownReport, Sink};
