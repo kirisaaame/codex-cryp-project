@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { readiness, limitMs } from '../server/experiments/readiness.mjs';
+
+test('Windows supervisor preserves high-bit room status separately from its own exit',
+  { skip: process.platform !== 'win32' }, () => {
+    // Simulate a room which already exited. No console signal or real room
+    // required. The Python supervisor and its Windows process exit are real.
+    const probe = `
+import io, runpy, subprocess, sys
+from unittest.mock import MagicMock
+room = MagicMock()
+room.pid = 1
+room.stdout = io.BytesIO()
+room.stderr = io.BytesIO(b"unrecognized diagnostic\\n")
+room.wait.return_value = room.poll.return_value = int(sys.argv[1])
+room.__enter__.return_value = room
+subprocess.Popen = lambda *a, **kw: room
+runpy.run_path("tests/s6/ctrl_c.py")
+`;
+    for (const status of [0, 1, 0xc000013a, 0xffffffff]) {
+      const result = spawnSync('python', ['-I', '-S', '-u', '-c', probe, String(status)], {
+        windowsHide: true, encoding: 'utf8', timeout: 8000,
+        env: { ...process.env, SGL_QUIC_ISOLATION: 'test' },
+      });
+      assert.ifError(result.error);
+      assert.notEqual(result.status, null);
+      assert.equal(result.status >>> 0, status);
+      assert.ok(result.stderr.includes('supervisor=room_exit ' + status + '\n') ||
+        result.stderr.includes('supervisor=room_exit ' + status + '\r\n'));
+      assert.doesNotMatch(result.stderr, /OverflowError|unrecognized diagnostic/);
+    }
+  });
 
 test('partial progress never renews the ready budget, even if stdout beats the timer', async () => {
   let now = 0;

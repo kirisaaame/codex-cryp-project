@@ -106,6 +106,19 @@ async function execute(config, signal, publish, seen, observe) {
     child = spawn(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-S', '-u', helper, ...args],
       { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     createInterface({ input: child.stderr }).on('line', line => {
+      // The room's offsets begin in async main, independently of the
+      // supervisor clock and the Node pipe delivery timeline.
+      const phase = /^room_phase=(entered|signal_ready|bind_start|bound|interrupted) (\d{1,9})$/.exec(line);
+      if (phase) {
+        report.room_ms ??= {};
+        report.room_ms[phase[1]] = Number(phase[2]);
+        return;
+      }
+      const status = /^supervisor=room_exit (-?\d{1,10})$/.exec(line);
+      if (status) {
+        report.room_exit = Number(status[1]);
+        return;
+      }
       const metric = /^supervisor=(popen_ms|first_line_ms) (\d{1,9})$/.exec(line);
       if (metric) {
         report.readiness[metric[1]] = Number(metric[2]);

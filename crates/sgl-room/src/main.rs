@@ -16,6 +16,16 @@ use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Diagnostic offsets only for the isolated local supervisor. Keep the
+    // public stdout sequence and the ordinary room's logs unchanged.
+    let start = std::time::Instant::now();
+    let isolated = std::env::var_os("SGL_QUIC_ISOLATION").is_some();
+    let phase = |name: &str| {
+        if isolated {
+            eprintln!("room_phase={name} {}", start.elapsed().as_millis());
+        }
+    };
+    phase("entered");
     let mut port = 4433_u16;
     let mut certs = PathBuf::from("local-data/certs/quic");
     let mut scenario: Option<&'static str> = None;
@@ -98,8 +108,17 @@ async fn main() -> Result<()> {
     let scenario = config.scenario;
     println!("event=room_config scenario={scenario} experiment_run={run} fixture={fixture_id}");
 
+    // Register before binding. An async ctrl_c() inside the stop future
+    // would register only when serve_connections first polls it after ready.
+    #[cfg(windows)]
+    let mut interrupts = tokio::signal::windows::ctrl_c()?;
+    #[cfg(unix)]
+    let mut interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    phase("signal_ready");
     let service = RoomService::spawn(config);
+    phase("bind_start");
     let server = Server::bind(port, &certs, Duration::from_secs(30))?;
+    phase("bound");
     // 端点绑定成功后才发布对外就绪；本次端口与场景编号随行，便于和传输 event=ready 对齐。
     println!(
         "event=room_ready port={} scenario={scenario} experiment_run={run}",
@@ -107,7 +126,8 @@ async fn main() -> Result<()> {
     );
     // 关房必须早于传输关闭端点：此时在房连接仍可写，RoomClosed(server_shutdown) 才能发出。
     let stop = async {
-        tokio::signal::ctrl_c().await?;
+        interrupts.recv().await.context("中断信号通道已关闭")?;
+        phase("interrupted");
         service.shutdown().await;
         Ok(())
     };

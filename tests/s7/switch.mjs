@@ -22,6 +22,10 @@ async function verify(run) {
   check(timing.outcome === 'ready' && timing.last === 'ready' && timing.elapsed_ms <= timing.limit_ms &&
     Number.isInteger(timing.popen_ms) && Number.isInteger(timing.first_line_ms), 'startup measurements');
   const names = result.timeline.map(r => r.stage);
+  const phases = ['entered', 'signal_ready', 'bind_start', 'bound', 'interrupted'];
+  check(result.room_exit === 0 && phases.every((name, i) =>
+    Number.isInteger(result.room_ms?.[name]) && (!i || result.room_ms[name] >= result.room_ms[phases[i - 1]])),
+    'room startup and interrupt offsets');
   check(result.expected && !result.supervisorError && result.exit === 0 && !result.forced &&
     ['spawn', 'room_ready', 'ready', 'published', 'stop_requested', 'stdin_end', 'stopped', 'supervisor_exit',
       'cleanup_done'].every((name, i, all) => names.filter(s => s === name).length === 1 &&
