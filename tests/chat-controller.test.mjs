@@ -133,11 +133,11 @@ function harness({ role = 'initiator', snapshotAtOpen = snapshot(), options = {}
   let stream = null;
   const worker = new FakeWorker();
   const view = {
-    state: null, events: [], notices: [], resets: 0,
-    setState(next) { this.state = next; },
-    setEvents(next) { this.events = next; },
-    notice(code) { this.notices.push(code); },
-    reset() { this.resets += 1; },
+    state: null, events: [], notices: [], resets: 0, calls: [],
+    setState(next) { this.state = next; this.calls.push('setState'); },
+    setEvents(next) { this.events = next; this.calls.push('setEvents'); },
+    notice(code) { this.notices.push(code); this.calls.push('notice'); },
+    reset() { this.resets += 1; this.calls.push('reset'); },
   };
   const controller = createTacticsChatController({
     openChat: async cb => {
@@ -315,6 +315,9 @@ test('responder handshake and local LIMIT notice preserve the session', async ()
   h.mech.worker.rejectSend = 'LIMIT';
   assert.equal(await h.controller.sendText('被限流'), false);
   assert.equal(h.view.notices.at(-1), 'LIMIT');
+  // State and the block event are published before the notice, so a UI render
+  // triggered by publish cannot wipe the "not sent" warning.
+  assert.deepEqual(h.view.calls.slice(-3), ['setState', 'setEvents', 'notice']);
   assert.equal(h.view.state.error, null);
   assert.equal(h.view.state.ended, false);
   assert.equal(h.view.events.at(-1).node, 'block');

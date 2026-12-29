@@ -408,8 +408,8 @@ export function createTacticsChatController({
     if (record?.code) {
       if (record.code === 'LIMIT' || record.code === 'INVALID_CONTENT' || record.code === 'UNVERIFIED') {
         pushEvent({ node: 'block', source: 'sender', result: record.code });
-        notice(record.code);
         publish();
+        notice(record.code);
         return false;
       }
       finishSession(record.code, { notifyPeer: true, source: 'client' });
@@ -435,8 +435,8 @@ export function createTacticsChatController({
       const code = normalizeCode(error?.message, 'ENDED');
       if (code === 'LIMIT') {
         pushEvent({ node: 'block', source: 'sender', result: 'LIMIT' });
-        notice('LIMIT');
         publish();
+        notice('LIMIT');
         return false;
       }
       finishSession(code, { notifyPeer: true, source: 'client' });

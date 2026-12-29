@@ -427,6 +427,116 @@ test('late same-generation send success keeps newer drafts and rate-limit notice
   await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
 });
 
+test('pause freezes chat trace while messages continue; resume and replay follow player controls', async ({ page }) => {
+  await mountChat(page);
+  const timeline = () => page.locator('#chat-trace-test .chat-flow-node').evaluateAll(buttons => buttons.map(b => b.dataset.state).join(','));
+  await page.evaluate(() => {
+    window.__unlock();
+    const m = window.__model;
+    window.__chat.setEvents([
+      m.chatEvent({ alias: 'C1', node: 'select', source: 'client', result: 'tactics' }),
+      m.chatEvent({ alias: 'C1', node: 'handshake', source: 'client', result: 'started' }),
+      m.chatEvent({ alias: 'C1', node: 'derive', source: 'client', result: 'ready' }),
+      m.chatEvent({ alias: 'C1', node: 'verify', source: 'client', result: 'verified' }),
+    ]);
+  });
+  await expect(page.locator('#chat-trace-test [data-chat-node="verify"] .node-state')).toHaveText('已确认');
+  await page.locator('#pause-animation').click();
+  await expect(page.locator('#pause-animation')).toHaveAttribute('aria-label', '继续动画');
+  const frozen = await timeline();
+  await page.evaluate(() => {
+    const m = window.__model;
+    window.__apply({ ...window.__state, history: [{ kind: 'text', text: '暂停期间收到', generation: 7, direction: 'r2i', seq: 2 }] });
+    window.__chat.setEvents([
+      ...window.__chat.getEvents(),
+      m.chatEvent({ alias: 'C1', node: 'encrypt', source: 'sender', result: 'written', direction: 'i2r', seq: 2 }),
+      m.chatEvent({ alias: 'C1', node: 'relay', source: 'server', result: 'written', direction: 'i2r', seq: 2 }),
+      m.chatEvent({ alias: 'C1', node: 'authenticate', source: 'receiver', result: 'passed', direction: 'i2r', seq: 2 }),
+      m.chatEvent({ alias: 'C1', node: 'deliver', source: 'receiver', result: 'delivered', direction: 'i2r', seq: 2 }),
+    ]);
+  });
+  await expect(page.locator('#chat-messages')).toContainText('暂停期间收到');
+  expect(await timeline()).toBe(frozen);
+  await expect(page.locator('#chat-error')).toHaveText('');
+  await page.locator('#pause-animation').click();
+  await expect(page.locator('#chat-trace-test [data-chat-node="encrypt"] .node-state')).toHaveText('已写出');
+  await expect(page.locator('#chat-trace-test [data-chat-node="deliver"] .node-state')).toHaveText('已交付');
+
+  const beforeIntents = await page.evaluate(() => window.__intents.length);
+  const messageCount = await page.locator('#chat-messages .chat-message').count();
+  await page.selectOption('#animation-speed', '4');
+  await page.evaluate(() => {
+    const list = document.querySelector('#chat-trace-test .chat-trace-nodes');
+    const states = () => [...list.querySelectorAll('button')].map(b => b.dataset.state).join(',');
+    const initial = states();
+    let changes = 0;
+    const observer = new MutationObserver(() => { if (states() !== initial) changes += 1; });
+    observer.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] });
+    window.__finishReplayProbe = () => { observer.disconnect(); return changes; };
+  });
+  await page.locator('#replay-animation').click();
+  // Replay starts from the beginning and redraws the stored sanitized events.
+  await expect(page.locator('#chat-trace-test [data-chat-node="select"]')).toHaveAttribute('data-state', 'passed', { timeout: 5000 });
+  await expect(page.locator('#chat-trace-test [data-chat-node="deliver"] .node-state')).toHaveText('已交付', { timeout: 5000 });
+  expect(await page.evaluate(() => window.__finishReplayProbe())).toBeGreaterThan(0);
+  await expect(page.locator('#chat-messages .chat-message')).toHaveCount(messageCount);
+  expect(await page.evaluate(() => window.__intents.length)).toBe(beforeIntents);
+});
+
+test('rate-limit notice and unsent draft survive publish until edit or resend', async ({ page }) => {
+  await mountChat(page);
+  await page.evaluate(() => {
+    window.__unlock();
+    window.__onIntent = intent => {
+      window.__intents.push(intent);
+      if (intent.type === 'send-text') {
+        window.__apply({ ...window.__state });
+        window.__chat.notice('LIMIT');
+        return false;
+      }
+      return true;
+    };
+  });
+  await page.locator('#chat-text').fill('第六条的草稿');
+  const sentCount = () => page.evaluate(() => window.__intents.filter(i => i.type === 'send-text').length);
+  const before = await sentCount();
+  await page.locator('#chat-send').click();
+  await expect.poll(sentCount).toBe(before + 1);
+  await expect(page.locator('#chat-text')).toHaveValue('第六条的草稿');
+  await expect(page.locator('#chat-error')).toContainText('未发送');
+  await expect(page.locator('#chat-error')).toContainText('超出频率或队列限制');
+
+  // A controller publish or a later successful receive notice must not clear the draft warning.
+  await page.evaluate(() => {
+    window.__apply({ ...window.__state });
+    window.__chat.notice('');
+  });
+  await expect(page.locator('#chat-text')).toHaveValue('第六条的草稿');
+  await expect(page.locator('#chat-error')).toContainText('未发送');
+  await page.waitForTimeout(100);
+  expect(await sentCount()).toBe(before + 1);
+
+  // Editing clears the old notice and keeps the edited draft.
+  await page.locator('#chat-text').fill('修改后的草稿');
+  await expect(page.locator('#chat-error')).toHaveText('');
+  await expect(page.locator('#chat-text')).toHaveValue('修改后的草稿');
+
+  // Resending while still limited restores the warning; a successful resend clears draft and warning.
+  await page.locator('#chat-send').click();
+  await expect.poll(sentCount).toBe(before + 2);
+  await expect(page.locator('#chat-text')).toHaveValue('修改后的草稿');
+  await expect(page.locator('#chat-error')).toContainText('未发送');
+  await page.evaluate(() => {
+    window.__onIntent = intent => { window.__intents.push(intent); return true; };
+  });
+  await page.locator('#chat-send').click();
+  await expect.poll(sentCount).toBe(before + 3);
+  await expect(page.locator('#chat-text')).toHaveValue('');
+  await expect(page.locator('#chat-error')).toHaveText('');
+  await page.waitForTimeout(100);
+  expect(await sentCount()).toBe(before + 3);
+});
+
 test('nine-node tactical trace shows only reported branches and keeps unobserved relay blank', async ({ page }) => {
   await mountChat(page);
   await expect(page.locator('#chat-trace-test .chat-flow-node')).toHaveCount(9);
