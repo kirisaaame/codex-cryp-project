@@ -351,6 +351,11 @@ pub(crate) struct Chat {
     tokens: u64,
     pending: Option<Pending>,
     session: Option<Session>,
+    /// 每座位待写的控制帧（`reject`/`bound`/`relay`/`close`）。
+    ///
+    /// 控制帧同样要过第二条流的写队列：写满时留在队首等 `resume` 补投，
+    /// 恰好投递一次；旧流封口（`Closed`）时丢弃，不重投到新流。
+    outbox: [VecDeque<ChatOutbound>; 2],
 }
 
 impl Chat {
@@ -361,6 +366,7 @@ impl Chat {
             tokens: 0,
             pending: None,
             session: None,
+            outbox: [VecDeque::new(), VecDeque::new()],
         }
     }
 
@@ -372,6 +378,37 @@ impl Chat {
     /// 待定申请的期限令牌，没有申请时为 `None`。
     pub(crate) fn pending_token(&self) -> Option<u64> {
         self.pending.as_ref().map(|pending| pending.token)
+    }
+
+    /// 控制帧入队并尽力写出：写满时留在队首等下一次 `resume` 补投。
+    fn deliver(
+        &mut self,
+        target: Role,
+        frame: ChatOutbound,
+        write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
+    ) {
+        self.outbox[target.index()].push_back(frame);
+        self.pump(target, write);
+    }
+
+    /// 按顺序写出该座位的控制帧：写满即停，旧流封口则丢弃该帧、不重投到新流。
+    fn pump(&mut self, target: Role, write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend) {
+        let queue = &mut self.outbox[target.index()];
+        while let Some(front) = queue.front() {
+            match write(ChatTarget::Role(target), front.clone()) {
+                ChatSend::Queued | ChatSend::Closed => {
+                    queue.pop_front();
+                }
+                ChatSend::Full => break,
+            }
+        }
+    }
+
+    /// 两端各补投一次：入口在判定前重试上次没写出去的控制帧。
+    fn pump_all(&mut self, write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend) {
+        for role in [Role::Initiator, Role::Responder] {
+            self.pump(role, write);
+        }
     }
 
     /// 测试专用：把某方向的期望序号推到指定位置，用于覆盖序号空间边界。
@@ -392,6 +429,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         self.expire(now, write);
         self.reconcile_into(state, write, &mut step);
         match input {
@@ -427,6 +465,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         if self
             .pending
             .as_ref()
@@ -448,6 +487,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         self.pending = None;
         if self.session.is_some() {
             self.end(ChatReason::Ended, write, &mut step);
@@ -463,6 +503,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         self.pending = None;
         self.end(reason, write, &mut step);
         step
@@ -477,6 +518,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         self.flush(write, &mut step);
         step.deadline = self.pending_token();
         step
@@ -492,6 +534,7 @@ impl Chat {
     ) -> Step {
         let mut step = Step::default();
         let mut exhausted = false;
+        let mut receipt = None;
         if let Some(session) = self.session.as_mut() {
             let generation = match written {
                 ChatWritten::Handshake { generation, .. }
@@ -521,16 +564,8 @@ impl Chat {
                 if matched {
                     let frame = side.inflight.pop_front();
                     if let Some(Queued::Record { seq, .. }) = frame {
-                        write(
-                            ChatTarget::Role(role),
-                            ChatOutbound::Relay {
-                                generation,
-                                direction,
-                                seq,
-                                status: RelayStatus::Written,
-                            },
-                        );
                         step.written += 1;
+                        receipt = Some((role, generation, direction, seq));
                         // 序号空间用尽的最后一条写完：结束本代，要求重新申请核验。
                         exhausted = side.next_seq > u32::MAX as u64
                             && side.inflight.is_empty()
@@ -538,6 +573,18 @@ impl Chat {
                     }
                 }
             }
+        }
+        if let Some((role, generation, direction, seq)) = receipt {
+            self.deliver(
+                role,
+                ChatOutbound::Relay {
+                    generation,
+                    direction,
+                    seq,
+                    status: RelayStatus::Written,
+                },
+                write,
+            );
         }
         if exhausted {
             self.end(ChatReason::Limit, write, &mut step);
@@ -553,6 +600,7 @@ impl Chat {
         write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
     ) -> Step {
         let mut step = Step::default();
+        self.pump_all(write);
         self.reconcile_into(state, write, &mut step);
         step.deadline = self.pending_token();
         step
@@ -571,7 +619,13 @@ impl Chat {
         {
             let role = pending.role;
             self.pending = None;
-            reject(write, role, ChatReason::Cancelled);
+            self.deliver(
+                role,
+                ChatOutbound::Reject {
+                    reason: ChatReason::Cancelled,
+                },
+                write,
+            );
         }
         if let Some(session) = &self.session
             && (session.battle != battle || !alive)
@@ -593,7 +647,13 @@ impl Chat {
         }
         let role = pending.role;
         self.pending = None;
-        reject(write, role, ChatReason::Timeout);
+        self.deliver(
+            role,
+            ChatOutbound::Reject {
+                reason: ChatReason::Timeout,
+            },
+            write,
+        );
     }
 
     fn open(
@@ -605,12 +665,24 @@ impl Chat {
         step: &mut Step,
     ) {
         if !eligible(state) {
-            reject(write, role, ChatReason::NotEligible);
+            self.deliver(
+                role,
+                ChatOutbound::Reject {
+                    reason: ChatReason::NotEligible,
+                },
+                write,
+            );
             return;
         }
         // 已有会话时重复申请只拒绝，不挤掉原会话。
         if self.session.is_some() {
-            reject(write, role, ChatReason::AlreadyOpen);
+            self.deliver(
+                role,
+                ChatOutbound::Reject {
+                    reason: ChatReason::AlreadyOpen,
+                },
+                write,
+            );
             return;
         }
         let Some(pending) = self.pending.take() else {
@@ -625,11 +697,23 @@ impl Chat {
         };
         if pending.role == role {
             self.pending = Some(pending);
-            reject(write, role, ChatReason::AlreadyOpen);
+            self.deliver(
+                role,
+                ChatOutbound::Reject {
+                    reason: ChatReason::AlreadyOpen,
+                },
+                write,
+            );
             return;
         }
         let Some(generation) = self.generations.checked_add(1) else {
-            reject(write, role, ChatReason::Limit);
+            self.deliver(
+                role,
+                ChatOutbound::Reject {
+                    reason: ChatReason::Limit,
+                },
+                write,
+            );
             return;
         };
         self.generations = generation;
@@ -641,12 +725,13 @@ impl Chat {
         });
         step.bound = Some(generation);
         for target in [Role::Initiator, Role::Responder] {
-            write(
-                ChatTarget::Role(target),
+            self.deliver(
+                target,
                 ChatOutbound::Bound {
                     generation,
                     role: target,
                 },
+                write,
             );
         }
     }
@@ -805,14 +890,17 @@ impl Chat {
             seq,
             data: data.to_string(),
         });
-        write(
-            ChatTarget::Role(role),
+        let generation = session.generation;
+        // 回执先进该座位的控制帧队列，再交给第二条流：写满时回执不丢，等 `resume` 补投。
+        self.deliver(
+            role,
             ChatOutbound::Relay {
-                generation: session.generation,
+                generation,
                 direction: role.direction(),
                 seq,
                 status: RelayStatus::Queued,
             },
+            write,
         );
         self.flush(write, step);
     }
@@ -848,17 +936,21 @@ impl Chat {
                         data: data.clone(),
                     },
                 };
-                if write(ChatTarget::Role(role.peer()), ChatOutbound::Forward(frame))
-                    != ChatSend::Queued
-                {
-                    break;
+                match write(ChatTarget::Role(role.peer()), ChatOutbound::Forward(frame)) {
+                    ChatSend::Queued => {
+                        let _ = side.queue.pop_front();
+                        // 同一帧只占一次配额：从待发队列转到等写完，不新增占用。
+                        if matches!(front, Queued::Record { .. }) {
+                            step.queued += 1;
+                        }
+                        side.inflight.push_back(front);
+                    }
+                    // 旧流已封口：该帧不再重投（换流后由后续记录继续），直接丢弃。
+                    ChatSend::Closed => {
+                        let _ = side.queue.pop_front();
+                    }
+                    ChatSend::Full => break,
                 }
-                let _ = side.queue.pop_front();
-                // 同一帧只占一次配额：从待发队列转到等写完，不新增占用。
-                if matches!(front, Queued::Record { .. }) {
-                    step.queued += 1;
-                }
-                side.inflight.push_back(front);
             }
         }
     }
@@ -874,24 +966,17 @@ impl Chat {
             return;
         };
         for role in [Role::Initiator, Role::Responder] {
-            write(
-                ChatTarget::Role(role),
+            self.deliver(
+                role,
                 ChatOutbound::Close {
                     generation: session.generation,
                     reason,
                 },
+                write,
             );
         }
         step.closed = Some((session.generation, reason));
     }
-}
-
-fn reject(
-    write: &mut dyn FnMut(ChatTarget, ChatOutbound) -> ChatSend,
-    role: Role,
-    reason: ChatReason,
-) {
-    write(ChatTarget::Role(role), ChatOutbound::Reject { reason });
 }
 
 /// 成员资格：同一场正常战斗里的两名真人，座位 1、2 且都在线。
