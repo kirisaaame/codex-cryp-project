@@ -17,7 +17,7 @@ $zip = Join-Path $destination ($name + '.zip')
 if (Test-Path -LiteralPath $zip) { throw 'Output file already exists.' }
 $build = (Resolve-Path -LiteralPath $Target).Path
 $cache = (Resolve-Path -LiteralPath $Browsers).Path
-$npmCache = (npm.cmd config get cache).Trim()
+$npmCache = if ($env:npm_config_cache) { $env:npm_config_cache } else { Join-Path $PWD '.npm-cache' }
 $stage = [IO.Directory]::CreateTempSubdirectory('sgl-pack-').FullName
 Write-Host "Staging directory $stage"
 $source = Join-Path $stage 'source.zip'
