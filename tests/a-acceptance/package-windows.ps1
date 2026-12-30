@@ -44,8 +44,10 @@ try {
     }
     $licenses = [IO.Directory]::CreateDirectory("$package/notices/rust").FullName
     $dependencies = @{}
+    $hostTriple = ((rustc -vV | Select-String '^host: ').Line -replace '^host: ', '')
     foreach ($manifest in 'Cargo.toml','prototypes/chat-noise/Cargo.toml') {
-        $metadata = cargo metadata --offline --locked --format-version 1 --manifest-path $manifest | ConvertFrom-Json
+        $platform = if ($manifest -eq 'Cargo.toml') { $hostTriple } else { 'wasm32-unknown-unknown' }
+        $metadata = cargo metadata --offline --locked --format-version 1 --filter-platform $platform --manifest-path $manifest | ConvertFrom-Json
         foreach ($crate in $metadata.packages) {
             if (!$crate.source) { continue }
             $id = $crate.name + '-' + $crate.version
@@ -63,7 +65,7 @@ try {
     $dependencies.Values | Sort-Object name,version | ConvertTo-Json -Depth 3 |
         Set-Content notices/rust.json -Encoding utf8NoBOM
     @("Source $commit", "Playwright Firefox $revision / about:license", 'npm licenses in node_modules',
-      'Rust lockfile inventory includes build, test and other-platform dependencies. See notices/rust.json.') |
+      'Rust metadata covers the Windows host and Wasm, including build and test dependencies. See notices/rust.json.') |
         Set-Content BUILD.txt -Encoding utf8NoBOM
     $files = Get-ChildItem -Recurse -File -Force
     $manifest = foreach ($file in $files) {
