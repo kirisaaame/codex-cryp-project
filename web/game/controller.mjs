@@ -373,6 +373,11 @@ export function initGame() {
       }
     });
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { state.selected = null; state.target = null; renderControls(); } });
+  // The custom guide overlay is not a native <dialog>; when it is open, its
+  // Escape handler closes the guide first and must keep the selected card.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.querySelector('dialog[open], #guide-overlay:not([hidden])')) return;
+    state.selected = null; state.target = null; renderControls();
+  });
   window.addEventListener('pagehide', disconnect);
 }
