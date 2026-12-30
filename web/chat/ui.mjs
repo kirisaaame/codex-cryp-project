@@ -36,6 +36,36 @@ const HINT_TEXT = {
   unlocked: '已核验可发送。Enter 发送，Shift+Enter 换行；输入法组合期间不会发送。',
 };
 
+// Page-level teaching panels only receive a whitelist summary. Never dispatch
+// the raw chat state, history, fingerprint, or draft through DOM events.
+function presentationSummary(state) {
+  return {
+    available: state?.available !== false,
+    pending: Boolean(state?.pending),
+    started: Boolean(state?.generation),
+    ended: Boolean(state?.ended),
+    error: typeof state?.error === 'string' && Object.hasOwn(BLOCK_LABEL, state.error) ? state.error : null,
+    hasFingerprint: Boolean(state?.fingerprint),
+    localVerified: Boolean(state?.localVerified),
+    peerConfirmed: Boolean(state?.peerConfirmed),
+    confirmSent: Boolean(state?.confirmSent),
+  };
+}
+
+function traceNode(event) {
+  return {
+    node: event.node,
+    source: event.source,
+    result: event.result,
+    ...(event.direction ? { direction: event.direction } : {}),
+    ...(Number.isInteger(event.seq) ? { seq: event.seq } : {}),
+  };
+}
+
+function eventSignature(list) {
+  return list.map(event => [event.node, event.source, event.result, event.direction ?? '', event.seq ?? ''].join('|')).join(';');
+}
+
 function validSnapshot(snapshot) {
   return Boolean(snapshot && isBattleIdV4(snapshot.battle_id) && Number.isInteger(snapshot.round) && snapshot.round >= 1 && snapshot.round <= 1000000);
 }
@@ -110,6 +140,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   let draftRevision = 0;
   let traceRefs = null;
   let clearedSession = false;
+  let liveActivity = false;
 
   if (traceMount) {
     traceMount.classList.add('chat-trace');
@@ -285,7 +316,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     renderMessages();
     updateCounter();
     renderError();
-    mount.dispatchEvent(new CustomEvent('sgl-chat-state', { bubbles: true, detail: { state } }));
+    mount.dispatchEvent(new CustomEvent('sgl-chat-state', { bubbles: true, detail: { summary: presentationSummary(state) } }));
   }
 
   function renderTrace() {
@@ -335,7 +366,12 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
         : selected.id === 'relay' ? '尚无服务端转发证据，界面保持未观测，不推断对端已读。' : '尚无运行时事件；界面不推断未执行节点。';
       traceRefs.text.textContent = `${selected.description} ${detail}`;
     }
-    traceMount.dispatchEvent(new CustomEvent('sgl-chat-trace', { bubbles: true, detail: { selected: selectedNode, events: shown, state } }));
+    const activity = liveActivity;
+    liveActivity = false;
+    traceMount.dispatchEvent(new CustomEvent('sgl-chat-trace', {
+      bubbles: true,
+      detail: { selected: selectedNode, events: shown.map(traceNode), summary: presentationSummary(state), activity },
+    }));
   }
 
   // The play trace and the chat trace share one pause/replay control. Incoming
@@ -456,6 +492,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     replaying = false;
     replayAccumulator = 0;
     selectedNode = null;
+    liveActivity = false;
   }
 
   return {
@@ -473,7 +510,9 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       if (generationChanged || endedNow) renderTrace();
     },
     setEvents(next) {
-      events = sanitizeChatEvents(next);
+      const nextEvents = sanitizeChatEvents(next);
+      liveActivity = nextEvents.length > 0 && eventSignature(nextEvents) !== eventSignature(events);
+      events = nextEvents;
       if (replaying || playbackState().paused) visibleEvents = Math.min(visibleEvents, events.length);
       else visibleEvents = events.length;
       renderTrace();

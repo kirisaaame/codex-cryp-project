@@ -12,21 +12,21 @@ const NODE_VIEW = {
     ],
   },
   handshake: {
-    step: '06', title: '握手协商', flow: ['你 · 发起方', '房间服务', '队友 · 应答方'], flowLabels: ['发出握手消息', '只转发握手'], principles: [
+    step: '02', title: '握手协商', flow: ['你 · 发起方', '房间服务', '队友 · 应答方'], flowLabels: ['发出握手消息', '只转发握手'], principles: [
       ['交换临时公钥', '双方在 Noise XX 握手中交换临时公钥，私钥留在各自设备。', '握手只承载建连信息，不夹带聊天正文。'],
       ['各自计算秘密', '双方用本端私钥和对方公钥独立算出同一个共享秘密。', '算法：Noise XX / X25519。'],
       ['派生方向密钥', '握手完成后分别生成两个方向的会话密钥。', '每次新会话重新协商，旧记录不可复用。'],
     ],
   },
   derive: {
-    step: '02', title: '会话密钥派生', flow: ['共享秘密', '双向密钥', '逐条加密'], flowLabels: ['本地计算', '得到会话密钥'], principles: [
+    step: '03', title: '会话密钥派生', flow: ['共享秘密', '双向密钥', '逐条加密'], flowLabels: ['本地计算', '得到会话密钥'], principles: [
       ['同一秘密', '握手完成时，两端得到相同的共享秘密。', '密钥值永远不写入页面、日志或导出。'],
       ['方向分离', '发起方→应答方与应答方→发起方各用独立密钥。', '一个方向出问题不会复用另一个方向的密钥。'],
       ['序号与 Nonce', '每条记录有连续序号，同一把密钥下 Nonce 不重复。', '后续消息按本次会话的密钥保护。'],
     ],
   },
   verify: {
-    step: '07', title: '队友身份核验', flow: ['完整指纹', '当面或可信渠道比对', '加密确认'], flowLabels: ['可信渠道比对', '各自加密确认'], principles: [
+    step: '04', title: '队友身份核验', flow: ['完整指纹', '当面或可信渠道比对', '加密确认'], flowLabels: ['可信渠道比对', '各自加密确认'], principles: [
       ['核对本次指纹', '完整指纹来自本次握手记录，双方通过可信渠道比对。', '右栏只展示核验状态，完整指纹放在专门核验界面。'],
       ['各自加密确认', '核对一致后各自发送一条加密确认记录。', '确认帧不计入聊天消息。'],
       ['核验后解锁', '双方都确认后才能发送；不符、超时或取消就停止本次聊天。', '游戏仍可继续，不会回退明文。'],
@@ -294,13 +294,15 @@ function renderFocal(data) {
   if (principles) renderPrinciple(principles, data);
 }
 
+let chatSummary = null;
+
 const stateLabels = s => {
   if (!s) return ['尚未开启聊天', '握手后双方核对指纹'];
   if (s.ended) return [s.error ? '聊天已停止' : '聊天已结束', '重新开启需要重新核验'];
   if (s.available === false) return ['当前入口不支持', '发送保持锁定，不会回退明文'];
-  if (s.pending && !s.generation) return ['等待队友同意', '对方同意后开始握手'];
-  if (!s.generation) return ['尚未开启聊天', '握手后双方核对指纹'];
-  if (!s.fingerprint) return ['等待握手摘要', '客户端密码库完成握手后显示'];
+  if (s.pending && !s.started) return ['等待队友同意', '对方同意后开始握手'];
+  if (!s.started) return ['尚未开启聊天', '握手后双方核对指纹'];
+  if (!s.hasFingerprint) return ['等待握手摘要', '客户端密码库完成握手后显示'];
   if (!s.localVerified) return ['待本机核对指纹', '请在聊天核验区比对完整指纹'];
   if (!s.peerConfirmed) return ['等待对方确认', '本端已核对，等待加密确认'];
   if (!s.confirmSent) return ['准备发送加密确认', '仍不能发送正文'];
@@ -317,11 +319,9 @@ function updateSummaries() {
   }
   const protect = $('#summary-protect');
   const protectNote = $('#summary-protect-note');
-  const chatState = window.__sglChatState;
-  const hasChat = Boolean(chatState?.generation || chatState?.fingerprint || !chatState?.ended && chatState?.available !== false && chatState?.generation);
   if (protect) protect.textContent = 'Noise XX · AES-GCM';
-  if (protectNote) protectNote.textContent = chatState?.generation ? '按客户端实际会话事件更新' : hasChat ? '战术通讯启用后协商' : '教学示意：聊天协议与 TLS 分开';
-  const [identity, identityNote] = stateLabels(chatState);
+  if (protectNote) protectNote.textContent = chatSummary?.started ? '按客户端实际会话事件更新' : '教学示意：聊天协议与 TLS 分开';
+  const [identity, identityNote] = stateLabels(chatSummary);
   const idEl = $('#summary-identity');
   if (idEl) idEl.textContent = identity;
   const idNote = $('#summary-identity-note');
@@ -329,23 +329,61 @@ function updateSummaries() {
 }
 
 function updateFromTrace(detail) {
-  if (detail?.state) window.__sglChatState = detail.state;
+  if (detail?.summary) chatSummary = detail.summary;
   updateSummaries();
   const events = detail?.events ?? [];
   const lastEncrypt = [...events].reverse().find(event => event.node === 'encrypt');
   const sendEl = $('#summary-send');
   const sendNote = $('#summary-send-note');
   if (sendEl) {
-    const state = detail?.state ?? window.__sglChatState;
-    sendEl.textContent = state?.error === 'AUTH_FAILED' ? '认证失败' : lastEncrypt ? (lastEncrypt.result === 'written' ? '本机已写出' : '本机已封装') : state?.generation ? '尚未发送' : '尚未发送';
+    const state = chatSummary;
+    sendEl.textContent = state?.error === 'AUTH_FAILED' ? '认证失败' : lastEncrypt ? (lastEncrypt.result === 'written' ? '本机已写出' : '本机已封装') : '尚未发送';
     if (sendNote) sendNote.textContent = state?.error === 'AUTH_FAILED' ? '已拦截，不交付正文' : lastEncrypt ? '只确认本机写出，不代表队友已读' : '只按本机实际证据更新';
   }
   const selected = detail?.selected;
   if (selected && NODE_VIEW[selected]) renderFocal(NODE_VIEW[selected]);
   else renderFocal(SAMPLE_VIEW[currentSample()] ?? SAMPLE_VIEW.send);
+  if (detail?.activity) followTopic('chat');
 }
 
 let sceneActive = null;
+let currentTopic = 'chat';
+let guideVisible = false;
+let pendingAutoTopic = null;
+
+function setTopic(kind, { scroll = true } = {}) {
+  if (!['chat', 'cert', 'play'].includes(kind)) return;
+  currentTopic = kind;
+  document.querySelectorAll('[data-flow-tab]').forEach(button => {
+    const active = button.dataset.flowTab === kind;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  if (!scroll) return;
+  const target = { chat: '#flow-chat-section', cert: '#flow-cert-section', play: '#flow-play-section' }[kind];
+  document.querySelector(target)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function followTopic(kind) {
+  if (!['chat', 'cert', 'play'].includes(kind)) return;
+  if (guideVisible) {
+    pendingAutoTopic = kind;
+    return;
+  }
+  if (currentTopic === kind) return;
+  setTopic(kind, { scroll: true });
+}
+
+function updateScaleLayout() {
+  const shell = document.querySelector('.app-shell');
+  if (!shell) return;
+  const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+  const compact = window.innerWidth / scale <= 1200;
+  const changed = shell.classList.contains('compact-zoom') !== compact;
+  shell.style.setProperty('--compact-drawer-height', `${Math.max(240, Math.round(window.innerHeight / scale - 72))}px`);
+  shell.classList.toggle('compact-zoom', compact);
+  if (changed) document.querySelector('#flow-panel')?.classList.remove('open');
+}
 
 function bindGuide() {
   const overlay = $('#guide-overlay');
@@ -354,14 +392,21 @@ function bindGuide() {
   let lastFocus = null;
   const close = () => {
     overlay.hidden = true;
+    guideVisible = false;
     document.body.classList.remove('guide-open');
     if (sceneActive) document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el === sceneActive));
     lastFocus?.focus?.();
+    if (pendingAutoTopic) {
+      const kind = pendingAutoTopic;
+      pendingAutoTopic = null;
+      followTopic(kind);
+    }
   };
   const open = kind => {
     lastFocus = document.activeElement;
     dialog.innerHTML = guideHtml(kind);
     overlay.hidden = false;
+    guideVisible = true;
     document.body.classList.add('guide-open');
     dialog.querySelector('#guide-close')?.focus();
   };
@@ -394,13 +439,8 @@ function bindGuide() {
 function bindPanel() {
   document.querySelectorAll('[data-flow-tab]').forEach(button => {
     button.addEventListener('click', () => {
-      document.querySelectorAll('[data-flow-tab]').forEach(other => {
-        const active = other === button;
-        other.classList.toggle('active', active);
-        other.setAttribute('aria-selected', String(active));
-      });
-      const target = { chat: '#flow-chat-section', cert: '#flow-cert-section', play: '#flow-play-section' }[button.dataset.flowTab];
-      document.querySelector(target)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      pendingAutoTopic = null;
+      setTopic(button.dataset.flowTab, { scroll: true });
     });
   });
   document.querySelectorAll('[data-chat-sample]').forEach(button => {
@@ -417,13 +457,10 @@ function bindPanel() {
     const scene = event.target.closest('[data-scene]');
     if (!scene) return;
     sceneActive = scene;
+    pendingAutoTopic = null;
     document.querySelectorAll('[data-guide]').forEach(el => el.classList.remove('active'));
     const tab = { cert: 'cert', duplicate_request: 'play', forged_value: 'play' }[scene.dataset.scene] ?? 'chat';
-    document.querySelectorAll('[data-flow-tab]').forEach(button => {
-      const active = button.dataset.flowTab === tab;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-selected', String(active));
-    });
+    setTopic(tab, { scroll: false });
   });
   const tag = $('#transport-tag');
   if (tag) new MutationObserver(updateSummaries).observe(tag, { childList: true, subtree: true, characterData: true });
@@ -431,13 +468,19 @@ function bindPanel() {
 
 export function initRedesign() {
   sceneActive = document.querySelector('.nav-item[data-scene].active') ?? document.querySelector('.nav-item[data-scene]');
+  const activeTab = document.querySelector('[data-flow-tab].active')?.dataset.flowTab;
+  if (activeTab && ['chat', 'cert', 'play'].includes(activeTab)) currentTopic = activeTab;
   bindGuide();
   bindPanel();
   document.addEventListener('sgl-chat-state', event => {
-    window.__sglChatState = event.detail?.state;
+    if (event.detail?.summary) chatSummary = event.detail.summary;
     updateSummaries();
   });
   document.addEventListener('sgl-chat-trace', event => updateFromTrace(event.detail));
+  document.addEventListener('sgl-focus-topic', event => followTopic(event.detail?.topic));
+  window.addEventListener('resize', updateScaleLayout);
+  new MutationObserver(updateScaleLayout).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+  updateScaleLayout();
   renderFocal(SAMPLE_VIEW.send);
   updateSummaries();
 }

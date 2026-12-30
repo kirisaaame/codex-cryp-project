@@ -18,6 +18,11 @@ body { background: radial-gradient(ellipse at 14% 0, #143746 0, transparent 38%)
 .nav-caption.experiments-caption [data-icon] { color: var(--gold); }
 .nav-caption.experiments-caption .count { margin-left: auto; float: none; font-family: Consolas, monospace; font-size: 10px; padding: 1px 7px; border: 1px solid #315164; border-radius: 10px; color: #b9cedb; background: #122738; }
 .nav-group { margin: 12px 8px 4px; font-size: 10px; letter-spacing: 1.1px; color: #6f8b9c; }
+.nav-row { display: flex; align-items: stretch; gap: 4px; }
+.nav-row .nav-item { flex: 1; width: auto; min-width: 0; margin: 0; }
+.nav-guide-entry { flex: 0 0 auto; display: grid; place-items: center; min-width: 36px; margin: 0; padding: 0 6px; border: 1px solid #2d4c5d; border-radius: 7px; background: #0f2434; color: #9bc7d3; font-size: 9.5px; line-height: 1; cursor: pointer; }
+.nav-guide-entry:hover { border-color: #4a8da1; background: #163e4b; color: #c7f1f1; }
+.nav-guide-entry:focus-visible { outline: 2px solid #7ce0cc; outline-offset: 2px; }
 .nav-item { margin: 0; border: 1px solid transparent; border-radius: 7px; padding: 8px 9px; min-height: 34px; gap: 8px; font-size: 12px; color: #bfd0da; }
 .nav-item > span[data-icon] { color: #82a5b8; width: 17px; height: 17px; }
 .nav-item > span[data-icon] svg { width: 16px; height: 16px; }
@@ -361,4 +366,16 @@ body.guide-open { overflow: hidden; }
   .topbar .brand { font-size: 14px; }
   .topbar .transport-tag { font-size: 8px; padding: 2px 5px; }
   .topbar .icon-button { width: 28px; padding: 0; }
+}
+/* UI scale is applied with CSS zoom, which media queries cannot see. Switch to
+   the drawer layout by effective width so scaled desktops never overlap the
+   confirm bar with the verification panel. */
+@media (min-width: 761px) {
+  .app-shell.compact-zoom .workspace { grid-template-columns: 190px minmax(0, 1fr); }
+  .app-shell.compact-zoom .sidebar { padding-left: 10px; padding-right: 10px; }
+  .app-shell.compact-zoom .sidebar .scene-guide { display: none; }
+  .app-shell.compact-zoom .game-panel { padding: 12px 16px 0; }
+  .app-shell.compact-zoom .flow-panel { display: none; position: fixed; right: 0; top: 72px; bottom: auto; width: min(700px, 92vw); height: var(--compact-drawer-height, calc(100vh - 72px)); max-height: var(--compact-drawer-height, calc(100vh - 72px)); overflow-y: auto; z-index: 20; border-left: 1px solid #596c5d; box-shadow: -20px 0 60px #0008; padding: 12px 12px 18px; background: linear-gradient(160deg, #0d2230, #0a1925 58%); }
+  .app-shell.compact-zoom .flow-panel.open { display: block; }
+  .app-shell.compact-zoom .mobile-toggle[data-toggle="flow"] { display: inline-flex; }
 }
