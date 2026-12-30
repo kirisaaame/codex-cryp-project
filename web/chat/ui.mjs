@@ -62,8 +62,19 @@ function traceNode(event) {
   };
 }
 
+function eventKey(event) {
+  return [event.node, event.source, event.result, event.direction ?? '', event.seq ?? ''].join('|');
+}
+
 function eventSignature(list) {
-  return list.map(event => [event.node, event.source, event.result, event.direction ?? '', event.seq ?? ''].join('|')).join(';');
+  return list.map(eventKey).join(';');
+}
+
+function hasNewOutgoingWrite(previousEvents, nextEvents, state) {
+  if (!state?.outgoingDirection) return false;
+  const previous = new Set(previousEvents.map(eventKey));
+  return nextEvents.some(event => event.node === 'encrypt' && event.source === 'sender' && event.result === 'written'
+    && event.direction === state.outgoingDirection && !previous.has(eventKey(event)));
 }
 
 function validSnapshot(snapshot) {
@@ -510,11 +521,16 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       if (generationChanged || endedNow) renderTrace();
     },
     setEvents(next) {
+      const previousEvents = events;
       const nextEvents = sanitizeChatEvents(next);
-      liveActivity = nextEvents.length > 0 && eventSignature(nextEvents) !== eventSignature(events);
+      liveActivity = nextEvents.length > 0 && eventSignature(nextEvents) !== eventSignature(previousEvents);
+      const focusOwnWrite = !replaying && !playbackState().paused
+        && !document.body.classList.contains('guide-open')
+        && hasNewOutgoingWrite(previousEvents, nextEvents, state);
       events = nextEvents;
       if (replaying || playbackState().paused) visibleEvents = Math.min(visibleEvents, events.length);
       else visibleEvents = events.length;
+      if (focusOwnWrite) selectedNode = 'encrypt';
       renderTrace();
     },
     getEvents() { return events; },

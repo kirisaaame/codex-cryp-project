@@ -640,3 +640,95 @@ test('narrow viewport keeps chat usable, collapsible, keyboard-friendly and free
   const html = await page.content();
   expect(html).not.toContain(FP);
 });
+
+test('own written message focuses node 05 unless guide, pause or replay is preserving context', async ({ page }) => {
+  await mountChat(page);
+  await page.evaluate(() => {
+    window.__unlock();
+    const m = window.__model;
+    window.__baseEvents = [
+      m.chatEvent({ alias: 'C1', node: 'select', source: 'client', result: 'tactics' }),
+      m.chatEvent({ alias: 'C1', node: 'handshake', source: 'client', result: 'started' }),
+      m.chatEvent({ alias: 'C1', node: 'derive', source: 'client', result: 'ready' }),
+      m.chatEvent({ alias: 'C1', node: 'verify', source: 'client', result: 'verified' }),
+    ];
+    window.__chat.setEvents(window.__baseEvents);
+  });
+  const focalStep = page.locator('#chat-focal-step');
+  const addOutgoingWrite = seq => page.evaluate(seq => {
+    const m = window.__model;
+    window.__chat.setEvents([
+      ...window.__chat.getEvents(),
+      m.chatEvent({ alias: 'C1', node: 'encrypt', source: 'sender', result: 'written', direction: 'i2r', seq }),
+    ]);
+  }, seq);
+
+  // Reading node 02 on the play tab must not be hijacked by an unrelated event.
+  await page.locator('#chat-trace-test [data-chat-node="handshake"]').click();
+  await expect(focalStep).toHaveText('02');
+  await page.locator('[data-flow-tab="play"]').click();
+  await expect(page.locator('[data-flow-tab="play"]')).toHaveAttribute('aria-selected', 'true');
+
+  // Sealing alone is not a local write; the first written event focuses node 05.
+  await page.evaluate(() => {
+    const m = window.__model;
+    window.__chat.setEvents([...window.__chat.getEvents(), m.chatEvent({ alias: 'C1', node: 'encrypt', source: 'sender', result: 'sealed', direction: 'i2r', seq: 2 })]);
+  });
+  await expect(focalStep).toHaveText('02');
+  await addOutgoingWrite(2);
+  await expect(focalStep).toHaveText('05');
+  await expect(page.locator('#chat-focal-title')).toHaveText('混合加密原理');
+  await expect(page.locator('#chat-trace-test [data-chat-node="encrypt"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-flow-tab="chat"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#summary-send')).toHaveText('本机已写出');
+
+  // Peer incoming events do not trigger the sending focus.
+  await page.locator('#chat-trace-test [data-chat-node="handshake"]').click();
+  await page.locator('[data-flow-tab="play"]').click();
+  await page.evaluate(() => {
+    const m = window.__model;
+    window.__chat.setEvents([
+      ...window.__chat.getEvents(),
+      m.chatEvent({ alias: 'C2', node: 'authenticate', source: 'receiver', result: 'passed', direction: 'r2i', seq: 2 }),
+      m.chatEvent({ alias: 'C2', node: 'deliver', source: 'receiver', result: 'delivered', direction: 'r2i', seq: 2 }),
+    ]);
+  });
+  await expect(focalStep).toHaveText('02');
+  await expect(page.locator('#chat-trace-test [data-chat-node="handshake"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // An open guide keeps the reading context until it is closed.
+  await page.locator('[data-guide="hybrid"]').click();
+  await expect(page.locator('#guide-overlay')).toBeVisible();
+  await page.evaluate(() => {
+    const m = window.__model;
+    window.__chat.setEvents([
+      ...window.__chat.getEvents(),
+      m.chatEvent({ alias: 'C1', node: 'encrypt', source: 'sender', result: 'written', direction: 'i2r', seq: 3 }),
+    ]);
+  });
+  await expect(page.locator('#guide-overlay')).toBeVisible();
+  await page.locator('#guide-back').click();
+  await expect(page.locator('#guide-overlay')).toBeHidden();
+  await expect(focalStep).toHaveText('02');
+  await expect(page.locator('#chat-trace-test [data-chat-node="handshake"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // Paused reading preserves node 02, including after resuming.
+  await page.locator('#pause-animation').click();
+  await expect(page.locator('#pause-animation')).toHaveAttribute('aria-label', '继续动画');
+  await addOutgoingWrite(4);
+  await expect(focalStep).toHaveText('02');
+  await page.locator('#pause-animation').click();
+  await expect(focalStep).toHaveText('02');
+
+  // Replay keeps the manual selection and never turns a historical event into a new send focus.
+  await page.evaluate(() => {
+    const m = window.__model;
+    document.querySelector('#replay-animation').click();
+    window.__chat.setEvents([
+      ...window.__chat.getEvents(),
+      m.chatEvent({ alias: 'C1', node: 'encrypt', source: 'sender', result: 'written', direction: 'i2r', seq: 5 }),
+    ]);
+  });
+  await expect(focalStep).toHaveText('02');
+  expect(await page.evaluate(() => window.__intents.length)).toBe(0);
+});
