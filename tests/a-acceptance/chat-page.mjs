@@ -244,6 +244,9 @@ async function exercise(browser) {
       if (path.startsWith('/noise/') && response.ok()) noise[i].add(path);
     });
   }
+  const redesign = mode === 'extended' && process.env.SGL_CHAT_REDESIGN === '1'
+    ? await import('./chat-presentation.mjs') : null;
+  if (redesign) await both(redesign.observePresentation);
   stage = 'join';
   await both(p => p.goto('https://localhost:3000'));
   if (mode === 'eligibility') {
@@ -265,6 +268,7 @@ async function exercise(browser) {
     await page.click('#room-form button[type=submit]');
     await expect(page.locator('#phase-pill')).toHaveText('等待准备');
   }
+  if (redesign) check(await redesign.selectedTopic(host, 'cert'), 'topic-after-connection');
   stage = 'battle';
   for (const page of pages) await click(page, 'ready-player');
   await click(host, 'start-battle');
@@ -499,6 +503,14 @@ async function exercise(browser) {
       await expect(guest.locator('#flow-panel')).toBeHidden();
       result.nodePanels = 2;
       const previous = commits(await readExport(host));
+      if (redesign) {
+        stage = 'chat-presentation';
+        check(await redesign.selectedTopic(host, 'chat'), 'topic-after-chat');
+        const messages = await host.locator('.chat-message').count();
+        result.wrongFocus = await redesign.checkFocus(host);
+        check(!result.wrongFocus.length, 'node-number');
+        check((await host.locator('.chat-message').count()) === messages, 'node-click-added-message');
+      }
       for (const speed of ['1', '2', '4']) await replay(host, speed);
       const afterReplay = await readExport(host);
       assert.deepEqual(afterReplay.chat_events, events);
@@ -513,6 +525,7 @@ async function exercise(browser) {
     assert.ok(await paused(guest));
   }
   await play();
+  if (redesign) check(await redesign.selectedTopic(host, 'play'), 'topic-after-play');
   if (mode === 'burst') {
     stage = 'peer updated while paused';
     assert.ok(await paused(guest));
@@ -527,6 +540,10 @@ async function exercise(browser) {
   await click(host, 'chat-close');
   await locked();
   assert.equal((await snapshot(guest)).revision, 6);
+  if (redesign) {
+    result.presentation = await redesign.checkPresentation(pages);
+    check(!Object.values(result.presentation).some(Boolean), 'sensitive-presentation-state');
+  }
   if (mode === 'burst') await nextRound();
   // An empty chat history does not turn the current /game-chat transport into /game.
   if (mode === 'closed') {
