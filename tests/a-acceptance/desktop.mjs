@@ -176,3 +176,9 @@ await demo(true, async (host, guest) => {
   await host.close();
 });
 console.log('PASS fresh pair, /game-chat, play, REV 6, export, verified chat, victory, restart, both windows closed, rebind');
+
+step = 'interrupt';
+const prior = process.listenerCount('SIGINT');
+await demo(false, () => { process.emit('SIGINT'); });
+assert.equal(process.listenerCount('SIGINT'), prior);
+console.log('PASS SIGINT handler, final log, listener removal and port rebind');

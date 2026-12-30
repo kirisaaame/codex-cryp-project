@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { X509Certificate } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { withFirefox } from '../../prototypes/quic-echo/firefox.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { launchRoom } from './room.mjs';
 import { serveStatic } from '../static.mjs';
 import { origin } from '../loopback-https.mjs';
@@ -23,12 +24,34 @@ const help = {
   cleanup: '未确认本次服务正常退出。请保留启动记录，确认端口释放后再启动。',
 };
 
+// Playwright's default SIGINT handler exits the process before our cleanup runs.
+// Keep the trust policy in a temporary profile and let only desktop() own signals.
+async function withDesktopFirefox(ca, headless, run) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(root, '.browser-cache');
+  const { firefox } = await import('playwright');
+  const profile = await mkdtemp(join(tmpdir(), 'sgl-desktop-'));
+  try {
+    const policy = join(profile, 'policies.json');
+    await writeFile(policy, JSON.stringify({
+      policies: { Certificates: { Install: [ca] } },
+    }), { flag: 'wx' });
+    const env = { ...process.env, PLAYWRIGHT_FIREFOX_POLICIES_JSON: policy };
+    delete env.SSLKEYLOGFILE;
+    const browser = await firefox.launch({
+      env, headless, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+      firefoxUserPrefs: { 'network.http.http3.disable_when_third_party_roots_found': false },
+    });
+    try { await run(browser); }
+    finally { await browser.close(); }
+  } finally { await rm(profile, { recursive: true, force: true, maxRetries: 5 }); }
+}
+
 export async function desktop({ pair = false, headless = false, onReady, report = console.log } = {}) {
   let stage = 'prerequisites', log, stop, room, failed, gap = false;
   const end = Promise.withResolvers();
   const cancel = () => end.resolve('cancel');
-  process.once('SIGINT', cancel);
-  process.once('SIGTERM', cancel);
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  for (const signal of signals) process.on(signal, cancel);
   function record(event) {
     try { log?.record(event); } catch { gap = true; }
   }
@@ -57,7 +80,7 @@ export async function desktop({ pair = false, headless = false, onReady, report 
     stage = 'browser';
     report('页面 ' + origin + '   QUIC https://localhost:4433/game   战术通讯 /game-chat');
     report('关闭所有演示窗口或在这里按 Ctrl+C 退出。');
-    await withFirefox(async browser => {
+    await withDesktopFirefox(join(dir, 'ca.pem'), headless, async browser => {
       record('browser');
       const pages = [];
       browser.once('disconnected', () => end.resolve('closed'));
@@ -67,6 +90,8 @@ export async function desktop({ pair = false, headless = false, onReady, report 
         page.once('close', () => {
           if (pages.every(current => current.isClosed())) end.resolve('closed');
         });
+        await page.route('**/*', route => new URL(route.request().url()).origin === origin
+          ? route.continue() : route.abort());
         const response = await page.goto(origin, { timeout: 15000 });
         if (!response.ok() || !await page.evaluate(() => typeof WebTransport === 'function')) throw new Error();
         await attachLocalLesson(page);
@@ -79,7 +104,7 @@ export async function desktop({ pair = false, headless = false, onReady, report 
         stage = 'lost';
         throw new Error();
       }
-    }, { headless });
+    });
   } catch (error) {
     failed = new Error(help[stage], { cause: error });
     record('failure');
@@ -89,8 +114,7 @@ export async function desktop({ pair = false, headless = false, onReady, report 
     const clean = closed.every(result => result.status === 'fulfilled' && result.value !== false);
     record(clean ? 'stopped' : 'cleanup_failed');
     if (!clean) failed = new Error(help.cleanup, { cause: failed });
-    process.removeListener('SIGINT', cancel);
-    process.removeListener('SIGTERM', cancel);
+    for (const signal of signals) process.removeListener(signal, cancel);
   }
   if (gap) throw new Error(help.log, { cause: failed });
   if (failed) throw failed;
