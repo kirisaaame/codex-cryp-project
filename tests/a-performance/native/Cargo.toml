@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "a-cert-measure"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "a-cert-measure"
+path = "certificate.rs"
+
+[dependencies]
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+wtransport = { version = "0.7.2", default-features = false, features = ["ring", "quinn"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "logging"] }
