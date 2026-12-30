@@ -1,0 +1,119 @@
+/* Independent experiment diagrams. Colour always has a text equivalent. */
+.lab-lesson {
+  --lab-accent: #80e1d0;
+  --lab-line: #2b4b60;
+  --lab-secondary: #a6bed0;
+  margin: 12px 0 3px;
+  padding: 13px;
+  color: #e1f2fa;
+  font: 13px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  text-align: left;
+  letter-spacing: normal;
+  background: linear-gradient(130deg,#112b3c,#0b1926 76%);
+  border: 1px solid var(--lab-line);
+  border-radius: 10px;
+  container-type: inline-size;
+  scroll-margin-block: 8px;
+}
+.lab-lesson[hidden], .lab-lesson :is(code,.lab-impact,.lab-checks):empty { display:none }
+.lab-lesson[data-tone=blocked] { --lab-accent:#ffb392 }
+.lab-lesson[data-tone=repeat] { --lab-accent:#f3cd86 }
+.lab-lesson .lab-line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px }
+.lab-lesson .lab-origin { color:var(--lab-secondary); font-size:11px }
+.lab-lesson code { color:var(--lab-accent); border-radius:4px; padding:2px 6px; background:#091927; max-width:100%; overflow-wrap:anywhere; font:600 11.5px/1.5 Consolas,monospace }
+.lab-lesson h4 { font-size:15px; color:#f1f8fc; margin:6px 0 0; font-weight:650 }
+.lab-lesson :is(.lab-why,.lab-card p) { color:#cfdfeb; margin:4px 0 0; font-size:13px; line-height:1.65 }
+.lab-lesson .lab-checks { display:flex; flex-wrap:wrap; gap:5px; margin-top:9px }
+.lab-lesson .lab-checks span { color:#85dfc2; background:#113533; border:1px solid #286054; border-radius:5px; font:12px/1.6 Consolas,"Microsoft YaHei UI",monospace; padding:3px 7px }
+.lab-lesson .lab-checks span:last-child { color:#ffc3a9; background:#392526; border-color:#7b4940 }
+.lab-lesson .lab-track { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin-block:3px 8px }
+.lab-lesson button { border:1px solid var(--lab-line); border-radius:5px; padding:5px 8px; min-height:27px; cursor:pointer; background:#10283b; color:#bcd8e9; font:12px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif }
+.lab-lesson button:not(:disabled):hover { border-color:#6bd4ee; color:#fff }
+.lab-lesson button:disabled { cursor:default; opacity:.5 }
+.lab-lesson button:focus-visible { outline:2px solid #f4c883; outline-offset:2px }
+.lab-lesson .lab-track button { position:relative; overflow:hidden; padding:7px 2px; min-width:0; text-wrap:balance }
+.lab-lesson .lab-done { color:#89d7c4; border-color:#2b625b; background:#103333 }
+.lab-lesson [aria-current=step] { color:var(--lab-accent); border-color:currentColor; background:#122c3b; font-weight:650 }
+.lab-lesson .lab-track button::after { content:''; position:absolute; bottom:0; left:0; width:100%; height:2px; background:transparent; transform-origin:left }
+.lab-lesson .lab-track [aria-current=step]::after { background:currentColor }
+.lab-lesson .lab-card { border:1px solid #233e52; border-radius:7px; padding:10px; background:#081925 }
+.lab-lesson .lab-card b { color:var(--lab-accent); font-size:13.5px }
+.lab-lesson .lab-controls { display:flex; gap:4px }
+.lab-lesson .lab-controls button { min-width:27px; padding:2px 7px }
+.lab-lesson .lab-controls :is([data-lab=prev],[data-lab=next]) { font-size:18px; line-height:1 }
+.lab-lesson .lab-formula { margin-top:8px; padding:6px 9px; background:#112c3c; color:#b3e4fc; font:12px/1.65 Consolas,"Microsoft YaHei UI",monospace; border-left:2px solid #57c9e8; overflow-wrap:anywhere }
+.lab-lesson .lab-impact { border-top:1px dashed #33516a; font-size:12px; color:#a2cbdd; padding-top:8px; margin:10px 0 0; white-space:pre-wrap; font-variant-numeric:tabular-nums }
+@keyframes lab-scan { from{transform:scaleX(0)} to{transform:scaleX(1)} }
+@keyframes lab-pass { from{opacity:.45; transform:translateY(3px)} to{opacity:1; transform:none} }
+@media (prefers-reduced-motion:no-preference) {
+  .lab-playing .lab-track [aria-current=step]::after { animation:lab-scan var(--lab-time) linear both }
+  .lab-playing .lab-checks span { animation:lab-pass .38s ease both }
+  .lab-playing .lab-checks span:nth-child(2) { animation-delay:.35s }
+  .lab-playing .lab-checks span:nth-child(3) { animation-delay:.7s }
+}
+@container (max-width:410px) {
+  .lab-lesson .lab-track button { font-size:11px; line-height:1.4 }
+  .lab-lesson .lab-controls button { min-height:30px }
+  .lab-lesson .lab-line b { flex-basis:100% }
+  .lab-lesson .lab-checks span { font-size:11.5px }
+}
+@container (min-width:870px) {
+  .lab-lesson .lab-why { font-size:14px }
+  .lab-lesson .lab-track { margin-block:10px }
+  .lab-lesson .lab-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,32%); gap:3px 18px; align-items:center }
+  .lab-lesson .lab-card .lab-line { grid-column:1/-1 }
+  .lab-lesson .lab-card .lab-formula { margin:0 }
+}
+
+/* A moving marker follows the current decision step, never a second send. */
+.lab-lesson .lab-route {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px;
+  position:relative; margin-top:12px; align-items:center; isolation:isolate;
+}
+.lab-route::before, .lab-route::after {
+  content:''; position:absolute; left:calc(12.5% - 1.875px); right:calc(12.5% - 1.875px);
+  height:2px; background:#34566c; z-index:-1;
+}
+.lab-route::after { background:var(--lab-accent); transform:scaleX(calc(var(--lab-index) / 3)); transform-origin:left }
+.lab-route i {
+  display:grid; place-items:center; justify-self:center; width:26px; height:26px;
+  border:1px solid #375870; border-radius:50%; background:#0c202e; color:#a9c0d1; font:600 12px/1 Consolas,monospace;
+}
+.lab-route .visited { color:#81debf; background:#103333; border-color:#327467 }
+.lab-route .selected { color:var(--lab-accent); background:#122333; border-color:currentColor }
+.lab-lesson[data-tone=blocked][data-step="4"] .lab-route i:nth-child(3) { background:#482629; border-color:#c97152; color:#ffc3ad }
+.lab-route span {
+  position:absolute; top:50%; left:calc(12.5% - 1.875px + var(--lab-index) * (25% + 1.25px));
+  width:30px; height:30px; border:2px solid var(--lab-accent); border-radius:50%;
+  box-shadow:0 0 12px color-mix(in srgb,var(--lab-accent) 45%,transparent); transform:translate(-50%,-50%);
+}
+@keyframes lab-hop {
+  0% { opacity:0; transform:translateX(0) }
+  12%,80% { opacity:1 }
+  100% { opacity:0; transform:translateX(100%) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .lab-route span { transition:left .46s ease-in-out }
+  .lab-route::after { transition:transform .46s ease-in-out }
+  .lab-playing .lab-route i.selected::after {
+    content:''; position:absolute; z-index:-1; height:5px; border-radius:4px;
+    width:calc(25% + 1.25px); left:calc(12.5% - 1.875px + var(--lab-index) * (25% + 1.25px));
+    background:radial-gradient(ellipse 6px 3px at 0% 50%, #fff 0%, var(--lab-accent) 55%, transparent 100%);
+    animation:lab-hop min(var(--lab-time),1.4s) linear infinite;
+  }
+}
+/* Allow room for the diagram in the compact page. D's split pane has its own grid. */
+@media (min-width:1051px) {
+  body:not(:has(#guide-overlay)):has(#experiment-lesson) .workspace {
+    grid-template-columns:clamp(186px,15vw,228px) minmax(470px,1fr) min(44vw,calc(100vw - 685px));
+  }
+  body:not(:has(#guide-overlay)):has(#experiment-lesson) .flow-panel {
+    overflow:auto; max-height:calc(100vh - 78px); position:sticky; top:0; overscroll-behavior:contain;
+  }
+  body:not(:has(#guide-overlay)):has(#experiment-lesson) .flow-nodes {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px;
+  }
+}
+@media(max-width:1050px) {
+  body:not(:has(#guide-overlay)):has(#experiment-lesson) .flow-panel { width:min(100vw,565px) }
+}

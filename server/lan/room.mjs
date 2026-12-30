@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { attachLocalLesson } from './local-lesson.mjs';
 import { addresses } from './access.mjs';
 import { withPlayer } from './browser.mjs';
 import { createRoomJoiner, hostRoom } from './seat.mjs';
@@ -33,6 +34,7 @@ const messages = {
 
 export async function enterGame(page, { room, code, locked, chat = false }) {
   const hosting = !room;
+  if (hosting) await attachLocalLesson(page);
   page.setDefaultTimeout(10000);
   await page.evaluate(config => {
     Object.defineProperty(window, 'sglRoom', { value: Object.freeze(config) });
@@ -61,14 +63,62 @@ export async function enterGame(page, { room, code, locked, chat = false }) {
   await page.locator('#ready-player').waitFor();
 }
 
+// Only a user click can ask to leave the game. The remote page never gets
+// a launcher binding, form parameters, or authority to start a new server.
+export async function waitForLobbyReturn(page) {
+  const closed = page.waitForEvent('close', { timeout: 0 }).then(() => false);
+  const back = page.evaluate(() => new Promise(resolve => {
+    const dialog = document.querySelector('#scene-dialog');
+    const warning = dialog?.querySelector('.dialog-warning');
+    const start = dialog?.querySelector('#start-scene');
+    if (warning && start) {
+      warning.textContent = '当前窗口已绑定联机房间。请在本机练习窗口启动实验，联机对局会保留。';
+      start.remove();
+      dialog.querySelector('.dialog-actions [data-close]').textContent = '返回联机对局';
+    }
+    const overlay = document.querySelector('#result-overlay');
+    if (!overlay) return;
+    function render() {
+      const button = overlay.querySelector('#new-demo');
+      if (!button) return;
+      button.id = 'return-to-lobby';
+      button.textContent = '返回联机大厅';
+      const hint = overlay.querySelector('p');
+      if (hint) hint.textContent = '返回后关闭本次连接，可重新创建房间或输入新房间码加入。';
+      button.addEventListener('click', event => {
+        if (!event.isTrusted || overlay.hidden) return;
+        button.disabled = true;
+        observer.disconnect();
+        resolve(true);
+      });
+    }
+    const observer = new MutationObserver(render);
+    observer.observe(overlay, { childList: true });
+    render();
+  })).catch(error => {
+    if (page.isClosed()) return false;
+    if (error.message.includes('Execution context was destroyed')) return closed;
+    throw error;
+  });
+  return Promise.race([closed, back]);
+}
+
+// Reopen only after the previous profile, listener, child and rules are gone.
+export async function launchRoom(options = {}) {
+  let reopen;
+  do {
+    reopen = await launchRound(options);
+  } while (reopen);
+}
+
 // This offline page and the game have separate browser profiles. The privileged
 // binding never enters the remote game page, and accepts requests only once.
-export async function launchRoom({ headless = false, port = 3443, onForm, onGame, firewall, prepareChat, preferTemporary = false } = {}) {
+async function launchRound({ headless = false, port = 3443, onForm, onGame, firewall, prepareChat, preferTemporary = false } = {}) {
   const chat = typeof prepareChat === 'function';
   if (chat && (port !== 3443 || firewall)) throw new Error('CHAT_MODE');
   const { firefox } = await import('playwright');
   const shell = await firefox.launch({ headless });
-  let running, roomHost, busy = false, game;
+  let running, roomHost, busy = false, game, reopen = false;
   try {
     const form = await shell.newPage({ viewport: headless ? { width: 1040, height: 800 } : null });
     await form.route('**/*', route => route.abort());
@@ -107,9 +157,9 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
             await page.click('#invite-peer');
             await page.locator('#lan-dialog').waitFor();
           }
-          const closing = page.waitForEvent('close', { timeout: 0 });
+          const closing = waitForLobbyReturn(page);
           ready.resolve();
-          await closing;
+          reopen = await closing;
         }, { headless });
         running.catch(err => ready.reject(err));
         await ready.promise;
@@ -145,6 +195,7 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
     await shell.close();
     await onGame?.(game);
     await running;
+    return reopen;
   } finally {
     await game?.close().catch(() => {});
     try { await roomHost?.close(); }

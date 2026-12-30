@@ -14,7 +14,7 @@ import { cookieName } from '../../server/lan/access.mjs';
 import { requestSeat } from '../../server/lan/browser.mjs';
 import { expect } from '@playwright/test';
 import { pageRound } from './lan-chat-page.mjs';
-import { enterGame, launchRoom } from '../../server/lan/room.mjs';
+import { enterGame, launchRoom, waitForLobbyReturn } from '../../server/lan/room.mjs';
 import { connect } from '../b19/two-rooms.mjs';
 
 const pem = name => readFileSync(new URL(name + '.pem', certs));
@@ -111,6 +111,20 @@ async function verify(locked, ui = false) {
       assert.equal((await claim(password)).error, 'INVALID_CODE');
       if (ui) {
         await pageRound(host.page, guest.page, code, password, host.id, s => { stage = s; });
+        stage = 'LAN-only scene and lobby navigation';
+        const returning = waitForLobbyReturn(host.page);
+        await host.page.click('[data-scene="forged_value"]');
+        await expect(host.page.locator('#scene-dialog .dialog-warning')).toContainText('本机练习');
+        await expect(host.page.locator('#start-scene')).toHaveCount(0);
+        await host.page.keyboard.press('Escape');
+        await guest.page.close();
+        const back = host.page.locator('#return-to-lobby');
+        await expect(back).toHaveText('返回联机大厅', { timeout: 15000 });
+        await expect(host.page.locator('#new-demo')).toHaveCount(0);
+        await back.evaluate(button => button.click());
+        await expect(back).toBeEnabled();
+        await back.click();
+        assert.equal(await returning, true);
         return;
       }
       const pair = [host.call, guest.call];
