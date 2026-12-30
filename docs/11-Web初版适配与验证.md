@@ -2,6 +2,8 @@
 
 Web 0.1.0 · 本机与局域网集成记录
 
+本文保留早期 Web 版的环境和复测结果。当前运行方式见[交接入口](README.md#选择入口)，主线验收见 [A-10](progress/A-10-分支审查.md)。
+
 ## 1. 实现目标与边界
 
 联机对局用于触发密码学教学。右侧节点按回执显示裁决，独立 TLS 探针演示服务器证书校验，链路加密主题讲解算法过程。
@@ -65,7 +67,7 @@ A 在 [`2663e4f`](https://github.com/kirisaaame/codex-cryp-project/commit/2663e4
 | Rust | 工作区 32/32，另跑长时用例 2/2。工作区与独立测试文件的格式检查、全目标严格 Clippy 均通过 |
 | 静态 HTTPS | WSL Ubuntu 24.04 的原版用例 3/3，IPv4 和 IPv6 回环均收到项目证书。Windows 本机 Firefox 证书正反例 3/3。保留证书链和主机名校验，本机 Node 的重签限制见[排查记录](#静态-https-排查) |
 | QUIC 原型 | 原型单测 11/11，Firefox 静态 S3 通过。双客户端在 `NoRooms` 下完成 42 次尝试，轨迹样例 4/4 |
-| 局域网 | 同机双进程 WSS 通过。两端同步至第 2 回合，断线中止，失效邀请被拒绝，升级失败归为传输错误。实体双机仍待验收 |
+| 局域网 | 同机双进程 WSS 通过。两端同步至第 2 回合，断线中止，失效邀请被拒绝，升级失败归为传输错误。此轮未测实体双机，后续结果见[现场记录](progress/A-13-改版与双机验收.md#现场结果与交付范围) |
 | 房间工具 | B-14 单独运行 4/4，证据自测 11/11，`--s5` 两轮各 15/15，记录副本正反例 24/24。WS 对照 4/4。见 [A-12 复验步骤](progress/A-12-S5接口联调.md#复审-b-15-工具) |
 
 原型仍用 `NoRooms`。S5 的 16 项正式验收均待执行。A 已在 [Issue #2](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8116478176) 询问 C 预计交付时间。日志保留在本机 `artifacts/a7/logs/`，提交只记录版本、结果与验收范围。
@@ -159,9 +161,6 @@ node --test prototypes/quic-echo/static.test.mjs
 | QUIC 原型 | 原型单测 11/11。`verify-s3.mjs --static` 通过，`verify-dual.mjs` 在 `NoRooms` 下完成 42 次尝试，`verify-traces.mjs` 的 4 份样例通过。出牌和重发使用 WS 对照。 |
 | 静态 HTTPS | `node --test prototypes/quic-echo/static.test.mjs` 在 Windows 复审机为 0/3，报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。WSL 首轮端口 3000 被占用，释放后在 Ubuntu 24.04、Node.js 24.15.0、OpenSSL 3.0.13 下串行复测 3/3 通过。使用同一份源码与项目证书，保留证书链和主机名校验。见[此前环境对照](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8089399529)。 |
 
-### 尚未验收
+### 后续验收
 
-- **A-08**　同机进程不能证明两台实体电脑能互访。按[同子网步骤](../web/README.md#局域网联机)补测，重点观察入房后两端的准备状态和开战按钮。若再现超时，记录双方准备请求次数、版本和按钮状态。
-- **S5**　B-14 由测试程序管理座位和中止。[16 项正式房间用例](progress/A-11-S5权威房间联调验收.md)仍待接入正式处理器，S6–S10 按[实施计划](12-QUIC原型验证到最终落地过程计划.md)推进。
-
-[双机安排](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8098378453)与 [S5 交接要求](https://github.com/kirisaaame/codex-cryp-project/issues/2#issuecomment-8116478176)分别记录在 Issue #2。本机保留 `artifacts/a-review-4-1b8a454/` 的复审报告和 `artifacts/a-sync-6045991/` 的同步后日志。两个目录均由 Git 忽略，公开反馈只附版本与脱敏结果。
+[正式房间](progress/A-12-S5接口联调.md#9-s5-集成验收)已在真实处理器上通过 16 项。实体双机免密对战和新版聊天已确认，其他组合按[交付范围](progress/A-13-改版与双机验收.md#现场结果与交付范围)跳过。
