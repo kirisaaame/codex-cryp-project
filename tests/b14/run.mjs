@@ -1,11 +1,12 @@
-// Run against A's integrated checkout without merging it into dev_B or editing its workspace.
+// Run against the current or a separate integration checkout without editing its Cargo workspace.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beginRun, revision } from '../s5/evidence.mjs';
 import { beginRealRun, realCases } from '../s5/real-evidence.mjs';
+import { saveEvidence } from '../s6/evidence.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const integration = resolve(process.argv[2] ?? root);
@@ -17,16 +18,17 @@ const target = join(resolve(process.env.CARGO_TARGET_DIR || join(root, 'target')
 const args = process.argv.slice(2);
 const shutdown = args[1] === '--s5-shutdown';
 const real = args[1] === '--s5-real';
-const room = real || shutdown;
+const capture = args[1] === '--s6-evidence';
+const room = real || shutdown || capture;
 const scratch = join(root, 'artifacts/b14', room ? checkout + '-real' : checkout);
-if ((args.includes('--s5-shutdown') || args.includes('--s5-real')) && (!room || !existsSync(join(integration, 'crates/sgl-room/Cargo.toml')))) {
+if (args.some(arg => ['--s5-shutdown','--s5-real','--s6-evidence'].includes(arg)) && (!room || !existsSync(join(integration, 'crates/sgl-room/Cargo.toml')))) {
   console.error('S5_HANDLER_UNAVAILABLE: use a checkout containing sgl-room. No tools fallback.');
   process.exit(2);
 }
 const s5 = args[1] === '--s5';
 const single = real && args.length === 4 && args[2] === '--case' && realCases.includes(args[3]);
 if (args[0]?.startsWith('-') || (args.length > 1 && !(args.length === 2 && (room || s5)) && !single)) {
-  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-shutdown | --s5-real [--case S5-01..S5-04]]');
+  throw new Error('Usage: node tests/b14/run.mjs <integration> [--s5 | --s5-shutdown | --s5-real [--case S5-01..S5-04] | --s6-evidence]');
 }
 for (const path of ['crates/sgl-domain/Cargo.toml', 'crates/sgl-protocol/src/replies.rs',
   'crates/sgl-transport/Cargo.toml', 'tests/fixtures/F-NORMAL.json']) {
@@ -102,11 +104,19 @@ ${room ? `sgl-room = { path = ${path(integration, 'crates/sgl-room')} }` : ''}
     const binary = output.trim().split(/\r?\n/).map(line => JSON.parse(line))
       .find(item => item.target?.name === 'real' && item.executable)?.executable;
     if (!binary) throw new Error('Missing RoomService test executable');
-    function execute(name) {
+    function execute(name, run) {
+      const env = { ...process.env };
+      delete env.SSLKEYLOGFILE;
+      if (run) env.B16_RUN = run;
       const result = spawnSync(binary, ['--exact', name, '--nocapture'],
-        { cwd: scratch, encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+        { cwd: scratch, env, encoding: 'utf8', timeout: 60000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
       if (result.error) throw result.error;
       return result;
+    }
+    if (capture) {
+      const run = 'B16-' + randomBytes(10).toString('hex');
+      saveEvidence(root, integration, run, execute('s6_evidence', run));
+      return;
     }
     if (shutdown) {
       const result = execute('shutdown_restart');
@@ -143,6 +153,6 @@ try {
 }
 if (evidence) {
   if (!evidence.finish(true)) throw new Error('Incomplete B-15 evidence');
-  console.log(real ? 'RoomService local verification complete. A-11 review pending.' :
-    'B-15 tools only. A-11 S5-01..16 pending.');
+  console.log(real ? 'RoomService local verification complete. See A-11 for formal results.' :
+    'B-15 scripted tools only. See A-11 for real room results.');
 }

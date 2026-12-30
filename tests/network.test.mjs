@@ -43,6 +43,7 @@ test('browser modules and the response schema are served without exposing server
   const app = await createApp({ port: 0, lab: false });
   try {
     for (const path of ['/main.mjs', '/game/controller.mjs', '/transport/session.mjs', '/visualization/player.mjs', '/visualization/lessons.mjs',
+      '/chat/model.mjs', '/chat/ui.mjs', '/chat/controller.mjs',
       '/shared/cards.mjs', '/protocol/schema.mjs', '/protocol/replies.mjs', '/protocol/web-demo.schema.json',
       '/protocol/server-message.schema.json']) {
       const response = await fetch(app.url + path);
@@ -50,8 +51,12 @@ test('browser modules and the response schema are served without exposing server
       assert.match(response.headers.get('content-type'), path.endsWith('.json') ? /json/ : /javascript/, path);
       assert.ok((await response.text()).length, path);
     }
+    const worker = await fetch(app.url + '/noise/worker.mjs');
+    assert.equal(worker.status, 200);
+    assert.match(worker.headers.get('content-security-policy'), /script-src 'self' 'wasm-unsafe-eval'/);
+    assert.match(await worker.text(), /chat_noise\.js/);
     for (const path of ['/server/index.mjs', '/server/room/game.mjs', '/tests/game.test.mjs',
-      '/protocol/request.mjs', '/protocol/examples.json', '/web/server/index.mjs']) {
+      '/protocol/request.mjs', '/protocol/examples.json', '/web/server/index.mjs', '/target/b19/pkg/chat_noise.js']) {
       assert.equal((await fetch(app.url + path)).status, 404, path);
     }
   } finally { await app.close(); }

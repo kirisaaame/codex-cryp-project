@@ -19,7 +19,7 @@ export function encodeFrame(text) {
 }
 
 // Each segment has a single deadline. Never allocate based on a partial header.
-export function createDecoder(onText, onTimeout) {
+export function createDecoder(onText, onTimeout, max = MAX_FRAME) {
   const header = new Uint8Array(4);
   let part = header, used = 0, timer, stopped = false;
 
@@ -49,6 +49,7 @@ export function createDecoder(onText, onTimeout) {
         if (part === header) {
           const size = new DataView(header.buffer).getUint32(0);
           checkSize(size);
+          if (size > max) throw new RangeError('FRAME_LENGTH');
           part = new Uint8Array(size);
           arm();
         } else {

@@ -26,6 +26,7 @@ cargo test -p sgl-transport --locked --lib -- --include-ignored --nocapture
 | `Peer::context()` | 使用完整 `ConnectionContext` 作键，拒绝客户端自报身份 | 每次启动生成一个 `server_instance_id`，每条连接另有独立 `connection_id`，均为服务端生成的 UUID v4 |
 | `peer.mark_joined()` | 仅在房间确认绑定后调用，允许从房间任务持有的克隆句柄调用。若返回 `Closed`，按原上下文撤销该绑定 | 成功后解除未入房期限，已入房时重复调用无副作用。仅收到请求或拒绝入房均不会延长期限 |
 | `peer.send(command_id, body)` | 从房间保存的句柄选取接收者，分别生成其可见内容。请求回执使用 `Some(request.id())` | 同步尝试入队，唯一写者按队列顺序分配从 1 开始的 `message_seq`，再调用协议编码器、校验 Schema 并写帧。返回成功只表示入队 |
+| `peer.send_web(command_id, body)` | 传入控制请求原编号和 `WebBody`，证书结果仅用于独立探针 | 与游戏消息共用发送队列，带 `web-demo/1` 版本，无 `message_seq` |
 | `peer.send_and_finish(command_id, body)` | 确认离开后传入最后一条回执。拒绝离开且仍需保留会话时用普通 `send` | 最后回执入队与禁止追加消息在同一个临界区内完成。写者按序排空并发送 FIN，失败则断线 |
 | `Handler::disconnected(&self, context: ConnectionContext)` | 仅清理匹配上下文的绑定、通知房间。允许找不到绑定 | 每条已接受的应用会话通知一次，包括未完成 Hello、异常及任务取消。通知前所有该连接的句柄失效 |
 
@@ -33,7 +34,7 @@ cargo test -p sgl-transport --locked --lib -- --include-ignored --nocapture
 
 - 输入队列 64，输出队列 128。每秒 20 帧，突发 40。超过令牌额度的帧直接返回 `RATE_LIMITED`，不解码或投递。持续超限 5 秒关闭。
 - `SendError::Full` 表示输出队列已满，触发该连接终止。`SendError::Closed` 表示已关闭或正在收尾。不要转投其他连接。编码失败或写超时也终止连接。致命回执入队后拒绝后续投递，正常情况下排空后发送 FIN。
-- 目前沿用 v1 的 `HelloAck`（`coop-demo-v1`、`normal`）和 `ProtocolError`。A 补齐业务回复与便捷控制编码后再对接真实投影。
+- [类型化回复](../sgl-protocol/src/replies.rs)覆盖 7 类游戏回复和 2 类 Web 控制回复。主动推送使用 `None`，同步状态回复仍需原请求编号。当前 `NoRooms` 仅模拟处理器，见[真实房间接入步骤](../../docs/progress/A-12-S5接口联调.md)。
 
 ## 生命周期
 

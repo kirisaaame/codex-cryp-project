@@ -1,0 +1,90 @@
+{
+  "examples": [
+    {
+      "name": "quick_applied",
+      "request": {
+        "web_demo_version": 1,
+        "command_id": "00000001-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "QuickStart",
+        "scenario": "normal",
+        "display_name": "小明"
+      },
+      "message": {
+        "protocol_version": "web-demo/1",
+        "command_id": "00000001-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "ControlResult",
+        "payload": {
+          "status": "applied",
+          "code": null,
+          "bot_player_id": "00000005-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "quick_rejected",
+      "request": {
+        "web_demo_version": 1,
+        "command_id": "00000002-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "QuickStart",
+        "scenario": "normal",
+        "display_name": "小明"
+      },
+      "message": {
+        "protocol_version": "web-demo/1",
+        "command_id": "00000002-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "ControlResult",
+        "payload": {
+          "status": "rejected",
+          "code": "ALREADY_JOINED"
+        }
+      }
+    },
+    {
+      "name": "probe_busy",
+      "request": {
+        "web_demo_version": 1,
+        "command_id": "00000003-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "CertificateProbe",
+        "case": "hostname"
+      },
+      "message": {
+        "protocol_version": "web-demo/1",
+        "command_id": "00000003-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "ControlResult",
+        "payload": {
+          "status": "rejected",
+          "code": "SERVER_BUSY"
+        }
+      }
+    },
+    {
+      "name": "probe_hostname",
+      "request": {
+        "web_demo_version": 1,
+        "command_id": "00000004-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "CertificateProbe",
+        "case": "hostname"
+      },
+      "message": {
+        "protocol_version": "web-demo/1",
+        "command_id": "00000004-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "type": "CertificateResult",
+        "payload": {
+          "run_id": "00000006-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "event_id": "00000007-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "case": "hostname",
+          "source": "server_runtime",
+          "executor": "node_tls_probe",
+          "verified": false,
+          "blocked": true,
+          "code": "ERR_TLS_CERT_ALTNAME_INVALID",
+          "category": "certificate_error",
+          "duration_ms": 4.125,
+          "protocol": null,
+          "cipher": null,
+          "certificate_fingerprint256": "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
+        }
+      }
+    }
+  ]
+}

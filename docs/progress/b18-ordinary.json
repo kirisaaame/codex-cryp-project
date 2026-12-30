@@ -1,0 +1,895 @@
+{
+  "original": {
+    "commit": "d1144a6a33560a35334169731844dda291370866",
+    "sha256": "02A7992F0B622A5CDA3C556BDE46088E90E4A3E73481B32067C44D54F9966E3B",
+    "runs": [
+      "B163-4c1f9234c16676a14d3d",
+      "B163-56efca4359cfb685f441"
+    ],
+    "node_ms": [
+      {
+        "held": false,
+        "ordinal": 1,
+        "returned": 30,
+        "pid_received": 209,
+        "room_config": 280,
+        "room_init": 280,
+        "room_ready": 290,
+        "instance": 317,
+        "policy": 317,
+        "ready": 317,
+        "stopped": 4196,
+        "exit": 0,
+        "closed": 4214
+      },
+      {
+        "held": false,
+        "ordinal": 2,
+        "returned": 49,
+        "pid_received": 236,
+        "room_config": 302,
+        "room_init": 302,
+        "room_ready": 310,
+        "instance": 332,
+        "policy": 332,
+        "ready": 332,
+        "stopped": 4477,
+        "exit": 0,
+        "closed": 4509
+      },
+      {
+        "held": true,
+        "ordinal": 1,
+        "returned": 24,
+        "pid_received": 182,
+        "room_config": 262,
+        "room_init": 263,
+        "room_ready": 274,
+        "instance": 305,
+        "policy": 305,
+        "ready": 305,
+        "stopped": 4156,
+        "exit": 0,
+        "closed": 4174
+      },
+      {
+        "held": true,
+        "ordinal": 2,
+        "returned": 31,
+        "pid_received": 217,
+        "room_config": 275,
+        "room_init": 275,
+        "room_ready": 282,
+        "instance": 304,
+        "policy": 304,
+        "ready": 304,
+        "stopped": 4554,
+        "exit": 0,
+        "closed": 4584
+      }
+    ]
+  },
+  "single": {
+    "commit": "73aa97cd155906d791c67c008273c3bdfbd61204",
+    "sha256": "9402F845A66F1A3C7E9114060AD447A9402C421665C96E6E9A1E76E3E0CF2C5F",
+    "pair": [
+      {
+        "run": "B163-8a41a381efa37f79be75",
+        "mode": "closed",
+        "tcp_rebound": true,
+        "negatives": 21,
+        "cancelled": [
+          0,
+          0
+        ],
+        "rooms": [
+          {
+            "generation": 1,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 25,
+              "supervisor_entry_ms": 101,
+              "supervisor_ms": 133,
+              "init_ms": 33,
+              "popen_ms": 19,
+              "room_entry_ms": 62,
+              "signal_ms": 64,
+              "first_line_ms": 64,
+              "outcome": "ready",
+              "elapsed_ms": 252
+            },
+            "startup_ms": {
+              "popen_start": 132,
+              "popen_return": 152,
+              "pid_received": 153,
+              "entry_read": 215,
+              "entry_received": 216,
+              "rust_before": 215,
+              "rust_after": 215,
+              "stdout_received": 216,
+              "stdout_read": 216
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 2,
+              "bound": 11,
+              "interrupted": 3669
+            },
+            "marks": {
+              "room_config": 218,
+              "room_init": 218,
+              "room_ready": 227,
+              "instance": 251,
+              "policy": 251,
+              "ready": 251,
+              "confirmed": 252,
+              "stop_requested": 3883,
+              "sent_interrupt": 3886,
+              "stopped": 3986,
+              "close": 4002
+            },
+            "stop_ms": 119,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          },
+          {
+            "generation": 2,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 22,
+              "supervisor_entry_ms": 91,
+              "supervisor_ms": 130,
+              "init_ms": 39,
+              "popen_ms": 27,
+              "room_entry_ms": 69,
+              "signal_ms": 70,
+              "first_line_ms": 70,
+              "outcome": "ready",
+              "elapsed_ms": 258
+            },
+            "startup_ms": {
+              "popen_start": 129,
+              "popen_return": 157,
+              "pid_received": 159,
+              "entry_read": 226,
+              "entry_received": 227,
+              "rust_before": 226,
+              "rust_after": 226,
+              "stdout_read": 228,
+              "stdout_received": 227
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 1,
+              "bound": 11,
+              "interrupted": 4036
+            },
+            "marks": {
+              "room_config": 228,
+              "room_init": 228,
+              "room_ready": 238,
+              "instance": 258,
+              "policy": 258,
+              "ready": 258,
+              "confirmed": 258,
+              "stop_requested": 4261,
+              "sent_interrupt": 4262,
+              "stopped": 4349,
+              "close": 4372
+            },
+            "stop_ms": 111,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          }
+        ]
+      },
+      {
+        "run": "B163-43dabbe291b8781382f0",
+        "mode": "held",
+        "tcp_rebound": true,
+        "negatives": 21,
+        "cancelled": [
+          0,
+          0
+        ],
+        "rooms": [
+          {
+            "generation": 1,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 24,
+              "supervisor_entry_ms": 110,
+              "supervisor_ms": 155,
+              "init_ms": 45,
+              "popen_ms": 18,
+              "room_entry_ms": 72,
+              "signal_ms": 72,
+              "first_line_ms": 73,
+              "outcome": "ready",
+              "elapsed_ms": 286
+            },
+            "startup_ms": {
+              "popen_start": 153,
+              "popen_return": 172,
+              "pid_received": 173,
+              "entry_read": 244,
+              "entry_received": 244,
+              "rust_before": 244,
+              "rust_after": 244,
+              "stdout_read": 245,
+              "stdout_received": 245
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 2,
+              "bound": 9,
+              "interrupted": 3871
+            },
+            "marks": {
+              "room_config": 247,
+              "room_init": 247,
+              "room_ready": 254,
+              "instance": 286,
+              "policy": 286,
+              "ready": 286,
+              "confirmed": 286,
+              "stop_requested": 4114,
+              "sent_interrupt": 4116,
+              "stopped": 4215,
+              "close": 4230
+            },
+            "stop_ms": 116,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          },
+          {
+            "generation": 2,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 28,
+              "supervisor_entry_ms": 97,
+              "supervisor_ms": 132,
+              "init_ms": 35,
+              "popen_ms": 23,
+              "room_entry_ms": 64,
+              "signal_ms": 65,
+              "first_line_ms": 65,
+              "outcome": "ready",
+              "elapsed_ms": 245
+            },
+            "startup_ms": {
+              "popen_start": 131,
+              "popen_return": 155,
+              "pid_received": 155,
+              "entry_read": 219,
+              "entry_received": 219,
+              "rust_before": 219,
+              "rust_after": 219,
+              "stdout_read": 220,
+              "stdout_received": 220
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 1,
+              "bound": 9,
+              "interrupted": 4191
+            },
+            "marks": {
+              "room_config": 221,
+              "room_init": 221,
+              "room_ready": 229,
+              "instance": 245,
+              "policy": 245,
+              "ready": 245,
+              "confirmed": 245,
+              "stop_requested": 4410,
+              "sent_interrupt": 4411,
+              "stopped": 4496,
+              "close": 4513
+            },
+            "stop_ms": 103,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          }
+        ]
+      }
+    ],
+    "injected": {
+      "run": "B163-835026cda5ea0ee2815d",
+      "mode": "held",
+      "tcp_rebound": true,
+      "injected": "ordinary_stdout_delay",
+      "delay_ms": 8400,
+      "rooms": [
+        {
+          "generation": 1,
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 29,
+            "supervisor_entry_ms": 157,
+            "supervisor_ms": 172,
+            "init_ms": 14,
+            "popen_ms": 22,
+            "room_entry_ms": 65,
+            "signal_ms": 66,
+            "first_line_ms": 8402,
+            "outcome": "timeout",
+            "elapsed_ms": 8010
+          },
+          "startup_ms": {
+            "popen_start": 170,
+            "popen_return": 192,
+            "pid_received": 194,
+            "entry_read": 258,
+            "entry_received": 258,
+            "rust_before": 258,
+            "rust_after": 258,
+            "stdout_read": 8595,
+            "stdout_received": 8596
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_build_start": 0,
+            "runtime_ready": 1,
+            "config_start": 1,
+            "config_ready": 1,
+            "bind_start": 1,
+            "bound": 10,
+            "interrupted": 7754
+          },
+          "marks": {
+            "sent_interrupt": 8014,
+            "room_config": 8597,
+            "room_init": 8597,
+            "room_ready": 8597,
+            "instance": 8597,
+            "policy": 8597,
+            "ready": 8597,
+            "stopped": 8597,
+            "close": 8608
+          },
+          "stop_ms": 597,
+          "exit": 0,
+          "room_exit": 0,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    }
+  },
+  "mergedControl": {
+    "commit": "93ba55836e1fde51f5d4cf6340b86073858e1d3b",
+    "isolated": [
+      {
+        "alias": "B17-44e7aee338c02711697e",
+        "scenario": "normal",
+        "stop": 26,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "write": 377,
+        "entry": 377,
+        "received": 378,
+        "ready": 430
+      },
+      {
+        "alias": "B17-5178b40f18e0332a72cb",
+        "scenario": "duplicate_request",
+        "stop": 25,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "write": 327,
+        "entry": 327,
+        "received": 328,
+        "ready": 373
+      },
+      {
+        "alias": "B17-14c3c8ba6dd23dde6fc0",
+        "scenario": "forged_value",
+        "stop": 25,
+        "exit": 0,
+        "room_exit": 0,
+        "forced": false,
+        "write": 290,
+        "entry": 290,
+        "received": 291,
+        "ready": 333
+      }
+    ],
+    "ordinary": {
+      "code": 0,
+      "signal": null,
+      "timedOut": false,
+      "forced": false,
+      "supervisor": [
+        "sent_interrupt",
+        "child_exit"
+      ],
+      "tail": [
+        "other",
+        "room_shutdown",
+        "room_reclaimed",
+        "drained",
+        "endpoint_idle",
+        "stopped"
+      ]
+    },
+    "stop_ms": 26
+  },
+  "merged": {
+    "commit": "e86ad0ad64f122e3f7a72e18eb17195af62a50e9",
+    "sha256": "945145956DD33EECD89B8103BD4EAD53CC35B7FF9FD50A57170DD91BE749E8AC",
+    "pair": [
+      {
+        "run": "B163-e9ae5bda06f35a64b741",
+        "mode": "closed",
+        "tcp_rebound": true,
+        "negatives": 21,
+        "cancelled": [
+          0,
+          0
+        ],
+        "rooms": [
+          {
+            "generation": 1,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 28,
+              "supervisor_entry_ms": 107,
+              "supervisor_ms": 143,
+              "init_ms": 36,
+              "popen_ms": 23,
+              "room_entry_ms": 69,
+              "signal_ms": 70,
+              "first_line_ms": 70,
+              "outcome": "ready",
+              "elapsed_ms": 272
+            },
+            "startup_ms": {
+              "popen_start": 142,
+              "popen_return": 165,
+              "pid_received": 167,
+              "entry_read": 234,
+              "stdout_received": 236,
+              "entry_received": 236,
+              "rust_before": 234,
+              "rust_after": 234,
+              "stdout_read": 236
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 2,
+              "bound": 13,
+              "interrupted": 3626
+            },
+            "marks": {
+              "room_config": 237,
+              "room_init": 237,
+              "room_ready": 249,
+              "instance": 272,
+              "policy": 272,
+              "ready": 272,
+              "confirmed": 272,
+              "stop_requested": 3859,
+              "sent_interrupt": 3862,
+              "stopped": 3965,
+              "close": 3982
+            },
+            "stop_ms": 124,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          },
+          {
+            "generation": 2,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 46,
+              "supervisor_entry_ms": 111,
+              "supervisor_ms": 143,
+              "init_ms": 32,
+              "popen_ms": 19,
+              "room_entry_ms": 54,
+              "signal_ms": 55,
+              "first_line_ms": 56,
+              "outcome": "ready",
+              "elapsed_ms": 245
+            },
+            "startup_ms": {
+              "popen_start": 141,
+              "popen_return": 161,
+              "pid_received": 162,
+              "entry_read": 215,
+              "entry_received": 216,
+              "rust_before": 215,
+              "rust_after": 215,
+              "stdout_read": 217,
+              "stdout_received": 217
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 2,
+              "bind_start": 2,
+              "bound": 10,
+              "interrupted": 4068
+            },
+            "marks": {
+              "room_config": 219,
+              "room_init": 219,
+              "room_ready": 227,
+              "instance": 245,
+              "policy": 245,
+              "ready": 245,
+              "confirmed": 245,
+              "stop_requested": 4284,
+              "sent_interrupt": 4286,
+              "stopped": 4366,
+              "close": 4393
+            },
+            "stop_ms": 110,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          }
+        ]
+      },
+      {
+        "run": "B163-317154f45f19e30f9fab",
+        "mode": "held",
+        "tcp_rebound": true,
+        "negatives": 21,
+        "cancelled": [
+          0,
+          0
+        ],
+        "rooms": [
+          {
+            "generation": 1,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 23,
+              "supervisor_entry_ms": 114,
+              "supervisor_ms": 179,
+              "init_ms": 65,
+              "popen_ms": 28,
+              "room_entry_ms": 86,
+              "signal_ms": 88,
+              "first_line_ms": 88,
+              "outcome": "ready",
+              "elapsed_ms": 352
+            },
+            "startup_ms": {
+              "popen_start": 178,
+              "popen_return": 207,
+              "pid_received": 209,
+              "entry_read": 294,
+              "entry_received": 295,
+              "rust_before": 294,
+              "rust_after": 294,
+              "stdout_received": 296,
+              "stdout_read": 296
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 2,
+              "bind_start": 2,
+              "bound": 18,
+              "interrupted": 3868
+            },
+            "marks": {
+              "room_config": 297,
+              "room_init": 297,
+              "room_ready": 313,
+              "instance": 352,
+              "policy": 352,
+              "ready": 352,
+              "confirmed": 352,
+              "stop_requested": 4160,
+              "sent_interrupt": 4163,
+              "stopped": 4261,
+              "close": 4276
+            },
+            "stop_ms": 116,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          },
+          {
+            "generation": 2,
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 24,
+              "supervisor_entry_ms": 88,
+              "supervisor_ms": 122,
+              "init_ms": 34,
+              "popen_ms": 36,
+              "room_entry_ms": 90,
+              "signal_ms": 91,
+              "first_line_ms": 91,
+              "outcome": "ready",
+              "elapsed_ms": 275
+            },
+            "startup_ms": {
+              "popen_start": 121,
+              "popen_return": 158,
+              "pid_received": 159,
+              "entry_read": 248,
+              "entry_received": 248,
+              "rust_before": 248,
+              "rust_after": 248,
+              "stdout_read": 249,
+              "stdout_received": 249
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_build_start": 0,
+              "runtime_ready": 1,
+              "config_start": 1,
+              "config_ready": 1,
+              "bind_start": 2,
+              "bound": 9,
+              "interrupted": 3968
+            },
+            "marks": {
+              "room_config": 250,
+              "room_init": 251,
+              "room_ready": 259,
+              "instance": 275,
+              "policy": 275,
+              "ready": 275,
+              "confirmed": 275,
+              "stop_requested": 4215,
+              "sent_interrupt": 4217,
+              "stopped": 4311,
+              "close": 4342
+            },
+            "stop_ms": 128,
+            "exit": 0,
+            "room_exit": 0,
+            "forced": false,
+            "udp_rebound": true
+          }
+        ]
+      }
+    ],
+    "injected": {
+      "run": "B163-8cc08ae860803f29abcc",
+      "mode": "held",
+      "tcp_rebound": true,
+      "injected": "ordinary_stdout_delay",
+      "delay_ms": 8400,
+      "rooms": [
+        {
+          "generation": 1,
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 23,
+            "supervisor_entry_ms": 128,
+            "supervisor_ms": 139,
+            "init_ms": 11,
+            "popen_ms": 19,
+            "room_entry_ms": 68,
+            "signal_ms": 69,
+            "first_line_ms": 8402,
+            "outcome": "timeout",
+            "elapsed_ms": 8013
+          },
+          "startup_ms": {
+            "popen_start": 139,
+            "popen_return": 158,
+            "pid_received": 159,
+            "entry_read": 226,
+            "entry_received": 227,
+            "rust_before": 226,
+            "rust_after": 226,
+            "stdout_read": 8560,
+            "stdout_received": 8560
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_build_start": 0,
+            "runtime_ready": 0,
+            "config_start": 1,
+            "config_ready": 1,
+            "bind_start": 1,
+            "bound": 9,
+            "interrupted": 7792
+          },
+          "marks": {
+            "sent_interrupt": 8020,
+            "room_config": 8562,
+            "room_init": 8562,
+            "room_ready": 8562,
+            "instance": 8562,
+            "policy": 8562,
+            "ready": 8562,
+            "stopped": 8562,
+            "close": 8573
+          },
+          "stop_ms": 560,
+          "exit": 0,
+          "room_exit": 0,
+          "forced": false,
+          "udp_rebound": true
+        }
+      ]
+    }
+  },
+  "listenInjection": {
+    "run": "B163-81bcc4c9fa8b14233675",
+    "candidate": {
+      "commit": "e86ad0ad64f122e3f7a72e18eb17195af62a50e9",
+      "dirty": false
+    },
+    "observer": {
+      "commit": "e86ad0ad64f122e3f7a72e18eb17195af62a50e9",
+      "dirty": false
+    },
+    "staleMode": "closed",
+    "listenFailure": "address_in_use",
+    "rooms": []
+  },
+  "s7": {
+    "summary": {
+      "candidate": "e86ad0ad64f122e3f7a72e18eb17195af62a50e9",
+      "sha256": "945145956DD33EECD89B8103BD4EAD53CC35B7FF9FD50A57170DD91BE749E8AC",
+      "count": 50,
+      "natural": 0,
+      "injected": 0,
+      "forced": 0,
+      "tcp": 50,
+      "udp": 44,
+      "exits": {
+        "0/0": 44,
+        "1/1": 6
+      }
+    },
+    "pid": [
+      [
+        "B17-5ab5ff579de7424718fa",
+        71
+      ],
+      [
+        "B17-086be8acf10d9182c9c6",
+        68
+      ],
+      [
+        "B17-e665760b6804296187ec",
+        63
+      ]
+    ],
+    "switchMaxMs": [
+      256,
+      23
+    ],
+    "serial": "B17-862f0734362af973f5c9",
+    "firstParallel": {
+      "alias": "B17-61eff747468e29de76b7",
+      "stage": "ordinary startup",
+      "exit": 1
+    },
+    "parallel": {
+      "pair": {
+        "normal": "B17-8b10b5e8b0dd38eb618e",
+        "control": "B17-eafd7ccd8d0bb4d167a7",
+        "probe": "B17-251b84df44affb91c3dc",
+        "format": "paired",
+        "recoveryChecked": true,
+        "exitMs": 110
+      },
+      "alias": "B17-8b10b5e8b0dd38eb618e",
+      "candidate": {
+        "commit": "5dfe76fcb4ae739421a6858b351bd2cdac42573f",
+        "dirty": false
+      },
+      "defaultRoom": {
+        "generation": 1,
+        "readiness": {
+          "limit_ms": 8000,
+          "last": "ready",
+          "spawn_ms": 22,
+          "supervisor_entry_ms": 82,
+          "supervisor_ms": 112,
+          "init_ms": 30,
+          "popen_ms": 17,
+          "room_entry_ms": 49,
+          "signal_ms": 50,
+          "first_line_ms": 51,
+          "outcome": "ready",
+          "elapsed_ms": 203
+        },
+        "startup_ms": {
+          "popen_start": 110,
+          "popen_return": 128,
+          "pid_received": 130,
+          "entry_read": 178,
+          "entry_received": 179,
+          "stdout_received": 179,
+          "rust_before": 178,
+          "rust_after": 178,
+          "stdout_read": 179
+        },
+        "forced": false,
+        "stopped": true,
+        "room_ms": {
+          "entered": 0,
+          "signal_ready": 0,
+          "runtime_build_start": 0,
+          "runtime_ready": 0,
+          "config_start": 1,
+          "config_ready": 1,
+          "bind_start": 1,
+          "bound": 8,
+          "interrupted": 41283
+        },
+        "room_exit": 0,
+        "exit": 0,
+        "stop_ms": 107,
+        "udp_rebound": true
+      }
+    }
+  },
+  "initialListenFailure": {
+    "commit": "ebef3b92d73d00c1e52d3d30859a742917b15e3d",
+    "stage": "static listen",
+    "exit": 1
+  }
+}

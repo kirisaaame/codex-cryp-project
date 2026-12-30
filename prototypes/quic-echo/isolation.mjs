@@ -7,6 +7,7 @@ import { rustBinary } from './harness.mjs';
 import { labCerts, listenExperiment } from './serve.mjs';
 import { parseObservation } from './evidence/records.mjs';
 import { createEvidence } from './evidence/store.mjs';
+import { startup } from './startup.mjs';
 
 const fixtures = Object.freeze({
   normal: 'trusted', cert_untrusted: 'untrusted', cert_hostname: 'hostname',
@@ -27,34 +28,30 @@ function checkPort(port) {
 
 // The child owns both UDP sockets from allocation through shutdown. Its stdin
 // pipe doubles as a parent-liveness signal, including on launcher termination.
-function startChild(spawnRust, config, page, udp, emit) {
-  const { scenario, run_id, fixture } = config;
+function startChild(spawnRust, config, page, udp, seen, emit) {
+  const { scenario, run_id } = config;
+  const gate = startup({ config, page, udp, seen });
   const env = { ...process.env };
   delete env.SSLKEYLOGFILE;
   const child = spawnRust(rustBinary, ['--stop-on-stdin', '--isolate', String(page), String(udp), scenario, run_id],
     { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   const ready = Promise.withResolvers();
   const exited = new Promise(resolve => child.once('close', resolve));
-  let matched = false, reason = 'unknown', stopped = false;
+  let published = false, stopped = false;
   child.once('error', ready.reject);
   child.stdin.on('error', ready.reject);
   const output = createInterface({ input: child.stdout });
   output.on('line', line => {
-    if (line.startsWith('event=isolation ')) {
-      matched = line === `event=isolation run_id=${run_id} scenario=${scenario} fixture=${fixture} page_port=${page}`;
-    }
     if (line === 'event=stopped') stopped = true;
-    const fault = /^event=startup_error reason=(\w+)$/.exec(line);
-    if (fault) reason = fault[1];
-    if (line.startsWith('event=ready ')) {
-      const port = Number(/^event=ready url=https:\/\/localhost:(\d{1,5})\/game$/.exec(line)?.[1]);
-      if (!matched || !port || port > 65535 || port === 443 || (udp && port !== udp)) {
-        ready.reject(new Error('Rust 启动配置不匹配。'));
-      } else ready.resolve(port);
+    if (!published) {
+      try {
+        const port = gate.observe(line);
+        if (port) ready.resolve(port);
+      } catch (error) { ready.reject(error); }
     }
     emit('rust', { pid: child.pid, ...parseObservation(line) });
   });
-  exited.then(() => ready.reject(new Error('Rust 启动失败，请检查端口和证书 · ' + reason)));
+  exited.then(() => ready.reject(new Error('Rust 在就绪前退出。')));
   async function close() {
     if (!child.stdin.destroyed) child.stdin.end();
     let forced = false;
@@ -64,10 +61,14 @@ function startChild(spawnRust, config, page, udp, emit) {
       return { code, forced, stopped };
     } finally { clearTimeout(deadline); }
   }
-  return { pid: child.pid, ready: ready.promise, exited, close };
+  function confirm() {
+    gate.confirm(child);
+    published = true;
+  }
+  return { pid: child.pid, ready: ready.promise, exited, close, confirm };
 }
 
-async function run(config, { signal: cancel, tcpPort, udpPort, onEvent, spawnRust }, publish) {
+async function run(config, { signal: cancel, tcpPort, udpPort, onEvent, spawnRust, seen, timeoutMs }, publish) {
   const failure = new AbortController();
   const signal = AbortSignal.any([cancel, failure.signal]);
   const emit = (event, fields) => onEvent({ ...config, event, ...fields });
@@ -83,18 +84,19 @@ async function run(config, { signal: cancel, tcpPort, udpPort, onEvent, spawnRus
   try {
     emit('https', { tcpPort: page.port });
     signal.throwIfAborted();
-    child = startChild(spawnRust, config, page.port, udpPort, (event, fields) => {
+    child = startChild(spawnRust, config, page.port, udpPort, seen, (event, fields) => {
       // An observer runs inside a stream callback. Route its failure back
       // through the lifecycle so the child and page still reach cleanup.
       try { emit(event, fields); }
       catch (error) { failure.abort(error); }
     });
-    const timeout = AbortSignal.timeout(6000);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const deadline = new Promise((_, reject) => {
       timeout.addEventListener('abort', () => reject(new Error('Rust 启动超时。')), { once: true });
     });
     const port = await Promise.race([child.ready, aborted.promise, deadline]);
     signal.throwIfAborted();
+    child.confirm();
     const origin = 'https://localhost:' + page.port;
     const endpoint = 'https://localhost:' + port + '/game';
     const details = { pid: child.pid, tcpPort: page.port, udpPort: port, origin, endpoint, fingerprint };
@@ -117,7 +119,27 @@ async function run(config, { signal: cancel, tcpPort, udpPort, onEvent, spawnRus
 
 // One launcher owns one active run. Queue transitions behind *cleanup*, not
 // just readiness, so a late callback can never close the next run's handles.
-export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence } = {}) {
+export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence, timeoutMs = 6000 } = {}) {
+  const seen = new Set();
+  return launcherQueue(async (config, { tcpPort, udpPort, signal }, publish) => {
+    const audit = createEvidence(config, evidence);
+    audit.record({ event: 'preparing' });
+    const observe = event => {
+      audit.record(event);
+      onEvent(event);
+    };
+    try {
+      const result = await run(config, { tcpPort, udpPort, signal, onEvent: observe, spawnRust, seen, timeoutMs }, publish);
+      return { ...result, evidence: audit.finish() };
+    } catch (error) {
+      audit.record({ event: signal.aborted ? 'aborted' : 'failed' });
+      audit.finish();
+      throw error;
+    }
+  }, true);
+}
+
+export function launcherQueue(execute, allowPorts = false) {
   let controller, pending = Promise.resolve();
   function stop() {
     controller?.abort();
@@ -126,7 +148,8 @@ export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence
   async function start(scenario, options = {}) {
     if (!scenarios.includes(scenario)) throw new Error('未知实验场景。');
     const { tcpPort = 0, udpPort = 0, signal, ...extra } = options;
-    if (Object.keys(extra).length) throw new Error('不接受额外启动配置。');
+    if (Object.keys(extra).length || (!allowPorts && ('tcpPort' in options || 'udpPort' in options)))
+      throw new Error('不接受额外启动配置。');
     checkPort(tcpPort);
     checkPort(udpPort);
     signal?.throwIfAborted();
@@ -135,23 +158,8 @@ export function createLauncher({ onEvent = () => {}, spawnRust = spawn, evidence
     const cancel = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const config = Object.freeze({ scenario, fixture: fixtures[scenario], run_id: randomUUID() });
     const ready = Promise.withResolvers();
-    const closed = previous.then(async () => {
-      const audit = createEvidence(config, evidence);
-      audit.record({ event: 'preparing' });
-      const observe = event => {
-        audit.record(event);
-        onEvent(event);
-      };
-      try {
-        const result = await run(config, { tcpPort, udpPort, signal: cancel, onEvent: observe, spawnRust },
-          details => ready.resolve(Object.freeze({ ...details, closed })));
-        return { ...result, evidence: audit.finish() };
-      } catch (error) {
-        audit.record({ event: cancel.aborted ? 'aborted' : 'failed' });
-        audit.finish();
-        throw error;
-      }
-    });
+    const closed = previous.then(() => execute(config, { tcpPort, udpPort, signal: cancel },
+      details => ready.resolve(Object.freeze({ ...details, closed }))));
     pending = closed.catch(error => { ready.reject(error); });
     return ready.promise;
   }

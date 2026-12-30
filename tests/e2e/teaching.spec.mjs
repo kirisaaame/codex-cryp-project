@@ -30,7 +30,7 @@ async function checkExplanations(page) {
     const texts = ['#scene-dialog', '#scene-description', '#experiment-strip', '#flow-panel']
       .map(selector => document.querySelector(selector).textContent);
     const detail = () => document.querySelector('.node-explanation').innerText;
-    for (const button of document.querySelectorAll('.flow-node')) {
+    for (const button of document.querySelectorAll('#flow-nodes .flow-node')) {
       button.click();
       texts.push(detail());
       if (button.dataset.state === 'waiting' || button.dataset.state === 'teaching') {
@@ -55,7 +55,7 @@ async function comparePlay(page, received) {
   const reply = received.findLast(m => m.command_id === trace.command_id);
   expect(trace.events.filter(e => e.source === 'server_runtime')).toEqual(reply.payload.events);
   expect(trace.events.filter(e => e.source === 'teaching_model').map(e => e.node)).toEqual(['transport_protect']);
-  const rows = await page.locator('.flow-node').evaluateAll(els => els.map(el => ({
+  const rows = await page.locator('#flow-nodes .flow-node').evaluateAll(els => els.map(el => ({
     id: el.dataset.node, state: el.dataset.state, source: el.querySelector('.node-source').textContent,
   })));
   for (const row of rows) {
@@ -169,12 +169,18 @@ test('player fixture | a transport timeout is inconclusive, never a certificate 
   const { sent } = await observe(page);
   // Isolated renderer input, not part of the measured TLS controls above.
   await page.evaluate(async () => {
-    const { beginTrace, finishTrace } = await import('/visualization/player.mjs');
+    const player = await import('/visualization/player.mjs');
     const command_id = crypto.randomUUID();
-    beginTrace({ command_id }, 'test', true);
-    finishTrace({ type: 'CertificateResult', command_id, payload: {
-      verified: false, blocked: false, code: 'PROBE_TIMEOUT', executor: 'node_tls_probe', event_id: crypto.randomUUID(),
-    } });
+    const step = (node, sequence) => ({ event_id: crypto.randomUUID(), trace_id: command_id, command_id, source: 'client_runtime', producer: 'client', sequence, node, outcome: 'passed', explanation_key: node + '.passed', code: null, evidence_ref: null });
+    player.startAttempt({ command_id }, 'test', true);
+    player.markSent({ command_id });
+    player.applyTrace({
+      kind: 'command', connection_trace_id: crypto.randomUUID(), server_instance_id: null, connection_id: null,
+      trace_id: command_id, command_id, attempt_id: crypto.randomUUID(), request_type: 'CertificateProbe',
+      result: 'CertificateResult', revision: null, summarized: false,
+      steps: [step('serialize', 0), step('transport_send', 1), step('receipt', 2)],
+    });
+    player.applyCertificateResult({ verified: false, blocked: false, code: 'PROBE_TIMEOUT', executor: 'node_tls_probe', event_id: crypto.randomUUID() }, command_id);
   });
   await complete(page);
   await expect(page.locator('#trace-status')).toHaveText('结果未判定');

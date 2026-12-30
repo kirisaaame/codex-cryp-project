@@ -2,7 +2,7 @@
 use super::*;
 use rustls::RootCertStore;
 use serde_json::{Value, json};
-use sgl_protocol::{Action, Body, Request, Uuid};
+use sgl_protocol::{Action, Body, ControlResult, LeaveRoomResult, Request, Status, Uuid, WebBody};
 use std::pin::Pin;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -29,8 +29,32 @@ enum Event {
     Closed(ConnectionContext),
 }
 
-struct Mock(mpsc::UnboundedSender<Event>);
+enum ChatEvent {
+    Input(Peer, u64, String),
+    Written(u64, ChatWrite),
+    Writable(u64),
+    Closed(u64),
+}
+struct Mock(
+    mpsc::UnboundedSender<Event>,
+    mpsc::UnboundedSender<ChatEvent>,
+);
 impl Handler for Mock {
+    fn handle_chat(&self, peer: &Peer, id: u64, frame: ChatFrame) {
+        let kind = frame.value()["kind"].as_str().unwrap();
+        self.1
+            .send(ChatEvent::Input(peer.clone(), id, kind.into()))
+            .unwrap();
+    }
+    fn chat_written(&self, _: ConnectionContext, id: u64, item: ChatWrite) {
+        let _ = self.1.send(ChatEvent::Written(id, item));
+    }
+    fn chat_writable(&self, _: ConnectionContext, id: u64) {
+        let _ = self.1.send(ChatEvent::Writable(id));
+    }
+    fn chat_closed(&self, _: ConnectionContext, id: u64) {
+        let _ = self.1.send(ChatEvent::Closed(id));
+    }
     fn handle(&self, peer: &Peer, request: Request) {
         let id = request.id();
         self.0.send(Event::Request(peer.clone(), id)).unwrap();
@@ -47,7 +71,14 @@ impl Handler for Mock {
                 // The mock actor completes admission asynchronously via Lab::admit.
             }
             Request::Game(c) if matches!(c.action, Action::LeaveRoom {}) => {
-                peer.send_and_finish(Some(id), busy()).unwrap();
+                peer.send_and_finish(
+                    Some(id),
+                    Body::LeaveRoomResult(LeaveRoomResult {
+                        status: Status::Applied,
+                        code: None,
+                    }),
+                )
+                .unwrap();
             }
             _ => peer.send(Some(id), busy()).unwrap(),
         }
@@ -98,6 +129,7 @@ struct Lab {
     port: u16,
     client: Endpoint<wtransport::endpoint::endpoint_side::Client>,
     seen: mpsc::UnboundedReceiver<Event>,
+    chat: mpsc::UnboundedReceiver<ChatEvent>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<Result<()>>,
 }
@@ -119,12 +151,14 @@ impl Lab {
                 Duration::from_secs(30),
                 cert.clone(),
                 PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec()).unwrap(),
+                false,
             )
         })?;
         let port = server.port();
         let (events, seen) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(server.serve(Mock(events), async {
+        let (notices, chat) = mpsc::unbounded_channel();
+        let task = tokio::spawn(server.serve(Mock(events, notices), async {
             stopped.await?;
             Ok(())
         }));
@@ -145,14 +179,18 @@ impl Lab {
             port,
             client,
             seen,
+            chat,
             stop,
             task,
         })
     }
 
     async fn connect(&self) -> Result<Streams> {
+        self.connect_path(PATH).await
+    }
+    async fn connect_path(&self, path: &str) -> Result<Streams> {
         let port = self.port;
-        let url = format!("https://localhost:{port}/game");
+        let url = format!("https://localhost:{port}{path}");
         let c = self
             .client
             .connect(
@@ -216,6 +254,133 @@ impl Lab {
         );
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn chat_at_allowed_rate_fills_real_window_and_drains_without_commands() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let mut lab = Lab::start(0)?;
+        let mut game = lab.connect_path(CHAT_PATH).await?;
+        lab.admit(&mut game).await?;
+        let (mut tx, mut rx) = game.connection.open_bi().await?.await?;
+        frame::write(&mut tx, r#"{"v":1,"kind":"open","purpose":"tactics"}"#).await?;
+        let Some(ChatEvent::Input(peer, 1, _)) = lab.chat.recv().await else {
+            panic!()
+        };
+        let q = peer.chat.as_ref().unwrap();
+        let send = |seq| {
+            peer.send_chat(ChatFrame::outbound(json!({
+            "v":1,"generation":7,"direction":"r2i","kind":"record","seq":seq,"data":"A".repeat(3000)
+        })).unwrap())
+        };
+        // Confirm uses its own allowance. It consumes most of the 4096-byte
+        // receive window before the first user record can finish.
+        send(1)?;
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Written(1, ChatWrite::Record { seq: 1, .. }))
+        ));
+        assert!(matches!(
+            lab.chat.recv().await,
+            Some(ChatEvent::Writable(1))
+        ));
+        for seq in 2..=17 {
+            send(seq)?;
+            tokio::time::sleep(Duration::from_millis(205)).await;
+        }
+        assert_eq!(send(18), Err(SendError::Full));
+        lab.request(&mut game, 2).await?;
+        assert_eq!(q.sample(), (16, 16, 1, 1));
+        // The only activity from here until all callbacks arrive is reading.
+        for seq in 1..=17 {
+            let text = frame::read(&mut rx).await?.unwrap();
+            let f =
+                sgl_protocol::decode_chat_body(text.as_bytes(), sgl_protocol::ChatSource::Server)?;
+            assert_eq!(f.value()["seq"], seq);
+            if seq > 1 {
+                let receipt = ChatWrite::Record {
+                    generation: 7,
+                    direction: "r2i",
+                    seq,
+                };
+                assert!(
+                    matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt)
+                );
+                assert!(matches!(
+                    lab.chat.recv().await,
+                    Some(ChatEvent::Writable(1))
+                ));
+            }
+        }
+        assert_eq!(q.sample(), (0, 16, 1, 17));
+        drop(tx);
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(1))));
+        game.tx.finish().await?;
+        lab.closed(game.ctx).await;
+        lab.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn chat_backpressure_and_stream_replacement() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let mut lab = Lab::start(0)?;
+        let mut s = lab.connect_path(CHAT_PATH).await?;
+        let game = lab.admit(&mut s).await?;
+        let open = r#"{"v":1,"kind":"open","purpose":"tactics"}"#;
+        let record = |seq: u32| ChatFrame::outbound(json!({
+            "v":1,"generation":4,"direction":"i2r","kind":"record","seq":seq,"data":"A".repeat(3000)
+        })).unwrap();
+        assert_eq!(game.send_chat(record(1)), Err(SendError::Closed));
+        let (mut tx, mut rx) = s.connection.open_bi().await?.await?;
+        frame::write(&mut tx, open).await?;
+        let Some(ChatEvent::Input(peer, 1, kind)) = lab.chat.recv().await else { panic!() };
+        assert_eq!(kind, "open");
+        let (mut extra, mut rejected) = s.connection.open_bi().await?.await?;
+        frame::write(&mut extra, open).await?;
+        let reject: Value = serde_json::from_str(&frame::read(&mut rejected).await?.unwrap())?;
+        assert_eq!(reject["reason"], "ALREADY_OPEN");
+
+        // Single-threaded runtime: fill all slots before yielding. The client
+        // advertises 4096 bytes per stream, so write two must stall.
+        for seq in 1..=16 { peer.send_chat(record(seq))?; }
+        assert_eq!(peer.send_chat(record(17)), Err(SendError::Full));
+        lab.request(&mut s, 2).await?;
+        let receipt = |seq| ChatWrite::Record { generation:4, direction:"i2r", seq };
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt(1)));
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Writable(1))));
+        assert!(timeout(Duration::from_millis(80), lab.chat.recv()).await.is_err());
+        // No more game commands or chat input to drive the writer.
+        for seq in 1..=16 {
+            let received: Value = serde_json::from_str(&frame::read(&mut rx).await?.unwrap())?;
+            assert_eq!(received["seq"], seq);
+            if seq > 1 {
+                assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Written(1, w)) if w == receipt(seq)));
+                assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Writable(1))));
+            }
+        }
+        frame::write(&mut tx, r#"{"v":1,"kind":"cancel"}"#).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,1,k)) if k == "cancel"));
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(1))));
+        let (mut next, _read) = s.connection.open_bi().await?.await?;
+        frame::write(&mut next, open).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,2,_))));
+        assert_eq!(peer.send_chat(record(1)), Err(SendError::Closed));
+        // A stale close is a room decision and cannot stop the new reader.
+        frame::write(&mut next, r#"{"v":1,"kind":"close","generation":1,"reason":"ENDED"}"#).await?;
+        frame::write(&mut next, r#"{"v":1,"kind":"handshake","generation":2,"direction":"i2r","step":1,"data":"AQ=="}"#).await?;
+        for kind in ["close", "handshake"] {
+            assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Input(_,2,k)) if k == kind));
+        }
+        // An overlong declaration is rejected before waiting for the body.
+        next.write_all(&4097u32.to_be_bytes()).await?;
+        assert!(matches!(lab.chat.recv().await, Some(ChatEvent::Closed(2))));
+        lab.request(&mut s, 3).await?;
+        s.tx.finish().await?;
+        lab.closed(s.ctx).await;
+        lab.shutdown().await
+    }).await?
 }
 
 #[tokio::test]
@@ -366,18 +531,72 @@ async fn refresh_reconnect_stop_and_rebind() -> Result<()> {
 }
 
 #[tokio::test]
+async fn room_closed_keeps_reader_until_peer_fin_but_bounds_silent_peer() -> Result<()> {
+    let mut examples: Value =
+        serde_json::from_str(include_str!("../../../protocol/server-examples.json"))?;
+    let payload = &mut examples["examples"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["name"] == "room_closed")
+        .unwrap()["message"]["payload"];
+    payload["reason"] = json!("server_shutdown");
+    let mut lab = Lab::start(0)?;
+    for reply in [true, false] {
+        let mut client = lab.connect().await?;
+        let peer = lab.admit(&mut client).await?;
+        peer.send_and_finish(
+            None,
+            Body::RoomClosed(serde_json::from_value(payload.clone())?),
+        )?;
+        let last = frame::read(&mut client.rx).await?.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&last)?["type"], "RoomClosed");
+        assert!(frame::read(&mut client.rx).await?.is_none());
+        // The transport ACK alone must not tear down Firefox's writer.
+        assert!(
+            timeout(Duration::from_millis(40), lab.seen.recv())
+                .await
+                .is_err()
+        );
+        if reply {
+            client.tx.finish().await?;
+        }
+        timeout(Duration::from_secs(1), lab.closed(client.ctx)).await?;
+    }
+    lab.shutdown().await
+}
+
+#[tokio::test]
 async fn leave_drains_one_last_reply_and_fin() -> Result<()> {
     timeout(Duration::from_secs(4), async {
         let mut lab = Lab::start(0)?;
         let mut streams = lab.connect().await?;
         let peer = lab.admit(&mut streams).await?;
         let id = Uuid::new_v4();
+        // A Web reply and the final v1 reply share the FIFO. HelloAck was v1 #1.
+        let control_id = Uuid::new_v4();
+        peer.send_web(
+            control_id,
+            WebBody::ControlResult(ControlResult {
+                status: Status::Rejected,
+                code: Some("SERVER_BUSY".into()),
+                bot_player_id: None,
+            }),
+        )
+        .unwrap();
         let mut leave = example(14, id);
         leave["server_instance_id"] = json!(streams.ctx.server_instance_id);
         frame::write(&mut streams.tx, &leave.to_string()).await?;
-        // Stand-in for A's pending LeaveRoomResult encoder.
-        let reply = receive(&mut streams.rx, 2, id, "SERVER_BUSY").await;
-        assert_eq!(reply["payload"]["fatal"], false);
+        let web = frame::read(&mut streams.rx)
+            .await?
+            .expect("control before FIN");
+        assert!(sgl_protocol::valid_reply(&web));
+        let control: Value = serde_json::from_str(&web)?;
+        assert_eq!(control["command_id"], json!(control_id));
+        assert_eq!(control["type"], "ControlResult");
+        assert!(control.get("message_seq").is_none());
+        let reply = receive(&mut streams.rx, 2, id, "LeaveRoomResult").await;
+        assert_eq!(reply["payload"]["status"], "applied");
         assert!(frame::read(&mut streams.rx).await?.is_none());
         assert!(matches!(
             lab.seen.recv().await,
@@ -459,6 +678,53 @@ async fn no_hello_times_out_without_input() -> Result<()> {
 }
 
 #[tokio::test]
+async fn rejected_join_is_retryable_until_stop_then_gets_fin_without_client_eof() -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        let mut lab = Lab::start(0)?;
+        let mut stale = lab.connect().await?;
+        for seq in 2..=3 {
+            let id = Uuid::new_v4();
+            let peer = lab.submit(&mut stale, example(2, id)).await?;
+            peer.send(
+                Some(id),
+                Body::JoinRoomResult(sgl_protocol::JoinRoomResult {
+                    status: Status::Rejected,
+                    code: Some("ROOM_NOT_FOUND".into()),
+                    player_id: None,
+                    snapshot: None,
+                }),
+            )?;
+            receive(&mut stale.rx, seq, id, "ROOM_NOT_FOUND").await;
+        }
+        // The rejected peer deliberately keeps its send side open. An
+        // independent joined peer must still receive its own last reply.
+        let mut other = lab.connect().await?;
+        let joined = lab.admit(&mut other).await?;
+        let id = Uuid::new_v4();
+        joined.send_and_finish(Some(id), busy())?;
+        lab.stop.send(()).unwrap();
+        receive(&mut other.rx, 2, id, "SERVER_BUSY").await;
+        assert!(frame::read(&mut other.rx).await?.is_none());
+        assert!(frame::read(&mut stale.rx).await?.is_none());
+        lab.task.await??;
+        let mut expected = vec![stale.ctx, other.ctx];
+        while let Some(event) = lab.seen.recv().await {
+            let Event::Closed(ctx) = event else {
+                panic!("extra request")
+            };
+            let index = expected
+                .iter()
+                .position(|x| *x == ctx)
+                .expect("unexpected disconnect");
+            expected.swap_remove(index);
+        }
+        assert!(expected.is_empty());
+        Lab::start(lab.port)?.shutdown().await
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn rejected_join_does_not_extend_ten_second_deadline() -> Result<()> {
     timeout(Duration::from_secs(13), async {
         let mut lab = Lab::start(0)?;
@@ -534,7 +800,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         let mut lab = Lab::start(0)?;
         let mut healthy = lab.connect().await?;
         let peer = lab.admit(&mut healthy).await?;
-        let hello = lab.connect().await?;
+        let mut hello = lab.connect().await?;
         let mut stalled = Vec::new();
         for _ in 0..2 {
             let mut stream = lab.connect().await?;
@@ -553,7 +819,20 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
         stop.send(()).unwrap();
         receive(&mut healthy.rx, 2, id, "SERVER_BUSY").await;
         assert!(frame::read(&mut healthy.rx).await?.is_none());
-        lab.closed(healthy.ctx).await;
+        // Both responsive streams finish before the stalled writers. Their
+        // independent QUIC acknowledgements can arrive in either order.
+        assert!(frame::read(&mut hello.rx).await?.is_none());
+        let mut responsive = vec![healthy.ctx, hello.ctx];
+        while !responsive.is_empty() {
+            let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
+                panic!("missing responsive disconnect")
+            };
+            let i = responsive
+                .iter()
+                .position(|c| *c == ctx)
+                .expect("unexpected early disconnect");
+            responsive.swap_remove(i);
+        }
         assert!(start.elapsed() < Duration::from_secs(1));
         // No new handshake may reach the application during the drain.
         assert!(
@@ -561,7 +840,7 @@ async fn shutdown_drains_healthy_writer_alongside_stalled_sessions() -> Result<(
                 .await
                 .is_err()
         );
-        let mut pending = vec![hello.ctx, stalled[0].ctx, stalled[1].ctx];
+        let mut pending = vec![stalled[0].ctx, stalled[1].ctx];
         while !pending.is_empty() {
             let Some(Event::Closed(ctx)) = lab.seen.recv().await else {
                 panic!("missing disconnect")
@@ -600,4 +879,48 @@ async fn failed_stop_still_finishes_pending_output_and_releases_port() -> Result
         Lab::start(lab.port)?.shutdown().await
     })
     .await?
+}
+
+#[test]
+fn stop_between_loopback_steps_releases_partial_endpoints() -> Result<()> {
+    let identity = Identity::self_signed(["localhost"])?;
+    for target in ["v4_bound", "v6_bind_start", "v6_bound"] {
+        let mut port = None;
+        let mut stages = Vec::new();
+        // The isolated process drops its current-thread runtime on exit.
+        // Include the QUIC driver tasks in the release check.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            Server::bind_endpoints(
+                0,
+                |addr| {
+                    config_with_key(
+                        addr,
+                        Duration::from_secs(30),
+                        CertificateDer::from(
+                            identity.certificate_chain().as_slice()[0].der().to_vec(),
+                        ),
+                        PrivateKeyDer::try_from(identity.private_key().secret_der().to_vec())
+                            .unwrap(),
+                        true,
+                    )
+                },
+                |stage, observed| {
+                    stages.push(stage);
+                    port = port.or(observed);
+                    anyhow::ensure!(stage != target, "cancelled");
+                    Ok(())
+                },
+            )
+        });
+        assert_eq!(result.err().unwrap().to_string(), "cancelled");
+        assert_eq!(stages.last(), Some(&target));
+        drop(runtime);
+        let port = port.unwrap();
+        let _v4 = std::net::UdpSocket::bind(("127.0.0.1", port))?;
+        let _v6 = std::net::UdpSocket::bind(("::1", port))?;
+    }
+    Ok(())
 }

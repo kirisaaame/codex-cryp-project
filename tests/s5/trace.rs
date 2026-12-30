@@ -1,4 +1,4 @@
-//! Test observations, scoped to a single case. Only aliases leave this module.
+//! Test observations, scoped to a single case. Reports contain aliases only.
 use serde_json::{Value, json};
 use sgl_protocol::Uuid;
 use sgl_transport::ConnectionContext;
@@ -21,6 +21,7 @@ struct Log {
     connections: HashMap<ConnectionContext, usize>,
     commands: HashMap<Uuid, usize>,
     rooms: HashMap<Uuid, usize>,
+    battles: HashMap<Uuid, usize>,
     admitted: HashMap<ConnectionContext, Uuid>,
     attempts: HashMap<(ConnectionContext, Uuid), Vec<Attempt>>,
     entries: Vec<Value>,
@@ -43,6 +44,24 @@ impl Trace {
     // Interleave alias-only observations with the room's log on a private pipe.
     pub fn stream(&self) {
         self.0.lock().unwrap().stream = true;
+    }
+
+    /// Only the captured S6 child uses this private pipe. Join the identifiers already
+    /// emitted by the transport to the client's aliases, then discard them in memory.
+    pub fn pipe_links(&self) {
+        let log = self.0.lock().unwrap();
+        for (ctx, alias) in &log.connections {
+            println!(
+                "b16_link=C{alias} {} {}",
+                ctx.server_instance_id, ctx.connection_id
+            );
+        }
+        for (id, alias) in &log.commands {
+            println!("b16_link=Q{alias} {id}");
+        }
+        for (id, alias) in &log.rooms {
+            println!("b16_link=R{alias} {id}");
+        }
     }
 
     pub fn observe(&self, ctx: ConnectionContext, id: Option<Uuid>, event: Observation) {
@@ -77,12 +96,21 @@ impl Trace {
         let room = payload["snapshot"]["room_id"]
             .as_str()
             .and_then(|s| s.parse().ok());
+        let battle = payload["snapshot"]["battle_id"].as_str().and_then(|s| {
+            let mut log = self.0.lock().unwrap();
+            let next = log.battles.len() + 1;
+            let alias = log.battles.entry(s.parse().ok()?).or_insert(next);
+            Some(format!("B{alias}"))
+        });
         self.append(
             ctx,
             id,
             room,
             json!({
                 "event":event, "seq":seq, "code":payload["code"], "status":payload["status"],
+                "battle":battle,
+                "commits":payload["events"].as_array().map(|events| events.iter()
+                    .filter(|e| e["node"] == "state_commit").count()),
                 "revision":payload["snapshot"]["revision"],
                 "phase":payload["snapshot"]["phase"],
                 "round":payload["snapshot"]["round"],

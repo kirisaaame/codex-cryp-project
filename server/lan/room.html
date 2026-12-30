@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>SecureGameLink · 局域网联机</title>
+<style>
+* {box-sizing:border-box}
+:root {color-scheme:dark;font-family:"Microsoft YaHei UI",system-ui,sans-serif;background:#0d1420;color:#f4f8ff}
+body {margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top,#163e48,transparent 63%)}
+main {width:min(100%,480px);border-radius:20px;padding:clamp(24px,6vw,38px);background:#131f2e;border:1px solid #344757;box-shadow:0 26px 70px #030b1488}
+header {color:#79e6c1;font:600 13px monospace;letter-spacing:1.4px;display:flex;gap:10px;align-items:center}
+header::before {content:"";width:9px;height:9px;border-radius:50%;background:#79e6c1;box-shadow:0 0 14px #65dbbb}
+h1 {font-size:30px;margin:16px 0 4px}
+p,small {color:#afc0d0;font-size:14px;line-height:1.7;margin:4px 0 16px}
+nav {display:flex;padding:4px;background:#091422;border-radius:12px;margin:23px 0}
+button,input,select {font:inherit;color:inherit;min-height:44px;border:0;border-radius:9px;padding:11px;width:100%}
+button {font-weight:600;cursor:pointer;background:none;color:#b2c5d9}
+button[aria-pressed=true] {background:#284252;color:#9df7dc}
+button:disabled {cursor:wait;opacity:.7}
+input,select {border:1px solid #405768;background:#0e1927;margin:8px 0 16px;min-width:0}
+#code {font:16px Consolas,monospace;letter-spacing:.2px}
+:focus-visible {outline:2px solid #8bedd3;outline-offset:2px}
+label {font-size:14px}
+#permission {font-size:14px;line-height:1.5}
+#temporary {width:auto;min-height:auto;margin:0 6px 0 0;accent-color:#79e6c1}
+#permission small {display:block;font-size:13px;margin:4px 0 10px}
+#submit {background:#79e6c1;color:#062822;margin-top:8px}
+#msg {margin:12px 0 0;min-height:24px;color:#9adccb}
+#msg.error {color:#ffb69f}
+footer {margin-top:18px;border-top:1px solid #344757;padding-top:16px;font-size:12px;letter-spacing:.5px;color:#95adbf}
+</style></head>
+<body>
+<main>
+<header>SECUREGAMELINK</header>
+<h1>局域网联机</h1>
+<p>两台电脑连接同一局域网，使用相同版本。</p>
+<nav aria-label="联机方式">
+<button id="host" aria-pressed="true">创建房间</button>
+<button id="join" aria-pressed="false">加入房间</button>
+</nav>
+<form autocomplete="off">
+<label id="network">房主网卡<select id="address"></select></label>
+<label id="key" hidden>房间码<input id="code" spellcheck="false" autocapitalize="none" placeholder="粘贴房主分享的完整房间码"></label>
+<label id="secret"><span id="caption">房间密码（选填）</span><input type="password" id="password" maxlength="128" autocomplete="new-password" placeholder="留空即可免密加入"></label>
+<p id="tip">留空时，同一局域网内知道房间码的人均可加入。</p>
+<div id="host-options">
+<label id="permission" hidden><input type="checkbox" id="temporary">仅本次建房，临时允许同一子网的队友连接
+<small>仅限所选 Windows 专用网卡和本机 Node 的 TCP、UDP 3443。需确认系统提示，关房自动撤销。已有放行规则可取消勾选。</small></label>
+</div>
+<button id="submit" type="submit">创建并进入大厅</button>
+<p id="msg" role="status" aria-live="polite"></p>
+</form>
+<footer>仅限同一子网　·　WSS / TLS 1.3　·　无需邀请文件</footer>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let hosting = true, busy = false;
+function message(text = '', error = false) {
+  el('msg').textContent = text; el('msg').className = error ? 'error' : '';
+}
+function mode(host) {
+  hosting = host;
+  el('host').setAttribute('aria-pressed', String(host));
+  el('join').setAttribute('aria-pressed', String(!host));
+  el('host-options').hidden = el('network').hidden = el('tip').hidden = !host;
+  el('key').hidden = host;
+  el('secret').hidden = !host;
+  el('password').value = '';
+  el('caption').textContent = host ? '房间密码（选填）' : '房间密码';
+  el('password').placeholder = host ? '留空即可免密加入' : '请输入房主设置的密码';
+  el('submit').textContent = host ? '创建并进入大厅' : '加入房间';
+  message();
+  if (!host) el('code').focus();
+}
+el('host').onclick = () => mode(true);
+el('join').onclick = () => mode(false);
+el('code').oninput = () => { el('secret').hidden = true; el('password').value = ''; message(); };
+document.querySelector('form').onsubmit = async event => {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  const controls = document.querySelectorAll('button, input, select');
+  controls.forEach(c => c.disabled = true);
+  const temporary = hosting && el('temporary').checked;
+  message(temporary ? '请确认 Windows 权限提示，等待网络检查完成…'
+    : hosting ? '正在建立房间…' : '正在验证房主身份…');
+  let result;
+  try {
+    result = await window.openRoom({ hosting, temporary, address: el('address').value,
+      code: el('code').value.trim(), password: el('password').value });
+  } catch { result = { message:'窗口异常，请重新启动联机入口。' }; }
+  el('password').value = '';
+  if (result.ok) { el('code').value = ''; message('已进入大厅。'); return; }
+  controls.forEach(c => c.disabled = false);
+  busy = false;
+  if (result.password) { el('secret').hidden = false; el('password').focus(); }
+  message(result.message, !result.prompt);
+};
+</script>
+</body></html>

@@ -1,0 +1,536 @@
+{
+  "commit": "5519c96c154de3c7f62c7f252ab736e2fd4154fb",
+  "platform": "win32",
+  "inventory": {
+    "lifecycles": 121,
+    "tcp": 121,
+    "udp": 103,
+    "injectedTimeouts": 4,
+    "forced": 0,
+    "interruptFailures": 0
+  },
+  "groups": [
+    {
+      "load": "two S5 builds, four jobs each",
+      "cancellations": [
+        {
+          "alias": "B17-556723941a2a8dfdeb81",
+          "scenario": "normal",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 103,
+            "supervisor_entry_ms": 316,
+            "supervisor_ms": 408,
+            "init_ms": 94,
+            "permit_ms": 16,
+            "popen_ms": 47,
+            "elapsed_ms": 478,
+            "outcome": "cancelled",
+            "room_entry_ms": 218,
+            "signal_ms": 218,
+            "first_line_ms": 218
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 1,
+            "bind_start": 1,
+            "bound": 46,
+            "interrupted": 118
+          },
+          "cleanup_ms": 365,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        },
+        {
+          "alias": "B17-f47aa13f85a03c12c08a",
+          "scenario": "normal",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 224,
+            "supervisor_entry_ms": 748,
+            "supervisor_ms": 831,
+            "init_ms": 94,
+            "permit_ms": 0,
+            "popen_ms": 125,
+            "elapsed_ms": 989,
+            "outcome": "cancelled",
+            "room_entry_ms": 297,
+            "first_line_ms": 297,
+            "signal_ms": 297
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 0,
+            "bind_start": 0,
+            "bound": 29,
+            "interrupted": 77
+          },
+          "cleanup_ms": 427,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        },
+        {
+          "alias": "B17-ca4b8cad2dfc2e74b8dd",
+          "scenario": "duplicate_request",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 94,
+            "supervisor_entry_ms": 405,
+            "supervisor_ms": 497,
+            "init_ms": 109,
+            "permit_ms": 0,
+            "popen_ms": 63,
+            "elapsed_ms": 593,
+            "outcome": "cancelled",
+            "room_entry_ms": 265,
+            "signal_ms": 265,
+            "first_line_ms": 281
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 0,
+            "bind_start": 2,
+            "bound": 17,
+            "interrupted": 78
+          },
+          "cleanup_ms": 362,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        }
+      ],
+      "empty": "B17-7da1e212aae37d50a197",
+      "runs": [
+        {
+          "control": "B17-080a51c0f5bdacdbeeb9",
+          "checks": 16,
+          "peak": {
+            "spawn_ms": 137,
+            "supervisor_entry_ms": 419,
+            "init_ms": 125,
+            "supervisor_ms": 526,
+            "popen_ms": 78,
+            "room_entry_ms": 407,
+            "signal_ms": 407,
+            "first_line_ms": 407,
+            "elapsed_ms": 1051
+          },
+          "slowest": {
+            "alias": "B17-080a51c0f5bdacdbeeb9",
+            "scenario": "normal",
+            "fixture": "trusted",
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 137,
+              "supervisor_entry_ms": 419,
+              "supervisor_ms": 526,
+              "init_ms": 109,
+              "permit_ms": 0,
+              "popen_ms": 62,
+              "room_entry_ms": 407,
+              "first_line_ms": 407,
+              "signal_ms": 407,
+              "elapsed_ms": 1051,
+              "outcome": "ready"
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_ready": 0,
+              "bind_start": 0,
+              "bound": 13,
+              "interrupted": 71973
+            },
+            "cleanup_ms": 142,
+            "exit": 0,
+            "room_exit": 0,
+            "stopped": true,
+            "forced": false,
+            "published": true
+          }
+        },
+        {
+          "normal": "B17-a0ea31e67a72b4c91faf",
+          "control": "B17-c45cb6fbd840724bd2f7",
+          "probe": "B17-4ba02568655dd23d5c47",
+          "format": "paired",
+          "recoveryChecked": true,
+          "exitMs": 131,
+          "checks": 16,
+          "peak": {
+            "spawn_ms": 111,
+            "supervisor_entry_ms": 368,
+            "init_ms": 94,
+            "supervisor_ms": 459,
+            "popen_ms": 94,
+            "room_entry_ms": 265,
+            "signal_ms": 265,
+            "first_line_ms": 265,
+            "elapsed_ms": 842
+          },
+          "slowest": {
+            "alias": "B17-03ec1b7464b787e75a41",
+            "scenario": "cert_untrusted",
+            "fixture": "untrusted",
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 111,
+              "supervisor_entry_ms": 368,
+              "supervisor_ms": 459,
+              "init_ms": 94,
+              "permit_ms": 0,
+              "popen_ms": 94,
+              "room_entry_ms": 234,
+              "first_line_ms": 234,
+              "signal_ms": 234,
+              "elapsed_ms": 842,
+              "outcome": "ready"
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_ready": 0,
+              "bind_start": 0,
+              "bound": 13,
+              "interrupted": 2822
+            },
+            "cleanup_ms": 61,
+            "exit": 0,
+            "room_exit": 0,
+            "stopped": true,
+            "forced": false,
+            "published": true
+          }
+        }
+      ]
+    },
+    {
+      "load": "after compilation",
+      "cancellations": [
+        {
+          "alias": "B17-bdde780583f0d997e6fa",
+          "scenario": "normal",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 47,
+            "supervisor_entry_ms": 184,
+            "supervisor_ms": 243,
+            "init_ms": 63,
+            "permit_ms": 15,
+            "popen_ms": 16,
+            "elapsed_ms": 268,
+            "outcome": "cancelled",
+            "room_entry_ms": 63,
+            "signal_ms": 63,
+            "first_line_ms": 63
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 1,
+            "bind_start": 1,
+            "bound": 11,
+            "interrupted": 35
+          },
+          "cleanup_ms": 117,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        },
+        {
+          "alias": "B17-d077931508dbb0a1e851",
+          "scenario": "normal",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 20,
+            "supervisor_entry_ms": 71,
+            "supervisor_ms": 104,
+            "init_ms": 31,
+            "permit_ms": 0,
+            "popen_ms": 32,
+            "elapsed_ms": 127,
+            "outcome": "cancelled",
+            "room_entry_ms": 62,
+            "signal_ms": 62,
+            "first_line_ms": 62
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 0,
+            "bind_start": 1,
+            "bound": 8,
+            "interrupted": 24
+          },
+          "cleanup_ms": 98,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        },
+        {
+          "alias": "B17-1c5ac4c6026cdd5149c8",
+          "scenario": "duplicate_request",
+          "fixture": "trusted",
+          "readiness": {
+            "limit_ms": 8000,
+            "last": "room_spawned",
+            "spawn_ms": 19,
+            "supervisor_entry_ms": 68,
+            "supervisor_ms": 98,
+            "init_ms": 32,
+            "permit_ms": 0,
+            "popen_ms": 15,
+            "elapsed_ms": 118,
+            "outcome": "cancelled",
+            "room_entry_ms": 63,
+            "signal_ms": 63,
+            "first_line_ms": 63
+          },
+          "room_ms": {
+            "entered": 0,
+            "signal_ready": 0,
+            "runtime_ready": 0,
+            "bind_start": 1,
+            "bound": 7,
+            "interrupted": 29
+          },
+          "cleanup_ms": 101,
+          "exit": 0,
+          "room_exit": 0,
+          "stopped": true,
+          "forced": false,
+          "published": false
+        }
+      ],
+      "empty": "B17-5bc0b1622b904a964ff1",
+      "runs": [
+        {
+          "control": "B17-81b749028a8f096a4329",
+          "checks": 16,
+          "peak": {
+            "spawn_ms": 65,
+            "supervisor_entry_ms": 183,
+            "init_ms": 94,
+            "supervisor_ms": 257,
+            "popen_ms": 47,
+            "room_entry_ms": 141,
+            "signal_ms": 141,
+            "first_line_ms": 141,
+            "elapsed_ms": 491
+          },
+          "slowest": {
+            "alias": "B17-73d33dee925fabc2e888",
+            "scenario": "normal",
+            "fixture": "trusted",
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 65,
+              "supervisor_entry_ms": 183,
+              "supervisor_ms": 257,
+              "init_ms": 63,
+              "permit_ms": 0,
+              "popen_ms": 46,
+              "room_entry_ms": 141,
+              "signal_ms": 141,
+              "first_line_ms": 141,
+              "elapsed_ms": 491,
+              "outcome": "ready"
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_ready": 1,
+              "bind_start": 2,
+              "bound": 19,
+              "interrupted": 4370
+            },
+            "cleanup_ms": 126,
+            "exit": 0,
+            "room_exit": 0,
+            "stopped": true,
+            "forced": false,
+            "published": true
+          }
+        },
+        {
+          "normal": "B17-f83ae2b21cc121d682e0",
+          "control": "B17-3a7abcfe7ffd9206a42b",
+          "probe": "B17-6c22299015030195c322",
+          "format": "paired",
+          "recoveryChecked": true,
+          "exitMs": 108,
+          "checks": 16,
+          "peak": {
+            "spawn_ms": 48,
+            "supervisor_entry_ms": 169,
+            "init_ms": 78,
+            "supervisor_ms": 245,
+            "popen_ms": 47,
+            "room_entry_ms": 125,
+            "signal_ms": 125,
+            "first_line_ms": 125,
+            "elapsed_ms": 465
+          },
+          "slowest": {
+            "alias": "B17-55de50b32c2a022e1b8e",
+            "scenario": "normal",
+            "fixture": "trusted",
+            "readiness": {
+              "limit_ms": 8000,
+              "last": "ready",
+              "spawn_ms": 48,
+              "supervisor_entry_ms": 169,
+              "supervisor_ms": 245,
+              "init_ms": 78,
+              "permit_ms": 0,
+              "popen_ms": 47,
+              "room_entry_ms": 125,
+              "first_line_ms": 125,
+              "signal_ms": 125,
+              "elapsed_ms": 465,
+              "outcome": "ready"
+            },
+            "room_ms": {
+              "entered": 0,
+              "signal_ready": 0,
+              "runtime_ready": 0,
+              "bind_start": 0,
+              "bound": 15,
+              "interrupted": 4406
+            },
+            "cleanup_ms": 121,
+            "exit": 0,
+            "room_exit": 0,
+            "stopped": true,
+            "forced": false,
+            "published": true
+          }
+        }
+      ]
+    }
+  ],
+  "injected": [
+    {
+      "alias": "B17-17d2a87a1300cc0c08bf",
+      "scenario": "cert_hostname",
+      "fixture": "hostname",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "spawn",
+        "spawn_ms": 8125,
+        "elapsed_ms": 8127,
+        "outcome": "timeout",
+        "supervisor_entry_ms": 8131,
+        "supervisor_ms": 8131,
+        "init_ms": 32
+      },
+      "cleanup_ms": 24,
+      "exit": 1,
+      "stopped": false,
+      "forced": false,
+      "published": false
+    },
+    {
+      "alias": "B17-abc9e532e4f8da0b50cd",
+      "scenario": "normal",
+      "fixture": "corrupt",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "spawn",
+        "spawn_ms": 27,
+        "elapsed_ms": 8003,
+        "outcome": "timeout",
+        "supervisor_entry_ms": 8219,
+        "supervisor_ms": 8241,
+        "init_ms": 15
+      },
+      "cleanup_ms": 251,
+      "exit": 1,
+      "stopped": false,
+      "forced": false,
+      "published": false
+    },
+    {
+      "alias": "B17-c3072e28580f2b8532c5",
+      "scenario": "cert_untrusted",
+      "fixture": "untrusted",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "room_spawned",
+        "spawn_ms": 27,
+        "supervisor_entry_ms": 111,
+        "supervisor_ms": 161,
+        "init_ms": 63,
+        "permit_ms": 0,
+        "popen_ms": 31,
+        "elapsed_ms": 8304,
+        "outcome": "timeout",
+        "room_entry_ms": 78,
+        "signal_ms": 78,
+        "first_line_ms": 94
+      },
+      "room_ms": {
+        "entered": 0,
+        "signal_ready": 0,
+        "runtime_ready": 0,
+        "bind_start": 2,
+        "bound": 14,
+        "interrupted": 8026
+      },
+      "cleanup_ms": 20,
+      "exit": 0,
+      "room_exit": 0,
+      "stopped": true,
+      "forced": false,
+      "published": false
+    },
+    {
+      "alias": "B17-9946309f23dd61d7cd24",
+      "scenario": "normal",
+      "fixture": "corrupt",
+      "readiness": {
+        "limit_ms": 8000,
+        "last": "spawn",
+        "spawn_ms": 78,
+        "elapsed_ms": 8011,
+        "outcome": "timeout",
+        "supervisor_entry_ms": 8448,
+        "supervisor_ms": 8490,
+        "init_ms": 47
+      },
+      "cleanup_ms": 512,
+      "exit": 1,
+      "stopped": false,
+      "forced": false,
+      "published": false
+    }
+  ]
+}

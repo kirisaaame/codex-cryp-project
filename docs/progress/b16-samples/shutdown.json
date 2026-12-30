@@ -1,0 +1,93 @@
+{
+  "run": "B16-4006e96875c98a86d284",
+  "instance": "I1",
+  "room": "R1",
+  "battle": "B1",
+  "drain_ms": 5,
+  "connections": [
+    {
+      "connection": "C1",
+      "accepted": 5,
+      "stream": 6,
+      "udp": {
+        "order": 55,
+        "rx": 29,
+        "tx": 35,
+        "rx_bytes": 10884,
+        "tx_bytes": 32234
+      },
+      "server_fin": 53,
+      "client_fin": 57,
+      "callback": 60,
+      "disconnected": 54,
+      "closed": 56,
+      "notice": {
+        "type": "RoomClosed",
+        "command": null,
+        "write_seq": 9,
+        "message_seq": 9,
+        "queued": 49,
+        "written": 50,
+        "received": 56,
+        "revision": 7,
+        "battle": "B1",
+        "reason": "server_shutdown"
+      }
+    },
+    {
+      "connection": "C2",
+      "accepted": 14,
+      "stream": 15,
+      "udp": {
+        "order": 59,
+        "rx": 24,
+        "tx": 31,
+        "rx_bytes": 8485,
+        "tx_bytes": 23718
+      },
+      "server_fin": 57,
+      "client_fin": 59,
+      "callback": 61,
+      "disconnected": 58,
+      "closed": 60,
+      "notice": {
+        "type": "RoomClosed",
+        "command": null,
+        "write_seq": 8,
+        "message_seq": 8,
+        "queued": 51,
+        "written": 52,
+        "received": 58,
+        "revision": 7,
+        "battle": "B1",
+        "reason": "server_shutdown"
+      }
+    }
+  ],
+  "final": {
+    "rooms": 0,
+    "bindings": 0,
+    "ai_tasks": 0,
+    "cache_entries": 0,
+    "enqueued": 7,
+    "dequeued": 7,
+    "decided": 5,
+    "cleaned": 0
+  },
+  "restart": {
+    "instance": "I2",
+    "same_port": true,
+    "old_room": "ROOM_NOT_FOUND",
+    "new_room": "R2",
+    "final": {
+      "rooms": 0,
+      "bindings": 0,
+      "ai_tasks": 0,
+      "cache_entries": 0,
+      "enqueued": 2,
+      "dequeued": 2,
+      "decided": 0,
+      "cleaned": 0
+    }
+  }
+}

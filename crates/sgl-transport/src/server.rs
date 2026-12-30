@@ -19,6 +19,20 @@ use wtransport::{
 const MAX_SESSIONS: usize = 16;
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
+// Private S6 test observations only. These offsets never drive a deadline,
+// change the public startup sequence or activate the isolated room path.
+fn startup_point(stage: &str) {
+    if std::env::var("SGL_S6_STARTUP_TRACE").as_deref() == Ok("1")
+        && std::env::var_os("SGL_QUIC_ISOLATION").is_none()
+        && let Ok(origin) = std::env::var("SGL_SPAWN_MS")
+        && let Ok(origin) = origin.parse::<u128>()
+        && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        && let Some(ms) = now.as_millis().checked_sub(origin)
+    {
+        eprintln!("room_clock={stage} {ms}");
+    }
+}
+
 // Keep both endpoints alive until the last writers finish or the common
 // deadline expires. Reap cancelled tasks too, so session guards have run.
 async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
@@ -26,10 +40,12 @@ async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
     let deadline = start + DRAIN_LIMIT;
     let mut result = Ok(());
     let mut cancelled = 0;
+    session::observe(0, "drain_start");
     while !tasks.is_empty() {
         let joined = match timeout_at(deadline, tasks.join_next()).await {
             Ok(joined) => joined,
             Err(_) => {
+                session::observe(0, "drain_limit");
                 tasks.abort_all();
                 break;
             }
@@ -56,7 +72,8 @@ async fn drain(tasks: &mut JoinSet<()>) -> Result<()> {
 
 pub struct Server {
     v4: Endpoint<endpoint_side::Server>,
-    v6: Endpoint<endpoint_side::Server>,
+    v6: Option<Endpoint<endpoint_side::Server>>,
+    lan: Option<(Arc<crate::lan::Gate>, Arc<str>)>,
     port: u16,
     origin: Arc<str>,
     total: Option<Duration>,
@@ -66,6 +83,29 @@ pub struct Server {
 impl Server {
     /// Listen on both loopback addresses. Port zero selects a shared ephemeral port.
     pub fn bind(port: u16, dir: &Path, idle: Duration) -> Result<Self> {
+        Self::bind_observed(port, dir, idle, |_, _| Ok(()))
+    }
+
+    /// Isolated launches can stop between synchronous steps. The only port
+    /// observation is the ephemeral IPv4 socket, before attempting IPv6.
+    /// Returning an error drops any endpoints and skips the ready records.
+    pub fn bind_observed(
+        port: u16,
+        dir: &Path,
+        idle: Duration,
+        checkpoint: impl FnMut(&'static str, Option<u16>) -> Result<()>,
+    ) -> Result<Self> {
+        if let Some(spec) = std::env::var_os("SGL_QUIC_ISOLATION") {
+            ensure!(port == 0, "isolated UDP port must be ephemeral");
+            return crate::isolation::bind(
+                &spec
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("invalid isolation"))?,
+                dir,
+                idle,
+                checkpoint,
+            );
+        }
         Self::bind_with(port, |addr| server_config(addr, dir, idle))
     }
 
@@ -73,15 +113,54 @@ impl Server {
         port: u16,
         config: impl Fn(SocketAddr) -> Result<ServerConfig>,
     ) -> Result<Self> {
-        let bind = |addr| Endpoint::server(config(addr)?).with_context(|| format!("bind {addr}"));
-        let v4 = bind((Ipv4Addr::LOCALHOST, port).into())?;
+        Self::bind_endpoints(port, config, |_, _| Ok(()))
+    }
+
+    pub(super) fn bind_endpoints(
+        port: u16,
+        config: impl Fn(SocketAddr) -> Result<ServerConfig>,
+        mut checkpoint: impl FnMut(&'static str, Option<u16>) -> Result<()>,
+    ) -> Result<Self> {
+        let bind = |addr, config| Endpoint::server(config).with_context(|| format!("bind {addr}"));
+        let addr = (Ipv4Addr::LOCALHOST, port).into();
+        checkpoint("v4_config_start", None)?;
+        let v4_config = config(addr)?;
+        checkpoint("v4_bind_start", None)?;
+        let v4 = bind(addr, v4_config)?;
         let port = v4.local_addr()?.port();
-        let v6 = bind((Ipv6Addr::LOCALHOST, port).into())?;
+        checkpoint("v4_bound", Some(port))?;
+
+        let addr = (Ipv6Addr::LOCALHOST, port).into();
+        checkpoint("v6_config_start", None)?;
+        let v6_config = config(addr)?;
+        checkpoint("v6_bind_start", None)?;
+        let v6 = bind(addr, v6_config)?;
+        checkpoint("v6_bound", None)?;
         Ok(Self {
             v4,
-            v6,
+            v6: Some(v6),
+            lan: None,
             port,
             origin: crate::ORIGIN.into(),
+            total: None,
+            join_limit: Duration::from_secs(10),
+        })
+    }
+
+    pub(crate) fn lan(
+        config: ServerConfig,
+        gate: Arc<crate::lan::Gate>,
+        host: &str,
+        page: u16,
+    ) -> Result<Self> {
+        let v4 = Endpoint::server(config)?;
+        let port = v4.local_addr()?.port();
+        Ok(Self {
+            v4,
+            v6: None,
+            port,
+            lan: Some((gate, format!("{host}:{port}").into())),
+            origin: format!("https://{host}:{page}").into(),
             total: None,
             join_limit: Duration::from_secs(10),
         })
@@ -93,7 +172,10 @@ impl Server {
 
     /// Replace the single default Origin with the launcher's bound HTTPS port.
     pub fn with_page_port(mut self, port: u16) -> Result<Self> {
-        ensure!(port > 0 && port != 443, "expected an explicit HTTPS port");
+        ensure!(
+            self.lan.is_none() && port > 0 && port != 443,
+            "expected an explicit HTTPS port"
+        );
         self.origin = format!("https://localhost:{port}").into();
         Ok(self)
     }
@@ -112,14 +194,47 @@ impl Server {
         handler: impl Handler,
         stop: impl Future<Output = Result<()>>,
     ) -> Result<()> {
+        let lan = self.lan.as_ref().map(|(gate, _)| gate.clone());
+        if lan.is_none() {
+            startup_point("prepare_start");
+        }
         sgl_protocol::prepare();
-        let instance = Uuid::new_v4();
-        println!("event=instance server_instance_id={instance}");
+        let instance = if let Some(gate) = &lan {
+            ensure!(handler.experiment().is_none());
+            gate.instance
+        } else {
+            startup_point("prepared");
+            let instance = Uuid::new_v4();
+            println!("event=instance server_instance_id={instance}");
+            instance
+        };
+        // The room has sealed its joined writers when stop completes. A
+        // rejected join has no room binding, so wake those sessions here.
+        let (drain, stopping) = tokio::sync::watch::channel(false);
+        let stop = async move {
+            let result = stop.await;
+            session::observe(0, "stop_ready");
+            drain.send_replace(true);
+            result
+        };
+        let handler = session::Sessions {
+            handler: Arc::new(handler),
+            stopping,
+            lan,
+        };
         let join_limit = self.join_limit;
         let handler = Arc::new(handler);
-        self.serve_connections(
-            move |connection, number| {
-                session::run(connection, instance, number, handler.clone(), join_limit)
+        self.serve_paths(
+            true,
+            move |connection, number, chat| {
+                session::run(
+                    connection,
+                    instance,
+                    number,
+                    handler.clone(),
+                    join_limit,
+                    chat,
+                )
             },
             stop,
         )
@@ -136,17 +251,37 @@ impl Server {
         F: Fn(Connection, u64) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
+        ensure!(self.lan.is_none());
+        self.serve_paths(false, move |conn, n, _| exchange(conn, n), stop)
+            .await
+    }
+
+    async fn serve_paths<F, Fut>(
+        self,
+        allow_chat: bool,
+        exchange: F,
+        stop: impl Future<Output = Result<()>>,
+    ) -> Result<()>
+    where
+        F: Fn(Connection, u64, bool) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
         let Self {
             v4,
             v6,
             port,
             origin,
             total,
+            lan,
             ..
         } = self;
         let exchange = Arc::new(exchange);
         println!("event=policy tls=1.3 suite=TLS_AES_256_GCM_SHA384 group=X25519 early_data=0");
-        println!("event=ready url=https://localhost:{port}/game");
+        if lan.is_none() {
+            startup_point("ready_before");
+            println!("event=ready url=https://localhost:{port}/game");
+            startup_point("ready_after");
+        }
         let mut tasks = JoinSet::new();
         let mut next = 0_u64;
 
@@ -160,6 +295,7 @@ impl Server {
                     continue;
                 }
                 incoming = async {
+                    let Some(v6) = &v6 else { return v4.accept().await };
                     tokio::select! {
                         incoming = v4.accept() => incoming,
                         incoming = v6.accept() => incoming,
@@ -174,8 +310,17 @@ impl Server {
             let session = next;
             let exchange = exchange.clone();
             let origin = origin.clone();
+            let authority = lan.as_ref().map(|(_, a)| a.clone());
             tasks.spawn(async move {
-                let future = accept(incoming, session, port, &origin, &*exchange);
+                let future = accept(
+                    incoming,
+                    session,
+                    port,
+                    &origin,
+                    allow_chat,
+                    authority.as_deref(),
+                    &*exchange,
+                );
                 let result = match total {
                     Some(limit) => timeout(limit, future).await,
                     None => Ok(future.await),
@@ -191,9 +336,15 @@ impl Server {
         let result = result.and(drain(&mut tasks).await);
         let idle_start = Instant::now();
         v4.close(0u32.into(), b"shutdown");
-        v6.close(0u32.into(), b"shutdown");
+        if let Some(v6) = &v6 {
+            v6.close(0u32.into(), b"shutdown");
+        }
         let idle = timeout(Duration::from_secs(2), async {
-            tokio::join!(v4.wait_idle(), v6.wait_idle());
+            if let Some(v6) = &v6 {
+                tokio::join!(v4.wait_idle(), v6.wait_idle());
+            } else {
+                v4.wait_idle().await;
+            }
         })
         .await;
         println!(
@@ -213,26 +364,37 @@ async fn accept<F, Fut>(
     session: u64,
     port: u16,
     origin: &str,
+    allow_chat: bool,
+    authority: Option<&str>,
     exchange: &F,
 ) -> Result<()>
 where
-    F: Fn(Connection, u64) -> Fut,
+    F: Fn(Connection, u64, bool) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    println!(
-        "session={session} event=incoming port={port} peer={}",
-        incoming.remote_address()
-    );
+    if authority.is_none() {
+        println!(
+            "session={session} event=incoming port={port} peer={}",
+            incoming.remote_address()
+        );
+    }
     // IncomingSession awaits Quinn's completed handshake; never enter 0-RTT.
     let deadline = Instant::now() + LIMIT;
     let request = timeout_at(deadline, incoming).await??;
-    if !allowed_from(
-        origin,
-        port,
-        request.authority(),
-        request.path(),
-        request.origin(),
-    ) {
+    let chat = request.path() == crate::CHAT_PATH;
+    let permitted = match authority {
+        Some(expected) => {
+            chat && request.authority() == expected && request.origin() == Some(origin)
+        }
+        None => allowed_from(
+            origin,
+            port,
+            request.authority(),
+            request.path(),
+            request.origin(),
+        ),
+    };
+    if (chat && !allow_chat) || !permitted {
         let field = if request.origin() != Some(origin) {
             "origin"
         } else if request.path() != crate::PATH {
@@ -249,13 +411,15 @@ where
         connection.handshake_data().alpn() == Some(b"h3"),
         "unexpected ALPN"
     );
-    println!(
-        "session={session} event=accepted alpn=h3 peer={}",
-        connection.remote_address()
-    );
+    if authority.is_none() {
+        println!(
+            "session={session} event=accepted alpn=h3 peer={}",
+            connection.remote_address()
+        );
+    }
 
     // HTTP/3 control streams are not WebTransport application streams.
-    let exchange = exchange(connection.clone(), session);
+    let exchange = exchange(connection.clone(), session, chat);
     let violation = tokio::select! {
         biased;
         Ok(_) = connection.accept_uni() => Some("uni"),
@@ -273,6 +437,9 @@ where
         connection.close(1u32.into(), b"unexpected application traffic");
     } else {
         connection.close(0u32.into(), b"session complete");
+    }
+    if authority.is_some() {
+        return Ok(());
     }
     let stats = connection.quic_connection().stats();
     println!(

@@ -17,9 +17,14 @@ function requireEvent(ok, reason) {
   if (!ok) throw new Error(reason);
 }
 
-function observation(raw) {
+function observation(raw, capture) {
   const row = { event: raw.event };
   requireEvent(events.has(row.event), 'unexpected observation');
+  if (capture && raw.battle != null) {
+    requireEvent(typeof raw.battle === 'string' && /^B[1-9]\d*$/.test(raw.battle), 'invalid battle alias');
+    row.battle = raw.battle;
+  }
+  if (capture && number(raw.commits)) row.commits = raw.commits;
   for (const [field, pattern] of Object.entries(alias)) {
     if (raw[field] === undefined) continue;
     requireEvent(typeof raw[field] === 'string' && pattern.test(raw[field]), 'invalid alias');
@@ -36,7 +41,7 @@ function observation(raw) {
 
 // With one outstanding request at a time, the actor's decision belongs to
 // its current dequeue. Match both identifiers since players may reuse an ID.
-export function collect(stdout) {
+export function collect(stdout, verifyBinding) {
   const rows = [], metrics = {}, ids = new Map(), pending = new Map();
   let handler, active, rebound = false, ready = false;
   function bind(raw, value) {
@@ -46,7 +51,7 @@ export function collect(stdout) {
   function add(row) { rows.push({ ...row, order: rows.length + 1 }); }
   for (const line of stdout.split(/\r?\n/)) {
     if (line.startsWith('b15_trace=')) {
-      const row = observation(JSON.parse(line.slice('b15_trace='.length)));
+      const row = observation(JSON.parse(line.slice('b15_trace='.length)), !!verifyBinding);
       if (row.event === 'HandlerCalled') handler = row;
       add(row);
     } else if (line.startsWith('b15_metrics=')) {
@@ -57,10 +62,14 @@ export function collect(stdout) {
       rebound = true;
     } else if (line.startsWith('event=room_')) {
       const f = Object.fromEntries(line.split(' ').map(x => x.split('=')));
-      if (f.event === 'room_ready') ready = true;
+      // S5 用例在进程内直接 spawn RoomService，没有绑定端点，因此这里只认服务已初始化
+      // （room_init 初始计数、或 CLI 的 room_ready）；端点是否发布由 startup.rs 的进程级用例核对。
+      if (f.event === 'room_init' || f.event === 'room_ready') ready = true;
       if (f.event === 'room_enqueued') {
         requireEvent(handler && !f.result, 'rejected or unmatched enqueue');
         const {connection, command, attempt, room} = handler;
+        verifyBinding?.(f.connection_id, connection);
+        verifyBinding?.(f.command_id, command);
         bind(f.connection_id, connection);
         bind(f.command_id, command);
         const ref = {connection, command, attempt, room};
@@ -76,6 +85,7 @@ export function collect(stdout) {
         add({...active, event:'Dequeued'});
       } else if (f.event === 'room_decided') {
         requireEvent(active && ids.get(f.command_id) === active.command && f.player_id, 'unmatched decision');
+        verifyBinding?.(f.room_id, active.room);
         bind(f.room_id, active.room);
         bind(f.player_id, active.connection);
         const status = f.status?.toLowerCase();

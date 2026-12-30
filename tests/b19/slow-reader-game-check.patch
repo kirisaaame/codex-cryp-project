@@ -1,0 +1,152 @@
+diff --git a/tests/b19/chat-e2e.rs b/tests/b19/chat-e2e.rs
+index 1d61ab6..0c1e6a4 100644
+--- a/tests/b19/chat-e2e.rs
++++ b/tests/b19/chat-e2e.rs
+@@ -78,8 +78,10 @@ fn endpoint(dir: &Path) -> Result<Client> {
+     let mut tls = wtransport::tls::client::build_default_tls_config(Arc::new(roots), None);
+     tls.enable_early_data = false;
++    let mut transport = wtransport::quinn::TransportConfig::default();
++    transport.stream_receive_window(4096u32.into());
+     Ok(Endpoint::client(
+         ClientConfig::builder()
+             .with_bind_default()
+-            .with_custom_tls(tls)
++            .with_custom_tls_and_transport(tls, transport)
+             .build(),
+     )?)
+@@ -220,4 +222,5 @@ struct Chat {
+     tx: SendStream,
+     frames: Arc<Mutex<Vec<Value>>>,
++    resume: Arc<tokio::sync::Notify>,
+ }
+
+@@ -227,4 +230,6 @@ impl Chat {
+         let frames: Arc<Mutex<Vec<Value>>> = Arc::default();
+         let sink = frames.clone();
++        let resume = Arc::new(tokio::sync::Notify::new());
++        let gate = resume.clone();
+         tokio::spawn(async move {
+             while let Ok(Some(text)) = frame::read(&mut rx).await {
+@@ -232,8 +237,15 @@ impl Chat {
+                     break;
+                 };
++                let pause = value["kind"] == "record"
++                    && value["generation"] == 2
++                    && value["direction"] == "i2r"
++                    && value["seq"] == 1;
+                 sink.lock().unwrap().push(value);
++                if pause {
++                    gate.notified().await;
++                }
+             }
+         });
+-        Ok(Self { tx, frames })
++        Ok(Self { tx, frames, resume })
+     }
+
+@@ -775,4 +787,7 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()>
+             let result = resp.call("PlayCard", payload).await?;
+             assert_applied(&result, revision + 1)?;
++            // Drain the other player's StateUpdate before entering a long chat-only phase.
++            let synced = init.call("SyncState", json!({})).await?;
++            ensure!(synced["reason"] == "sync" && init.revision() == revision + 1);
+             let after = service.metrics().decided;
+             ensure!(
+@@ -977,4 +992,7 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()>
+         let result = resp.call("PlayCard", payload).await?;
+         assert_applied(&result, revision + 1)?;
++        // Drain the other player's StateUpdate before entering a long chat-only phase.
++        let synced = init.call("SyncState", json!({})).await?;
++        ensure!(synced["reason"] == "sync" && init.revision() == revision + 1);
+         let decided = service.metrics().decided;
+         ensure!(
+@@ -994,18 +1012,75 @@ async fn run(endpoint: &Client, port: u16, service: &RoomService) -> Result<()>
+     .await?;
+
+-    // Not reproducible here: the receiver's 16 send slots are released as soon
+-    // as the frame enters the QUIC send buffer, so a LIMIT reject needs the
+-    // receiver's stream window to be exhausted first. No honest way to force
+-    // it on loopback within the run budget, so it stays uncovered.
+-    emit(
+-        "backpressure_limit_reject",
+-        false,
+-        true,
+-        &[
+-            "未制造背压，未覆盖：16 个槽位在帧进入 QUIC 发送缓冲后立刻释放，".to_string(),
+-            "需先耗尽接收方流控窗口才会出现 LIMIT；本机未稳定复现，标记 skipped".to_string(),
+-        ],
+-    );
+-
++    phase("backpressure_limit_reject", async {
++        // Let any unread game push exceed the transport deadline before loading chat.
++        sleep(Duration::from_millis(5600)).await;
++        for game in [&mut init, &mut resp] {
++            let synced = game.call("SyncState", json!({})).await?;
++            ensure!(synced["reason"] == "sync" && game.revision() == play_revision + 1);
++        }
++        let decided = service.metrics().decided;
++        ensure!(decided == decided_after_play + 1);
++        // Generation 2 seq 1 was read. Fill the remaining stream credit with
++        // seq 2, then hold the receiver until the 17th pending user record.
++        let relay = |f: &Value, seq: u32, status: &str| {
++            f["kind"] == "relay"
++                && f["generation"] == 2
++                && f["direction"] == "i2r"
++                && f["seq"] == seq
++                && f["status"] == status
++        };
++        let limit =
++            |f: &Value| f["kind"] == "close" && f["generation"] == 2 && f["reason"] == "LIMIT";
++        for seq in 2..=19 {
++            let mut value = record(2, "i2r", seq);
++            value["data"] = json!("A".repeat(3000));
++            init.chat_mut().write(&value).await?;
++            if seq == 2 {
++                until("prime", init.chat(), 1, |f| relay(f, 2, "written")).await?;
++            }
++            if seq <= 18 {
++                until("queued", init.chat(), 1, |f| relay(f, seq, "queued")).await?;
++                if seq == 10 {
++                    ensure!(init.chat().count(|f| relay(f, 3, "written")) == 0);
++                    ensure!(service.metrics().decided == decided);
++                    let payload = play(&init)?;
++                    let result = init.call("PlayCard", payload).await?;
++                    assert_applied(&result, play_revision + 2)?;
++                    let synced = resp.call("SyncState", json!({})).await?;
++                    ensure!(synced["reason"] == "sync" && resp.revision() == play_revision + 2);
++                    ensure!(service.metrics().decided == decided + 1);
++                    ensure!(service.metrics().chat_active == 1);
++                }
++                sleep(Duration::from_millis(205)).await;
++            }
++        }
++        until("LIMIT", init.chat(), 1, limit).await?;
++        for seq in 3..=18 {
++            ensure!(init.chat().count(|f| relay(f, seq, "queued")) == 1);
++            ensure!(init.chat().count(|f| relay(f, seq, "written")) == 0);
++        }
++        ensure!(
++            init.chat()
++                .count(|f| relay(f, 19, "queued") || relay(f, 19, "written"))
++                == 0
++        );
++        ensure!(init.chat().count(limit) == 1 && service.metrics().chat_active == 0);
++        resp.chat().resume.notify_one();
++        until("peer LIMIT", resp.chat(), 1, limit).await?;
++        ensure!(resp.chat().count(limit) == 1);
++        ensure!(
++            resp.chat()
++                .count(|f| f["kind"] == "record" && f["seq"] == 19)
++                == 0
++        );
++        let synced = resp.call("SyncState", json!({})).await?;
++        ensure!(synced["reason"] == "sync" && resp.revision() == play_revision + 2);
++        ensure!(service.metrics().decided == decided + 1);
++        Ok((
++            (),
++            vec!["16 pending, 17th rejected, LIMIT on both, play applied during stall, game synced".into()],
++        ))
++    })
++    .await?;
+     Ok(())
+ }

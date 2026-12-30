@@ -2,6 +2,7 @@ node_modules/
 .npm-cache/
 .browser-cache/
 local-data/
+sgl-lan*.json
 artifacts/
 /output/
 /target/
@@ -16,4 +17,3 @@ playwright-report/
 *.p12
 *.pfx
 *.log
-/target/

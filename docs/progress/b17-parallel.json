@@ -1,0 +1,402 @@
+{
+  "candidate": {
+    "commit": "c7ed832301b2d6cb3e94b8047d09295e7830de3a",
+    "dirty": false
+  },
+  "firefox": "142.0.1",
+  "suite": "B17-fc9cb5c8b8e453c64ee5",
+  "ordinary": {
+    "alias": "B17-91fb5239ed59a2a2df84",
+    "play": {
+      "attempt": "A1",
+      "revision": 6,
+      "command": "C1-Q5",
+      "room": {
+        "enqueued": 56,
+        "dequeued": 57,
+        "decided": 58
+      },
+      "status": "applied",
+      "commits": 1,
+      "peer_message_seq": 6,
+      "animation": 24,
+      "replacements": 1,
+      "public_match": true,
+      "private_separate": true
+    },
+    "receipts": [
+      {
+        "alias": "C1",
+        "udp": {
+          "order": 54,
+          "rx": 30,
+          "tx": 33,
+          "rx_bytes": 4202,
+          "tx_bytes": 25387
+        },
+        "receipt": {
+          "type": "CommandResult",
+          "message_seq": 7,
+          "write_seq": 7,
+          "queued": 40,
+          "written": 41,
+          "decoded": 21,
+          "delivered": 23,
+          "revision": 6,
+          "command": "C1-Q5",
+          "action": "PlayCard",
+          "send_seq": 5,
+          "sent": 19,
+          "decode": 39
+        }
+      },
+      {
+        "alias": "C2",
+        "udp": {
+          "order": 51,
+          "rx": 28,
+          "tx": 29,
+          "rx_bytes": 3482,
+          "tx_bytes": 20141
+        },
+        "receipt": {
+          "type": "StateUpdate",
+          "message_seq": 6,
+          "write_seq": 6,
+          "queued": 42,
+          "written": 43,
+          "decoded": 16,
+          "delivered": 17,
+          "revision": 6
+        }
+      }
+    ],
+    "notices": [
+      {
+        "alias": "C1",
+        "reason": "server_shutdown",
+        "revision": 6,
+        "queued": 46,
+        "written": 47,
+        "server_fin": 49,
+        "decoded": 25,
+        "delivered": 26,
+        "client_fin": 27,
+        "callback": 29,
+        "personal_view_match": true
+      },
+      {
+        "alias": "C2",
+        "reason": "server_shutdown",
+        "revision": 6,
+        "queued": 44,
+        "written": 45,
+        "server_fin": 48,
+        "decoded": 18,
+        "delivered": 19,
+        "client_fin": 20,
+        "callback": 22,
+        "personal_view_match": true
+      }
+    ],
+    "stop_ms": 114,
+    "fingerprint": "1cb7d8a731a3c6b4dc601dc5f398e7c20fedbb99fcbde20c240c9c5ecc5a2228",
+    "trustRoot": "1ab341d1bfb1e26516e0dc67b4a1b4f16ca3619efaf6e032d0a7e6e1f46f3ae2"
+  },
+  "trusted": {
+    "alias": "B17-113001023f21c4a89d41",
+    "play": {
+      "attempt": "A1",
+      "revision": 6,
+      "command": "C1-Q5",
+      "room": {
+        "enqueued": 60,
+        "dequeued": 61,
+        "decided": 62
+      },
+      "status": "applied",
+      "commits": 1,
+      "peer_message_seq": 6,
+      "animation": 24,
+      "replacements": 1,
+      "public_match": true,
+      "private_separate": true
+    },
+    "receipts": [
+      {
+        "alias": "C1",
+        "udp": {
+          "order": 55,
+          "rx": 22,
+          "tx": 26,
+          "rx_bytes": 3966,
+          "tx_bytes": 25177
+        },
+        "receipt": {
+          "type": "CommandResult",
+          "message_seq": 7,
+          "write_seq": 7,
+          "queued": 43,
+          "written": 44,
+          "decoded": 21,
+          "delivered": 23,
+          "revision": 6,
+          "command": "C1-Q5",
+          "action": "PlayCard",
+          "send_seq": 5,
+          "sent": 19,
+          "decode": 40
+        }
+      },
+      {
+        "alias": "C2",
+        "udp": {
+          "order": 52,
+          "rx": 21,
+          "tx": 24,
+          "rx_bytes": 3272,
+          "tx_bytes": 19984
+        },
+        "receipt": {
+          "type": "StateUpdate",
+          "message_seq": 6,
+          "write_seq": 6,
+          "queued": 41,
+          "written": 42,
+          "decoded": 16,
+          "delivered": 17,
+          "revision": 6
+        }
+      }
+    ],
+    "notices": [
+      {
+        "alias": "C1",
+        "reason": "server_shutdown",
+        "revision": 6,
+        "queued": 47,
+        "written": 48,
+        "server_fin": 50,
+        "decoded": 25,
+        "delivered": 26,
+        "client_fin": 27,
+        "callback": 29,
+        "personal_view_match": true
+      },
+      {
+        "alias": "C2",
+        "reason": "server_shutdown",
+        "revision": 6,
+        "queued": 45,
+        "written": 46,
+        "server_fin": 49,
+        "decoded": 18,
+        "delivered": 19,
+        "client_fin": 20,
+        "callback": 22,
+        "personal_view_match": true
+      }
+    ],
+    "fingerprint": "178b6df47472bd0470ea2c52a4d32e3747d6fd022313e564896249275e690b02"
+  },
+  "trustRoot": "b31d75284ed29e075aa69980e97dd8591a2b1a8c78060efb97480035e3e59a03",
+  "certificates": [
+    {
+      "label": "cert_untrusted",
+      "alias": "B17-5317b00653217d6c7732",
+      "stage": "handshake_failure",
+      "browser": "WebTransportError",
+      "browserCause": "undetermined",
+      "ready": true,
+      "selectedLeaf": "9821c26eed8a0c6f6ebd14b4010b046628cadd58501b6de4686482d4862454fd",
+      "incoming": 1,
+      "accepted": 0,
+      "openssl": 20,
+      "hello": 0,
+      "join": 0,
+      "newRooms": 0,
+      "elapsed_ms": 229
+    },
+    {
+      "label": "cert_hostname",
+      "alias": "B17-cbbc29674514ded353f7",
+      "stage": "handshake_failure",
+      "browser": "WebTransportError",
+      "browserCause": "undetermined",
+      "ready": true,
+      "selectedLeaf": "d4eed0c0d83c7cf25d72d46cb89b8573c0ce6706590a9c0ea91aff046d404f77",
+      "incoming": 1,
+      "accepted": 0,
+      "openssl": 62,
+      "hello": 0,
+      "join": 0,
+      "newRooms": 0,
+      "elapsed_ms": 204
+    },
+    {
+      "label": "expired",
+      "alias": "B17-f38ac10713cca3f6c410",
+      "stage": "handshake_failure",
+      "browser": "WebTransportError",
+      "browserCause": "undetermined",
+      "ready": true,
+      "selectedLeaf": "4899e639e1e0a458e14601d0e93e70466dd123901d1d76a8a1ce1921340ce764",
+      "incoming": 1,
+      "accepted": 0,
+      "openssl": 10,
+      "hello": 0,
+      "join": 0,
+      "newRooms": 0,
+      "elapsed_ms": 270
+    },
+    {
+      "label": "future",
+      "alias": "B17-846ec46d545382a2dfb0",
+      "stage": "handshake_failure",
+      "browser": "WebTransportError",
+      "browserCause": "undetermined",
+      "ready": true,
+      "selectedLeaf": "e6861060be4494059b90741ce81dd6e9bb26ff87c82a8ea791df90fd46873b3d",
+      "incoming": 1,
+      "accepted": 0,
+      "openssl": 9,
+      "hello": 0,
+      "join": 0,
+      "newRooms": 0,
+      "elapsed_ms": 234
+    },
+    {
+      "label": "unreachable",
+      "alias": "B17-39639dd4bc1c4ae48b8e",
+      "stage": "unreachable",
+      "outcome": "timeout",
+      "elapsed_ms": 5011
+    }
+  ],
+  "duplicate": {
+    "alias": "B17-1866cfb556299ee6fa64",
+    "samples": [
+      [
+        5,
+        3,
+        60,
+        5
+      ],
+      [
+        6,
+        2,
+        54,
+        4
+      ],
+      [
+        6,
+        2,
+        54,
+        4
+      ]
+    ],
+    "repeats": 21,
+    "currentRevision": 9,
+    "connection": "C3",
+    "firstTwo": [
+      {
+        "command": "Q3",
+        "attempt": 3,
+        "decode": 51,
+        "queued": 54,
+        "written": 55,
+        "seq": 4,
+        "result": "passed",
+        "node": "state_commit"
+      },
+      {
+        "command": "Q3",
+        "attempt": 4,
+        "decode": 56,
+        "queued": 57,
+        "written": 58,
+        "seq": 5,
+        "result": "passed",
+        "node": "dedup"
+      }
+    ]
+  },
+  "forged": {
+    "alias": "B17-4d0c97747eaf0dd4e26d",
+    "fields": [
+      "damage",
+      "energy",
+      "hp"
+    ],
+    "connection": "C1",
+    "attempts": [
+      {
+        "command": "Q3",
+        "attempt": 3,
+        "decode": 25,
+        "queued": 26,
+        "written": 27,
+        "seq": 4,
+        "result": "UNKNOWN_FIELD",
+        "node": "decode"
+      },
+      {
+        "command": "Q4",
+        "attempt": 4,
+        "decode": 28,
+        "queued": 29,
+        "written": 30,
+        "seq": 5,
+        "result": "passed"
+      },
+      {
+        "command": "Q5",
+        "attempt": 5,
+        "decode": 31,
+        "queued": 32,
+        "written": 33,
+        "seq": 6,
+        "result": "UNKNOWN_FIELD",
+        "node": "decode"
+      },
+      {
+        "command": "Q6",
+        "attempt": 6,
+        "decode": 34,
+        "queued": 35,
+        "written": 36,
+        "seq": 7,
+        "result": "passed"
+      },
+      {
+        "command": "Q7",
+        "attempt": 7,
+        "decode": 37,
+        "queued": 38,
+        "written": 39,
+        "seq": 8,
+        "result": "UNKNOWN_FIELD",
+        "node": "decode"
+      },
+      {
+        "command": "Q8",
+        "attempt": 8,
+        "decode": 40,
+        "queued": 41,
+        "written": 42,
+        "seq": 9,
+        "result": "passed"
+      },
+      {
+        "command": "Q9",
+        "attempt": 9,
+        "decode": 43,
+        "queued": 46,
+        "written": 47,
+        "seq": 10,
+        "result": "passed",
+        "node": "state_commit"
+      }
+    ]
+  }
+}

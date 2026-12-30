@@ -1,9 +1,10 @@
 import { CARDS } from '/shared/cards.mjs';
 import { $, esc, icon, hydrateIcons } from '/ui.mjs';
+import { experiment, experimentBadgeText, experimentImpact, shortId } from './experiment.mjs';
 
 export const state = {
-  connected: false, busy: false, uncertain: null, snapshot: null, selected: null, target: null,
-  scenario: 'normal', sceneChoice: 'normal', lastPlay: null,
+  lan: false, connected: false, busy: false, uncertain: null, snapshot: null, selected: null, target: null,
+  scenario: experiment?.scene ?? 'normal', sceneChoice: 'normal', lastPlay: null,
   sceneResult: null, certificateCase: 'untrusted', botPlayerId: null,
 };
 
@@ -38,7 +39,8 @@ function updateBar(prefix, p, maximum = 40) {
 export function renderGame() {
   const s = state.snapshot, self = me(), other = peer();
   const names = { Waiting: '等待准备', PlayerPhase: '玩家行动', Victory: '战斗胜利', Defeat: '战斗失败', Aborted: '战斗中止', Closed: '房间关闭' };
-  $('#phase-pill').textContent = !state.connected && s ? '连接已断开' : names[s?.phase] ?? (state.scenario === 'cert' ? '独立证书实验' : '等待开始');
+  const pill = !state.connected && s ? '连接已断开' : names[s?.phase] ?? (experiment?.fixed ? '等待加入实验' : state.scenario === 'cert' ? '独立证书实验' : '等待开始');
+  $('#phase-pill').textContent = pill;
   $('#round-label').textContent = s?.round ? `第 ${s.round} 回合 · 战斗 1 / 1` : '战斗 1 / 1';
   $('#room-code-label').textContent = s ? `ROOM ${s.room_id.slice(0, 8).toUpperCase()}` : '未加入房间'; $('#copy-room').disabled = !s;
   $('#self-name').innerHTML = `${esc(self?.display_name ?? '你')} <small>PLAYER ${String(self?.seat ?? 1).padStart(2, '0')} · 你</small>`;
@@ -69,9 +71,10 @@ function renderHand() {
 export function renderControls() {
   const s = state.snapshot, self = me(), waiting = s?.phase === 'Waiting', host = s?.host_player_id === s?.viewer_player_id;
   if (waiting && state.connected) {
-    $('#turn-actions').innerHTML = `<button class="button quiet" id="invite-peer">邀请队友${icon('link')}</button><button class="button quiet" id="ready-player" ${state.busy ? 'disabled' : ''}>${self.ready ? '取消准备' : '准备'}</button>${host ? `<button class="button primary" id="start-battle" ${state.busy || s.players.length !== 2 || !s.players.every(p => p.ready) ? 'disabled' : ''}>开始战斗${icon('arrow')}</button>` : ''}`;
+    $('#turn-actions').innerHTML = `<button class="button quiet" id="invite-peer">${state.lan ? '分享邀请' : '邀请队友'}${icon('link')}</button><button class="button quiet" id="ready-player" ${state.busy ? 'disabled' : ''}>${self.ready ? '取消准备' : '准备'}</button>${host ? `<button class="button primary" id="start-battle" ${state.busy || s.players.length !== 2 || !s.players.every(p => p.ready) ? 'disabled' : ''}>开始战斗${icon('arrow')}</button>` : ''}`;
   } else {
-    $('#turn-actions').innerHTML = `${!s || !state.connected ? '<button class="button quiet" id="quick-start">' + icon('play') + '快速体验</button>' : ''}<button class="button primary" id="end-turn" ${!state.connected || s?.phase !== 'PlayerPhase' || self?.ended_turn || !self?.hp || state.busy ? 'disabled' : ''}>${self?.ended_turn ? '等待队友' : '结束回合'}${icon('arrow')}</button>`;
+    const startLabel = experiment?.fixed ? '加入实验房间' : '快速体验';
+    $('#turn-actions').innerHTML = `${!s || !state.connected ? '<button class="button quiet" id="quick-start">' + icon('play') + startLabel + '</button>' : ''}<button class="button primary" id="end-turn" ${!state.connected || s?.phase !== 'PlayerPhase' || self?.ended_turn || !self?.hp || state.busy ? 'disabled' : ''}>${self?.ended_turn ? '等待队友' : '结束回合'}${icon('arrow')}</button>`;
   }
   $('#retry-command').hidden = !state.uncertain;
   $('#selection-bar').hidden = !state.selected;
@@ -99,16 +102,35 @@ function renderLog() {
   $('#battle-log-list').innerHTML = [...s.public_log].reverse().slice(0, 4).map(e => `<div class="log-row"><time>R${e.revision}</time><span>${describe(e)}</span></div>`).join('');
 }
 export function renderExperiment() {
-  const strip = $('#experiment-strip'); strip.hidden = state.scenario === 'normal'; if (strip.hidden) return;
+  const badge = $('#experiment-badge');
+  badge.hidden = !experiment;
+  if (experiment) {
+    badge.textContent = experimentBadgeText();
+    badge.dataset.state = experiment.invalid ? 'invalid' : 'active';
+  }
+  const strip = $('#experiment-strip');
+  if (experiment?.invalid) {
+    strip.hidden = false;
+    strip.innerHTML = `<div><strong>独立实验配置无效</strong><p>${esc(experimentImpact())}</p></div>`;
+    return;
+  }
+  if (experiment && experiment.scene === 'cert') {
+    strip.hidden = false;
+    strip.innerHTML = `<div><strong>独立证书实验 · ${esc(experiment.label)}</strong><p>${esc(experimentImpact())} 连接结果与失败类别以右侧「本次连接」为准。</p></div><span class="status-pill">仅看连接结果</span>`;
+    return;
+  }
+  strip.hidden = state.scenario === 'normal'; if (strip.hidden) return;
   // Do not recreate a focused select on each incoming game message.
   const active = document.activeElement?.id, current = $('#forged-field')?.value ?? 'damage';
   if (state.scenario === 'cert') {
     strip.innerHTML = `<div><strong>TLS 证书验证</strong><p>${state.sceneResult ? `${state.sceneResult.blocked ? '已拒绝' : state.sceneResult.verified ? '已验证' : '未判定'} · ${esc(state.sceneResult.code)} · ${state.sceneResult.duration_ms} ms` : '选择证书错误类型，观察握手结果。'}</p></div><div class="experiment-controls"><select id="certificate-case" aria-label="证书错误类型"><option value="untrusted">不受信任证书</option><option value="hostname">主机名不符</option></select><button class="button quiet" id="run-certificate" ${state.busy ? 'disabled' : ''}>运行探针</button></div>`;
     $('#certificate-case').value = state.certificateCase;
   } else if (state.scenario === 'duplicate_request') {
-    strip.innerHTML = `<div><strong>业务幂等实验</strong><p>${state.lastPlay ? `原样重发出牌 ${state.lastPlay.command_id.slice(0, 8)}，观察能量、生命与 REV。` : '先正常打出一张牌，再重发同一请求。'}</p></div><button class="button quiet" id="run-duplicate" ${!state.lastPlay || state.busy || !state.connected ? 'disabled' : ''}>重发上次请求${icon('repeat')}</button>`;
+    const fixed = experiment?.fixed ? `固定房间 ${shortId(experiment.roomId)}；` : '';
+    strip.innerHTML = `<div><strong>业务幂等实验</strong><p>${state.lastPlay ? `${fixed}原样重发出牌 ${state.lastPlay.command_id.slice(0, 8)}，观察能量、生命与 REV。` : `${fixed}先正常打出一张牌，再重发同一请求。`}</p></div><button class="button quiet" id="run-duplicate" ${!state.lastPlay || state.busy || !state.connected ? 'disabled' : ''}>重发上次请求${icon('repeat')}</button>`;
   } else {
-    strip.innerHTML = `<div><strong>客户端伪造数值</strong><p>选一个字段，注入 9999，观察消息解析结果。</p></div><div class="experiment-controls"><select id="forged-field" aria-label="伪造字段"><option value="damage">damage</option><option value="energy">energy</option><option value="hp">hp</option></select><button class="button quiet" id="run-forged" ${!state.snapshot?.self_hand.length || state.busy || !state.connected ? 'disabled' : ''}>注入请求${icon('terminal')}</button></div>`;
+    const fixed = experiment?.fixed ? `固定房间 ${shortId(experiment.roomId)}；` : '';
+    strip.innerHTML = `<div><strong>客户端伪造数值</strong><p>${fixed}选一个字段，注入 9999，观察消息解析结果。</p></div><div class="experiment-controls"><select id="forged-field" aria-label="伪造字段"><option value="damage">damage</option><option value="energy">energy</option><option value="hp">hp</option></select><button class="button quiet" id="run-forged" ${!state.snapshot?.self_hand.length || state.busy || !state.connected ? 'disabled' : ''}>注入请求${icon('terminal')}</button></div>`;
     $('#forged-field').value = current;
   }
   if (active && $(`#${active}`)) $(`#${active}`).focus();

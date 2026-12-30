@@ -7,7 +7,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const MAX: usize = 65_536;
+pub const MAX: usize = sgl_protocol::MAX_MESSAGE_BYTES;
 pub const LIMIT: Duration = Duration::from_secs(5);
 pub const INPUT: usize = 64;
 pub const OUTPUT: usize = 128;

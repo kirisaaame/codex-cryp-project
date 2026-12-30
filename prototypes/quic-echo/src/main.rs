@@ -164,8 +164,12 @@ async fn main() -> Result<()> {
             experiment = Some((i.scenario, i.run));
         }
         println!(
-            "event=isolation run_id={} scenario={} fixture={} page_port={}",
-            i.run, i.scenario, i.fixture, i.page
+            "event=isolation run_id={} scenario={} fixture={} page_port={} udp_port={}",
+            i.run,
+            i.scenario,
+            i.fixture,
+            i.page,
+            server.port()
         );
     }
     if frames {
