@@ -109,15 +109,37 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
   let sessionEpoch = 0;
   let draftRevision = 0;
   let traceRefs = null;
+  let clearedSession = false;
 
   if (traceMount) {
     traceMount.classList.add('chat-trace');
     traceMount.innerHTML = `
-      <div class="chat-trace-head"><span class="eyebrow">TACTICS CHANNEL</span><span>战术通讯</span></div>
+      <div class="chat-trace-head">
+        <div class="chat-trace-title"><span class="eyebrow">TACTICS CHANNEL</span><h3>消息经过哪些节点？</h3></div>
+        <div class="chat-legend" aria-label="节点状态图例"><span><i class="legend-dot done"></i>完成</span><span><i class="legend-dot now"></i>当前讲解</span><span><i class="legend-dot idle"></i>未观测</span></div>
+      </div>
       <div class="chat-trace-nodes" id="chat-trace-nodes"></div>
-      <section class="chat-trace-explanation" aria-label="战术通讯节点说明" aria-live="polite">
-        <div class="eyebrow" id="chat-trace-label">战术通讯</div>
-        <p id="chat-trace-text"></p>
+      <article class="focal-card" id="chat-focal-card" aria-live="polite">
+        <header class="focal-head">
+          <span class="focal-num" id="chat-focal-step">05</span>
+          <div class="focal-title"><h3 id="chat-focal-title">混合加密原理</h3><span>节点简读</span></div>
+          <span class="teaching-badge">教学示意</span>
+          <button type="button" class="guide-open-btn" id="open-aes-guide">${icon('layers')}展开 AES-GCM 四步图解</button>
+        </header>
+        <div class="focal-flow" id="chat-focal-flow"></div>
+        <div class="focal-principles" id="chat-focal-principles"></div>
+        <div class="focal-evidence">
+          <section class="chat-trace-explanation" aria-label="战术通讯节点说明">
+            <div class="eyebrow" id="chat-trace-label">战术通讯</div>
+            <p id="chat-trace-text"></p>
+          </section>
+        </div>
+      </article>
+      <section class="server-view" aria-label="服务器能看到什么">
+        <header class="server-view-head"><div><span class="eyebrow">VISIBLE TO RELAY</span><h3>服务器能看到什么？</h3></div><span>聊天帧结构示意 · 不按实际长度绘制</span></header>
+        <div class="server-visible-row"><span>长度头</span><span>版本、类型、会话代次、方向、序号</span><strong>${icon('lock')}加密记录（密文与认证标签）</strong></div>
+        <p>服务器能解开 QUIC 外层，按房间成员关系转发。<b>聊天密钥只在两端</b>，服务器看不到内容。</p>
+        <div class="server-note">${icon('info')}<span><b>本机已写出</b> 只能确认发送端的操作。服务器是否转发、队友是否收到，仍需各自的记录。</span></div>
       </section>`;
     const nodes = traceMount.querySelector('#chat-trace-nodes');
     nodes.innerHTML = CHAT_NODES.map(node => `
@@ -263,21 +285,34 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     renderMessages();
     updateCounter();
     renderError();
+    mount.dispatchEvent(new CustomEvent('sgl-chat-state', { bubbles: true, detail: { state } }));
   }
 
   function renderTrace() {
     if (!traceRefs) return;
     const shown = events.slice(0, Math.max(0, Math.min(visibleEvents, events.length)));
+    const handshakeReady = shown.some(event => event.node === 'derive' && event.result === 'ready');
+    const showClearedPath = clearedSession && !shown.some(event => ['select', 'handshake', 'derive', 'verify'].includes(event.node));
     for (const node of CHAT_NODES) {
       const button = traceRefs.buttons.get(node.id);
       const nodeEvents = shown.filter(event => event.node === node.id);
       const last = nodeEvents.at(-1);
       let tone = 'idle';
       let label = node.id === 'relay' ? '未观测' : '未发生';
+      if (showClearedPath) {
+        if (['select', 'handshake', 'derive', 'verify'].includes(node.id)) label = '记录已清除';
+        else if (node.id === 'relay') label = '未观测';
+      }
       if (last) {
-        const failed = last.result === 'failed' || node.id === 'block';
-        tone = failed ? 'rejected' : last.result === 'pending' ? 'waiting' : 'passed';
-        label = node.id === 'block' ? (BLOCK_LABEL[last.result] ?? '异常') : (RESULT_LABEL[node.id]?.[last.result] ?? last.result);
+        let result = last.result;
+        // A handshake event is historical. Once key derivation is ready, the
+        // negotiation has completed; keep showing it as "协商中" only before then.
+        if (node.id === 'handshake' && result === 'started' && handshakeReady) result = 'negotiated';
+        const failed = result === 'failed' || node.id === 'block';
+        tone = failed ? 'rejected' : result === 'pending' || (node.id === 'handshake' && result === 'started' && !handshakeReady) ? 'waiting' : 'passed';
+        label = node.id === 'block' ? (BLOCK_LABEL[result] ?? '异常')
+          : result === 'negotiated' ? '已协商'
+            : (RESULT_LABEL[node.id]?.[result] ?? result);
       }
       button.dataset.state = tone;
       button.classList.toggle('passed', tone === 'passed');
@@ -291,15 +326,16 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     if (!selected) {
       traceRefs.label.textContent = '战术通讯';
       traceRefs.text.textContent = '只显示客户端、中继与接收方实际上报的事件；没有证据的节点保持未观测或未发生，不推断已读。';
-      return;
+    } else {
+      traceRefs.label.textContent = `${selected.title} · ${selected.source}`;
+      const nodeEvents = shown.filter(event => event.node === selected.id);
+      const last = nodeEvents.at(-1);
+      const detail = last
+        ? `最近事件：${last.source} · ${last.node === 'block' ? (BLOCK_LABEL[last.result] ?? '异常') : (last.node === 'handshake' && last.result === 'started' && handshakeReady ? '已协商' : (RESULT_LABEL[selected.id]?.[last.result] ?? last.result))}${last.direction ? ` · ${last.direction === 'i2r' ? '发起方→应答方' : '应答方→发起方'} · #${last.seq}` : ''}。`
+        : selected.id === 'relay' ? '尚无服务端转发证据，界面保持未观测，不推断对端已读。' : '尚无运行时事件；界面不推断未执行节点。';
+      traceRefs.text.textContent = `${selected.description} ${detail}`;
     }
-    traceRefs.label.textContent = `${selected.title} · ${selected.source}`;
-    const nodeEvents = shown.filter(event => event.node === selected.id);
-    const last = nodeEvents.at(-1);
-    const detail = last
-      ? `最近事件：${last.source} · ${last.node === 'block' ? (BLOCK_LABEL[last.result] ?? '异常') : (RESULT_LABEL[selected.id]?.[last.result] ?? last.result)}${last.direction ? ` · ${last.direction === 'i2r' ? '发起方→应答方' : '应答方→发起方'} · #${last.seq}` : ''}。`
-      : selected.id === 'relay' ? '尚无服务端转发证据，界面保持未观测，不推断对端已读。' : '尚无运行时事件；界面不推断未执行节点。';
-    traceRefs.text.textContent = `${selected.description} ${detail}`;
+    traceMount.dispatchEvent(new CustomEvent('sgl-chat-trace', { bubbles: true, detail: { selected: selectedNode, events: shown, state } }));
   }
 
   // The play trace and the chat trace share one pause/replay control. Incoming
@@ -427,7 +463,11 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
       const normalized = { ...createChatState(), ...next, available: next?.available ?? available };
       const generationChanged = (normalized.generation ?? 0) !== (state.generation ?? 0);
       const endedNow = Boolean(normalized.ended) && !state.ended;
-      if (generationChanged || endedNow) clearSessionUi();
+      if (generationChanged || endedNow) {
+        if (endedNow) clearedSession = Boolean(normalized.error && (state.generation || state.fingerprint || events.length));
+        else if (normalized.generation) clearedSession = false;
+        clearSessionUi();
+      }
       state = normalized;
       renderState();
       if (generationChanged || endedNow) renderTrace();
@@ -464,6 +504,7 @@ export function createTacticsChat({ mount, traceMount = null, available = false,
     focusComposer() { if (isUnlocked()) refs.text.focus(); },
     reset() {
       clearSessionUi();
+      clearedSession = false;
       state = { ...createChatState(), available: Boolean(available) };
       renderState();
       renderTrace();
