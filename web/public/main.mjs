@@ -6,6 +6,7 @@ import { resetPlayer } from '/visualization/player.mjs';
 import { selectTransport, entryMode } from '/transport/index.mjs';
 import { setConnectionMode } from '/visualization/connection.mjs';
 import { experiment } from '/game/experiment.mjs';
+import { initRedesign } from '/redesign.mjs';
 
 // Shared entry selection: static HTTPS -> QUIC, Node WS/WSS -> explicit control.
 const { transportName } = selectTransport(entryMode());
@@ -13,6 +14,7 @@ const { transportName } = selectTransport(entryMode());
 initGame();
 applySettings();
 hydrateIcons();
+initRedesign();
 renderGame();
 resetPlayer();
 if (settingsError) notice('浏览器设置无法读取，已使用内存默认值。可在设置中恢复保存。', 'error');

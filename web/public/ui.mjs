@@ -27,6 +27,13 @@ const icons = {
   check: '<path d="m5 12 4 4L19 6"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-16-2 20"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+  flask: '<path d="M8 3h8m-6 0v6l-7 10c-.5 1 .2 2 1.5 2h15c1.3 0 2-1 1.5-2L14 9V3M7 14h10"/>',
+  lock: '<rect x="4.5" y="10" width="15" height="11.5" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
+  key: '<circle cx="16" cy="8" r="5"/><path d="m12 12-9 9v-5l7-7m-4 9 2 2m-1-6 2 2"/>',
+  alert: '<path d="M10 4a2.3 2.3 0 0 1 4 0l8 15a1.3 1.3 0 0 1-1 2H3a1.3 1.3 0 0 1-1-2Z"/><path d="M12 9v5m0 3v.1"/>',
+  message: '<path d="M20 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3Z"/><path d="M7 8h9M7 12h6"/>',
+  eye: '<path d="M2 12Q12 -3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4"/>',
 };
 export function icon(name) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? icons.info}</svg>`; }
 export function hydrateIcons() { document.querySelectorAll('[data-icon]:not([data-hydrated])').forEach(el => { el.innerHTML = icon(el.dataset.icon); el.dataset.hydrated = '1'; }); }

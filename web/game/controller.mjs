@@ -16,11 +16,21 @@ const chatSupported = transportName === 'webtransport_quic';
 let serverInstanceId = null;
 
 const waitingText = '正在等待服务端确认操作…';
+const focusTopic = topic => document.dispatchEvent(new CustomEvent('sgl-focus-topic', { detail: { topic } }));
 const session = createSession(openTransport, {
   onMessage,
-  onConnectionEvent(event) { applyConnectionEvent(event, transportName); },
+  onConnectionEvent(event) {
+    applyConnectionEvent(event, transportName);
+    if (['connection_start', 'connection_ready', 'connection_failed'].includes(event?.node)) focusTopic('cert');
+  },
   onStatus(event) { applyTransportStatus(event); },
-  onTrace(record) { applyTrace(record); },
+  onTrace(record) {
+    applyTrace(record);
+    if (record?.kind === 'command' && record.steps?.some(step => step.node === 'receipt')) {
+      if (record.request_type === 'PlayCard') focusTopic('play');
+      else if (record.request_type === 'CertificateProbe') focusTopic('cert');
+    }
+  },
   onWaiting({ command_id }) { markWaiting(command_id); notice(waitingText); },
   onActivity(busy, uncertain) {
     state.busy = busy;
@@ -363,6 +373,11 @@ export function initGame() {
       }
     });
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { state.selected = null; state.target = null; renderControls(); } });
+  // The custom guide overlay is not a native <dialog>; when it is open, its
+  // Escape handler closes the guide first and must keep the selected card.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.querySelector('dialog[open], #guide-overlay:not([hidden])')) return;
+    state.selected = null; state.target = null; renderControls();
+  });
   window.addEventListener('pagehide', disconnect);
 }
