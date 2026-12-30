@@ -155,13 +155,21 @@ async function verify(locked, ui = false) {
 
 try {
   stage = 'offline form';
-  await launchRoom({ headless: true, prepareChat() { throw new Error(); }, async onForm(page) {
-    assert.ok(!await page.isChecked('#temporary'));
-    await expect(page.locator('#permission')).toContainText('Rust UDP 3444');
-    await page.click('#join');
-    await expect(page.locator('#permission')).toBeHidden();
-    await page.close();
-  } });
+  for (const preferTemporary of [false, true]) {
+    await launchRoom({ headless: true, preferTemporary, prepareChat() { throw new Error(); }, async onForm(page) {
+      assert.equal(await page.isChecked('#temporary'), preferTemporary);
+      await expect(page.locator('#permission')).toContainText('Rust UDP 3444');
+      if (preferTemporary) {
+        await expect(page.locator('#permission')).toContainText('本机偏好');
+        await page.uncheck('#temporary');
+      }
+      await page.click('#join');
+      await expect(page.locator('#permission')).toBeHidden();
+      await page.click('#host');
+      assert.equal(await page.isChecked('#temporary'), false);
+      await page.close();
+    } });
+  }
   for (const ui of [true, false]) for (const locked of [false, true]) await verify(locked, ui);
 } catch (err) {
   console.error('LAN entry failed at ' + stage, err.stack?.match(/lan-chat-entry\.mjs:\d+/g)?.slice(0, 2));

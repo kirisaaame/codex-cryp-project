@@ -63,7 +63,7 @@ export async function enterGame(page, { room, code, locked, chat = false }) {
 
 // This offline page and the game have separate browser profiles. The privileged
 // binding never enters the remote game page, and accepts requests only once.
-export async function launchRoom({ headless = false, port = 3443, onForm, onGame, firewall, prepareChat } = {}) {
+export async function launchRoom({ headless = false, port = 3443, onForm, onGame, firewall, prepareChat, preferTemporary = false } = {}) {
   const chat = typeof prepareChat === 'function';
   if (chat && (port !== 3443 || firewall)) throw new Error('CHAT_MODE');
   const { firefox } = await import('playwright');
@@ -126,19 +126,20 @@ export async function launchRoom({ headless = false, port = 3443, onForm, onGame
       }
     });
     await form.setContent(await readFile(new URL('./room.html', import.meta.url), 'utf8'));
-    await form.evaluate(({ entries, allow, chat }) => {
+    await form.evaluate(({ entries, allow, chat, preferTemporary }) => {
       document.querySelector('#permission').hidden = !allow;
-      document.querySelector('#temporary').checked = allow && !chat;
+      document.querySelector('#temporary').checked = allow && (!chat || preferTemporary);
       if (chat) {
         document.querySelector('h1').textContent = '局域网联机 · 战术聊天';
         document.querySelector('footer').textContent = '仅限同一子网 · QUIC / TLS 1.3 · 入房后另行核验聊天';
         document.querySelector('#permission small').textContent =
-          '默认不加规则。勾选并确认 Windows 提示后，仅对所选专用网卡同一子网临时放行 Node TCP、UDP 3443 和本轮 Rust UDP 3444，关房撤销。';
+          (preferTemporary ? '已按本机偏好勾选，可取消。' : '默认不加规则。') +
+          '勾选并确认 Windows 提示后，仅对所选专用网卡同一子网临时放行 Node TCP、UDP 3443 和本轮 Rust UDP 3444，关房撤销。';
       }
       const select = document.querySelector('#address');
       if (entries.length !== 1) select.add(new Option('请选择与队友同一子网的网卡', ''));
       for (const { name, address } of entries) select.add(new Option(name + ' · ' + address, address));
-    }, { entries: choices, allow: chat || Boolean(firewall), chat });
+    }, { entries: choices, allow: chat || Boolean(firewall), chat, preferTemporary: preferTemporary === true });
     await onForm?.(form);
     if (!await started.promise) return;
     await shell.close();

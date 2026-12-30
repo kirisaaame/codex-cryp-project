@@ -455,8 +455,37 @@ async function exercise(browser) {
       assert.ok(await paused(guest));
       before = await timeline(guest);
     }
+    if (redesign) {
+      await host.locator('[data-chat-node="handshake"]').click();
+      await expect(host.locator('#chat-focal-step')).toHaveText('02');
+      await host.locator('[data-flow-tab="play"]').click();
+    }
     await send(host, guest, '双端联调');
+    if (redesign) {
+      check(await redesign.selectedTopic(host, 'chat'), 'topic-after-send');
+      const focus = host.locator('#chat-focal-step');
+      const encrypted = host.locator('[data-chat-node="encrypt"]');
+      const switched = await host.waitForFunction(() =>
+        document.querySelector('#chat-focal-step')?.textContent.trim() === '05' &&
+        document.querySelector('[data-chat-node="encrypt"]')?.getAttribute('aria-pressed') === 'true',
+      undefined, { timeout: 1800 }).then(() => true, error => {
+        if (error.name !== 'TimeoutError') throw error;
+        return false;
+      });
+      check(switched, 'message-focus-after-handshake');
+      // An incoming reply must leave the open guide and its reading position alone.
+      await encrypted.click();
+      await host.locator('#open-aes-guide').click();
+      await expect(host.locator('#guide-overlay')).toBeVisible();
+      await expect(focus).toHaveText('05');
+    }
     await send(guest, host, '队友收到');
+    if (redesign) {
+      await expect(host.locator('#guide-overlay')).toBeVisible();
+      await host.keyboard.press('Escape');
+      await expect(host.locator('#open-aes-guide')).toBeFocused();
+      await expect(host.locator('#chat-focal-step')).toHaveText('05');
+    }
     if (mode === 'extended') {
       const after = await timeline(guest);
       result.passedNodes = [before, after].map(states => states.filter(s => s === 'passed').length);

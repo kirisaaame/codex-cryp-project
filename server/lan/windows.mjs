@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -69,8 +70,35 @@ export async function prepareChatRoom(info, temporary = false, startGuard = spaw
   };
 }
 
+// A per-user preference only preselects a visible checkbox. No listener,
+// elevation or firewall work occurs until the host submits the local form.
+export async function chatRulePreference(action = 'read', local = process.env.LOCALAPPDATA) {
+  if (!['read', '--remember-temporary', '--forget-temporary'].includes(action)) throw new Error('CHAT_MODE');
+  if (!local) {
+    if (action === 'read') return false;
+    throw new Error('PREFERENCE');
+  }
+  const dir = join(local, 'SecureGameLink');
+  const file = join(dir, 'chat-host-temporary-v1');
+  if (action === '--remember-temporary') {
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, 'enabled\n', { mode: 0o600 });
+    return true;
+  }
+  if (action === '--forget-temporary') {
+    await rm(file, { force: true });
+    return false;
+  }
+  return await readFile(file, 'utf8').catch(() => '') === 'enabled\n';
+}
+
 async function start() {
   const args = process.argv.slice(2);
+  if (args.length === 2 && args[0] === '--chat' && ['--remember-temporary', '--forget-temporary'].includes(args[1])) {
+    const enabled = await chatRulePreference(args[1]);
+    console.log(enabled ? '已记住本机建房选择。创建时仍需确认 Windows 提示，关房自动撤销。' : '已取消默认勾选。');
+    return;
+  }
   if (args.length && (args.length !== 1 || args[0] !== '--chat')) throw new Error('CHAT_MODE');
   process.env.PLAYWRIGHT_BROWSERS_PATH ??= resolve('.browser-cache');
   const { firefox } = await import('playwright');
@@ -79,7 +107,7 @@ async function start() {
     execFileSync(process.execPath, ['server/lan/browser.mjs', '--install'], { stdio: 'inherit' });
   }
   const { launchRoom } = await import('./room.mjs');
-  await launchRoom(args.length ? { prepareChat: prepareChatRoom } : { firewall: allowRoom });
+  await launchRoom(args.length ? { prepareChat: prepareChatRoom, preferTemporary: await chatRulePreference() } : { firewall: allowRoom });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
