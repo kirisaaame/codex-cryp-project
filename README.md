@@ -4,6 +4,8 @@ SecureGameLink 以联机卡牌对局为场景，通过**右侧节点动画**演�
 
 ## Quick Start
 
+**Windows 本机 QUIC**　候选包完整解压后双击 [启动本机QUIC.cmd](启动本机QUIC.cmd)。需要 Node.js 22 以上、Python 3、OpenSSL 3。两个窗口可演示双人对战和战术聊天，单人可在其中一个点「快速体验」。从源码使用时先按[构建与运行指南](docs/progress/A-15-Windows本机QUIC验收.md)准备 Release 房间、聊天 Wasm 和 Firefox。
+
 **Windows 单人 AI 演示**　安装 Node.js 22+、npm 和 OpenSSL。下载并完整解压项目，双击根目录的 [启动单人练习.cmd](启动单人练习.cmd)。首次使用会安装缺少的依赖和项目专用 Firefox。进入牌局后，在左栏选择「伪报伤害」「重复出牌」或「证书验证」并确认开始。提交实验后，右栏显示四步判断动画。点击「重播」只回放，不重复操作。关闭练习窗口即可停服。
 
 已安装依赖和专用浏览器时，也可以在项目根目录运行 `node server/lan/practice.mjs`。练习走本机 WS，证书实验使用独立的 TLS 探针。真实双人聊天使用 [启动战术聊天.cmd](启动战术聊天.cmd)。
