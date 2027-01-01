@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, release, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { launchRoom } from '../../server/desktop/room.mjs';
 import { prepareCertificates } from '../../server/security/quic-certs.mjs';
 import { serveStatic } from '../../server/static.mjs';
@@ -21,7 +21,7 @@ mkdirSync(dir, { recursive: true });
 console.log(dir);
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const json = (file, obj) => writeFileSync(join(dir, file), JSON.stringify(obj, null, 2) + '\n', { flag: 'wx' });
-const cert = prepareCertificates('local-data/certs', false);
+const cert = prepareCertificates(resolve('local-data/certs'), false);
 const rounds = [];
 const meta = { run, scope: quick ? 'smoke' : 'TC-M03/M04 independent', count, total,
   start: new Date().toISOString(), protocol: 'QUIC', endpoint: 'game', rules: 'coop-demo-v1',
