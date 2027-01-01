@@ -178,6 +178,8 @@ enum Event {
     Command {
         sink: Arc<dyn Sink>,
         command: Box<Command>,
+        #[cfg(feature = "s9-timing")]
+        decoded_at: Option<Instant>,
     },
     Web {
         sink: Arc<dyn Sink>,
@@ -227,6 +229,24 @@ pub struct RoomService {
 impl RoomService {
     /// 启动房间 actor。必须在 Tokio 运行时内调用。
     pub fn spawn(config: RoomConfig) -> Self {
+        Self::spawn_with(config, |_| {})
+    }
+
+    /// 仅由本机房间主入口调用。LAN 子进程仍调用 spawn。
+    #[cfg(feature = "s9-timing")]
+    pub fn spawn_local(config: RoomConfig) -> Self {
+        Self::spawn_with(config, |actor| {
+            if actor.config.scenario == "normal"
+                && actor.config.fixture.is_none()
+                && std::env::var_os("SGL_QUIC_ISOLATION").is_none()
+                && sgl_transport::s9_timing_requested()
+            {
+                actor.timing = Some(crate::s9::Clock::start());
+            }
+        })
+    }
+
+    fn spawn_with(config: RoomConfig, init: impl FnOnce(&mut Actor)) -> Self {
         let (tx, rx) = mpsc::channel(config.queue.max(1));
         let counters = Arc::new(Counters::default());
         let service = Self {
@@ -241,8 +261,27 @@ impl RoomService {
             "event=room_init rooms={}",
             usize::from(config.fixture.is_some())
         );
-        tokio::spawn(Actor::new(config, rx, tx, counters).run());
+        let mut actor = Actor::new(config, rx, tx, counters);
+        init(&mut actor);
+        tokio::spawn(actor.run());
         service
+    }
+
+    #[cfg(all(test, feature = "s9-timing"))]
+    pub(crate) fn test_timed_room(
+        config: RoomConfig,
+        trace: tokio::sync::mpsc::UnboundedSender<(Instant, Instant, String)>,
+    ) -> Self {
+        Self::spawn_with(config, |actor| {
+            let mut clock = crate::s9::Clock::start();
+            clock.trace = Some(trace);
+            actor.timing = Some(clock);
+        })
+    }
+
+    #[cfg(all(test, feature = "s9-timing"))]
+    pub(crate) fn test_timed_submit(&self, sink: Arc<dyn Sink>, command: Command, start: Instant) {
+        self.enqueue(&sink, Request::Game(command), Some(start));
     }
 
     pub fn metrics(&self) -> Metrics {
@@ -263,6 +302,20 @@ impl RoomService {
     }
 
     fn submit(&self, sink: &Arc<dyn Sink>, request: Request) {
+        self.enqueue(
+            sink,
+            request,
+            #[cfg(feature = "s9-timing")]
+            None,
+        );
+    }
+
+    fn enqueue(
+        &self,
+        sink: &Arc<dyn Sink>,
+        request: Request,
+        #[cfg(feature = "s9-timing")] decoded_at: Option<Instant>,
+    ) {
         let id = request.id();
         let connection = sink.connection_id();
         let game = matches!(request, Request::Game(_));
@@ -270,6 +323,8 @@ impl RoomService {
             Request::Game(command) => Event::Command {
                 sink: sink.clone(),
                 command: Box::new(command),
+                #[cfg(feature = "s9-timing")]
+                decoded_at,
             },
             Request::Web(control) => Event::Web {
                 sink: sink.clone(),
@@ -436,6 +491,12 @@ impl Handler for RoomService {
         self.submit(&sink, request);
     }
 
+    #[cfg(feature = "s9-timing")]
+    fn handle_timed(&self, peer: &Peer, request: Request, decoded_at: Instant) {
+        let sink: Arc<dyn Sink> = Arc::new(peer.clone());
+        self.enqueue(&sink, request, Some(decoded_at));
+    }
+
     /// 第二条流带来的当次帧。传输层已完成字节与 Schema 校验，这里只做字段映射；
     /// 只有形状对不上时才记一行 `bad_frame`，不创建房间、不动计数。
     fn handle_chat(&self, peer: &Peer, stream: u64, frame: ChatFrame) {
@@ -483,6 +544,8 @@ struct Binding {
 }
 
 struct Actor {
+    #[cfg(feature = "s9-timing")]
+    timing: Option<crate::s9::Clock>,
     config: RoomConfig,
     rx: mpsc::Receiver<Event>,
     tx: mpsc::Sender<Event>,
@@ -514,6 +577,8 @@ impl Actor {
             );
         }
         let actor = Self {
+            #[cfg(feature = "s9-timing")]
+            timing: None,
             config,
             rx,
             tx,
@@ -533,14 +598,24 @@ impl Actor {
     async fn run(mut self) {
         while let Some(event) = self.rx.recv().await {
             match event {
-                Event::Command { sink, command } => {
+                Event::Command {
+                    sink,
+                    command,
+                    #[cfg(feature = "s9-timing")]
+                    decoded_at,
+                } => {
                     self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
                     println!(
                         "event=room_dequeued connection_id={} command_id={}",
                         sink.connection_id(),
                         command.command_id
                     );
-                    self.command(sink, *command);
+                    self.command(
+                        sink,
+                        *command,
+                        #[cfg(feature = "s9-timing")]
+                        decoded_at,
+                    );
                 }
                 Event::Web { sink, control } => {
                     self.counters.dequeued.fetch_add(1, Ordering::Relaxed);
@@ -877,7 +952,12 @@ impl Actor {
         }
     }
 
-    fn command(&mut self, sink: Arc<dyn Sink>, command: Command) {
+    fn command(
+        &mut self,
+        sink: Arc<dyn Sink>,
+        command: Command,
+        #[cfg(feature = "s9-timing")] decoded_at: Option<Instant>,
+    ) {
         if matches!(command.action, Action::JoinRoom { .. }) {
             self.join(sink, command);
             return;
@@ -928,7 +1008,23 @@ impl Actor {
                     && matches!(room.state.phase, Phase::Victory | Phase::Defeat)
                     && room.state.host_player_id == player
                     && room.state.lobby_generation == u32::MAX;
+                #[cfg(not(feature = "s9-timing"))]
                 let decision = room.apply(&player, &command, &mut self.entropy, &mut self.ids);
+                #[cfg(feature = "s9-timing")]
+                let decision = room.apply_observed(
+                    &player,
+                    &command,
+                    &mut self.entropy,
+                    &mut self.ids,
+                    |status| {
+                        if let (Some(clock), Some(start), Action::PlayCard { .. }) =
+                            (&mut self.timing, decoded_at, &command.action)
+                        {
+                            let end = Instant::now();
+                            println!("{}", clock.record(start, end, status));
+                        }
+                    },
+                );
                 let generation_limit =
                     restart_at_end && decision.code.as_deref() == Some("INVALID_PHASE");
                 self.counters.decided.fetch_add(1, Ordering::Relaxed);

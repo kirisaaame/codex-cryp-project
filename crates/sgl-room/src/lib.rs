@@ -9,6 +9,8 @@ mod chat;
 mod config;
 mod project;
 mod room;
+#[cfg(feature = "s9-timing")]
+mod s9;
 mod service;
 mod wire;
 

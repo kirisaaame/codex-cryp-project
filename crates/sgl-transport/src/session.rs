@@ -11,6 +11,23 @@ use tokio::{
 };
 use wtransport::{Connection, SendStream};
 
+/// Process-local opt-in. Never read a measurement setting from a client.
+#[cfg(feature = "s9-timing")]
+pub fn s9_timing_requested() -> bool {
+    std::env::var("SGL_S9_TIMING").as_deref() == Ok("1")
+}
+
+#[cfg(feature = "s9-timing")]
+fn decode_timed(
+    text: &str,
+    enabled: bool,
+) -> (Result<Request, protocol::Fault>, Option<std::time::Instant>) {
+    let decoded = protocol::decode(text);
+    // Before extracting IDs, logging, checking the session or entering the room queue.
+    let at = enabled.then(std::time::Instant::now);
+    (decoded, at)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnectionContext {
     pub server_instance_id: Uuid,
@@ -34,6 +51,11 @@ pub trait Handler: Send + Sync + 'static {
 
     /// One validated non-Hello request. Clone the peer to address this connection later.
     fn handle(&self, peer: &Peer, request: Request);
+    /// Only validated PlayCard requests on the local game endpoint use this path.
+    #[cfg(feature = "s9-timing")]
+    fn handle_timed(&self, peer: &Peer, request: Request, _decoded_at: std::time::Instant) {
+        self.handle(peer, request);
+    }
     /// Once per accepted session, including cancellation before Hello.
     fn disconnected(&self, context: ConnectionContext);
 }
@@ -189,6 +211,8 @@ struct Session {
     number: u64,
     peer: Peer,
     handler: Arc<dyn Handler>,
+    #[cfg(feature = "s9-timing")]
+    timing: bool,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -240,7 +264,13 @@ fn decode_error(fault: &protocol::Fault, consecutive: u8) -> Body {
 }
 
 impl Session {
-    fn dispatch(&self, req: Request, waiting_hello: bool, join_limit: Duration) -> Result<()> {
+    fn dispatch(
+        &self,
+        req: Request,
+        waiting_hello: bool,
+        join_limit: Duration,
+        #[cfg(feature = "s9-timing")] decoded_at: Option<std::time::Instant>,
+    ) -> Result<()> {
         let id = req.id();
         let ctx = self.peer.context;
         if let Some(gate) = &self.peer.lan {
@@ -270,6 +300,13 @@ impl Session {
                 error("INSTANCE_MISMATCH", "session", false)
             }
             _ => {
+                #[cfg(feature = "s9-timing")]
+                if let Some(at) = decoded_at
+                    && matches!(&req, Request::Game(c) if matches!(c.action, Action::PlayCard { .. }))
+                {
+                    self.handler.handle_timed(&self.peer, req, at);
+                    return Ok(());
+                }
                 self.handler.handle(&self.peer, req);
                 return Ok(());
             }
@@ -324,7 +361,10 @@ impl Session {
                 self.peer
                     .send(None, error("RATE_LIMITED", "session", false))?;
             } else {
+                #[cfg(not(feature = "s9-timing"))]
                 let decoded = protocol::decode(&text);
+                #[cfg(feature = "s9-timing")]
+                let (decoded, decoded_at) = decode_timed(&text, self.timing);
                 let (id, result) = match &decoded {
                     Ok(req) => (Some(req.id()), "passed"),
                     Err(fault) => (fault.id, fault.code),
@@ -339,7 +379,13 @@ impl Session {
                 match decoded {
                     Ok(req) => {
                         errors = 0;
-                        self.dispatch(req, matches!(current, Phase::WaitingHello(_)), join_limit)?;
+                        self.dispatch(
+                            req,
+                            matches!(current, Phase::WaitingHello(_)),
+                            join_limit,
+                            #[cfg(feature = "s9-timing")]
+                            decoded_at,
+                        )?;
                     }
                     Err(fault) => {
                         ensure!(
@@ -517,6 +563,8 @@ pub(crate) fn run(
         number: session,
         peer,
         handler: sessions.handler.clone(),
+        #[cfg(feature = "s9-timing")]
+        timing: !chat && sessions.lan.is_none() && s9_timing_requested(),
     };
     async move {
         let (tx, mut rx) = timeout_at(deadline, conn.accept_bi()).await??;
@@ -584,6 +632,84 @@ pub(crate) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "s9-timing")]
+    #[test]
+    fn play_timing_keeps_decode_instant_and_session_checks() {
+        use std::time::Instant as Clock;
+        #[derive(Default)]
+        struct Recorder(Mutex<Vec<Option<Clock>>>);
+        impl Handler for Recorder {
+            fn handle(&self, _: &Peer, _: Request) {
+                self.0.lock().unwrap().push(None);
+            }
+            fn handle_timed(&self, _: &Peer, _: Request, at: Clock) {
+                self.0.lock().unwrap().push(Some(at));
+            }
+            fn disconnected(&self, _: ConnectionContext) {}
+        }
+        let examples: serde_json::Value =
+            serde_json::from_str(include_str!("../../../protocol/examples.json")).unwrap();
+        let play = &examples["examples"][5]["message"];
+        let handler = Arc::new(Recorder::default());
+        let (output, mut rx) = mpsc::channel(8);
+        let (phase, _phase) = watch::channel(Phase::Joined);
+        let session = Session {
+            number: 1,
+            peer: Peer {
+                context: ConnectionContext {
+                    server_instance_id: Uuid::parse_str(
+                        play["server_instance_id"].as_str().unwrap(),
+                    )
+                    .unwrap(),
+                    connection_id: Uuid::new_v4(),
+                },
+                chat: None,
+                lan: None,
+                outbox: Arc::new(Mutex::new(Some(Outbox { output, phase }))),
+            },
+            handler: handler.clone(),
+            timing: true,
+        };
+        let dispatch = |msg: &serde_json::Value, enabled, hello| {
+            let (request, at) = decode_timed(&msg.to_string(), enabled);
+            std::thread::sleep(Duration::from_millis(3));
+            session
+                .dispatch(request.unwrap(), hello, LIMIT, at)
+                .unwrap();
+            at
+        };
+        let first = dispatch(play, true, false);
+        assert!(first.unwrap().elapsed() >= Duration::from_millis(3));
+        assert_eq!(dispatch(play, false, false), None);
+        dispatch(&examples["examples"][13]["message"], true, false);
+        let mut wrong = play.clone();
+        wrong["server_instance_id"] = Uuid::new_v4().to_string().into();
+        dispatch(&wrong, true, false);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Outgoing::Game(
+                _,
+                Body::ProtocolError {
+                    code: "INSTANCE_MISMATCH",
+                    ..
+                }
+            ))
+        ));
+        dispatch(play, true, true);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Outgoing::Game(
+                _,
+                Body::ProtocolError {
+                    code: "HELLO_REQUIRED",
+                    ..
+                }
+            ))
+        ));
+        assert!(decode_timed("{}", true).0.is_err());
+        assert_eq!(*handler.0.lock().unwrap(), vec![first, None, None]);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn full_input_pauses_reader_and_preserves_fifo_and_rate_decisions() {

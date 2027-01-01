@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+s9-timing = []
+
 [dependencies]
 anyhow = "1"
 sgl-protocol = { path = "../sgl-protocol" }

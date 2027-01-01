@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, release, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { launchRoom } from '../../server/desktop/room.mjs';
 import { prepareCertificates } from '../../server/security/quic-certs.mjs';
 import { serveStatic } from '../../server/static.mjs';
@@ -24,7 +24,7 @@ const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex
 const save = (name, value) => writeFileSync(join(dir, name), value + '\n', { flag: 'wx' });
 const report = { run, scope: smoke ? 'TC-M01 smoke' : 'TC-M01 independent', verified: false, rounds: [] };
 const csv = [headers.play_latency];
-const root = prepareCertificates('local-data/certs', false);
+const root = prepareCertificates(resolve('local-data/certs'), false);
 const meta = { run, count, start: new Date().toISOString(),
   os: release(), memory: totalmem(), cpu: cpus()[0]?.model, node: process.version,
   base: execFileSync('git', ['rev-parse','HEAD'], { encoding: 'utf8' }).trim(),
