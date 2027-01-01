@@ -1,6 +1,6 @@
 // Two independent v1 sessions in a headless Firefox page. The full snapshots,
 // application messages and all stable identifiers stay in the page.
-export async function drive({ round, count }) {
+export async function drive({ round, count, playOnly = false }) {
   const { selectTransport } = await import('/transport/index.mjs');
   const { createSession } = await import('/transport/session.mjs');
   const { CARDS } = await import('/shared/cards.mjs');
@@ -111,6 +111,10 @@ export async function drive({ round, count }) {
     const raw = c.last;
     const commits = p => p.events.filter(e => e.node === 'state_commit' && e.outcome === 'passed').length;
     check(commits(first) === 1, 'trace');
+    if (playOnly) {
+      await window.recordPlay(index, first.status);
+      return;
+    }
     const own = canonical(c.view), peer = canonical(c.peer.view);
     phase = 'duplicate';
     const second = await send(c, req);
