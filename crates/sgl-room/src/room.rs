@@ -30,6 +30,7 @@ pub(crate) struct Decision {
     pub code: Option<String>,
     pub original: Option<Original>,
     pub events: Vec<TeachingEvent>,
+    broadcast_reason: Option<&'static str>,
 }
 
 impl Decision {
@@ -39,6 +40,7 @@ impl Decision {
             code: Some(code.to_string()),
             original,
             events,
+            broadcast_reason: None,
         }
     }
 }
@@ -219,6 +221,33 @@ impl Room {
         rng: &mut dyn Rng,
         ids: &mut dyn IdSource,
     ) -> Decision {
+        self.apply_observed(actor, command, rng, ids, |_| {})
+    }
+
+    /// 所有裁决都先返回到同一边界。此时缓存和版本已确定，双方快照尚未投影。
+    pub(crate) fn apply_observed(
+        &mut self,
+        actor: &str,
+        command: &Command,
+        rng: &mut dyn Rng,
+        ids: &mut dyn IdSource,
+        decided: impl FnOnce(&Status),
+    ) -> Decision {
+        let decision = self.decide(actor, command, rng, ids);
+        decided(&decision.status);
+        if let Some(reason) = decision.broadcast_reason {
+            self.broadcast(Some(actor), reason);
+        }
+        decision
+    }
+
+    fn decide(
+        &mut self,
+        actor: &str,
+        command: &Command,
+        rng: &mut dyn Rng,
+        ids: &mut dyn IdSource,
+    ) -> Decision {
         let command_id = command.command_id;
         let command_text = command_id.to_string();
         let mut events = vec![self.event(command_id, "decode", "passed", None, 0)];
@@ -284,6 +313,7 @@ impl Room {
                     committed_revision: entry.revision,
                 }),
                 events,
+                broadcast_reason: None,
             };
         }
         if !self.cache.allowed(actor) {
@@ -470,14 +500,12 @@ impl Room {
                         generation: self.state.lobby_generation,
                     },
                 );
-                if !noop {
-                    self.broadcast(Some(actor), reason);
-                }
                 Decision {
                     status: verdict.status(),
                     code: None,
                     original: None,
                     events,
+                    broadcast_reason: (!noop).then_some(reason),
                 }
             }
         }

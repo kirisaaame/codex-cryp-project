@@ -16,6 +16,8 @@ use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 struct Mock {
+    #[cfg(feature = "s9-timing")]
+    delay_push: AtomicBool,
     id: Uuid,
     out: UnboundedSender<(Option<Uuid>, Value)>,
     refuse: AtomicBool,
@@ -48,6 +50,10 @@ impl Sink for Mock {
     }
 
     fn send(&self, command_id: Option<Uuid>, body: Body) -> bool {
+        #[cfg(feature = "s9-timing")]
+        if command_id.is_none() && self.delay_push.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(12));
+        }
         let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         self.record(
             command_id,
@@ -98,6 +104,8 @@ fn mock() -> (Arc<Mock>, MockReceiver) {
     let (out, rx) = unbounded_channel();
     (
         Arc::new(Mock {
+            #[cfg(feature = "s9-timing")]
+            delay_push: AtomicBool::new(false),
             id: Uuid::new_v4(),
             out,
             refuse: AtomicBool::new(false),
@@ -592,6 +600,59 @@ async fn queue_full_reports_server_busy() {
     assert_eq!(code(&busy), "SERVER_BUSY");
     let not_joined = reply(&mut rx, first).await;
     assert_eq!(code(&not_joined), "NOT_JOINED");
+}
+
+#[cfg(feature = "s9-timing")]
+#[tokio::test(flavor = "current_thread")]
+async fn play_timing_includes_actor_wait_but_excludes_peer_delivery() {
+    use std::time::Instant;
+    let (trace, mut records) = unbounded_channel();
+    let service = RoomService::test_timed_room(fixed_config(), trace);
+    let (a, mut ar) = mock();
+    let (b, mut br) = mock();
+    let room = fixture_room();
+    join(&service, &a, &mut ar, Uuid::new_v4(), Some(room), "A").await;
+    join(&service, &b, &mut br, Uuid::new_v4(), Some(room), "B").await;
+    push(&mut ar, "joined").await;
+    assert!(records.try_recv().is_err());
+    let id = Uuid::new_v4();
+    let play = || {
+        cmd(
+            id,
+            Some(room),
+            Some(Uuid::parse_str("7253b853-663b-4196-9dfa-abfdee657d38").unwrap()),
+            Some(1),
+            Action::PlayCard {
+                card_instance_id: Uuid::parse_str("e30f225b-26c6-43fe-8d8e-8b4591e683e0").unwrap(),
+                target: Target {
+                    kind: "enemy".into(),
+                    entity_id: Uuid::parse_str("01f29f37-8d8f-432a-86bb-08816deac7ec").unwrap(),
+                },
+            },
+        )
+    };
+    b.delay_push.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    service.test_timed_submit(a.clone(), play(), start);
+    // The actor cannot dequeue while this single-threaded executor is occupied.
+    std::thread::sleep(Duration::from_millis(8));
+    let release = Instant::now();
+    let first = reply(&mut ar, id).await;
+    assert_eq!(status(&first), "applied");
+    push(&mut br, "card_played").await;
+    let (decoded, end, line) = records.try_recv().unwrap();
+    assert_eq!(decoded, start);
+    assert!(end >= release);
+    assert!(end.elapsed() >= Duration::from_millis(12));
+    assert!(line.starts_with("event=s9_play seq=1 ") && line.ends_with(" result=applied"));
+    service.test_timed_submit(a, play(), Instant::now());
+    let duplicate = reply(&mut ar, id).await;
+    assert_eq!(status(&duplicate), "duplicate");
+    assert_eq!(payload(&first)["snapshot"], payload(&duplicate)["snapshot"]);
+    let (_, _, line) = records.try_recv().unwrap();
+    assert!(line.starts_with("event=s9_play seq=2 ") && line.ends_with(" result=duplicate"));
+    assert!(br.try_recv().is_err() && records.try_recv().is_err());
+    service.shutdown().await.unwrap();
 }
 
 #[tokio::test]

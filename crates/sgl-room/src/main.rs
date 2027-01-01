@@ -170,7 +170,11 @@ fn start(
     let scenario = config.scenario;
     println!("event=room_config scenario={scenario} experiment_run={run} fixture={fixture_id}");
 
-    *service = Some(RoomService::spawn(config));
+    #[cfg(feature = "s9-timing")]
+    let room = RoomService::spawn_local(config);
+    #[cfg(not(feature = "s9-timing"))]
+    let room = RoomService::spawn(config);
+    *service = Some(room);
     check("bind_start", None)?;
     let server = Server::bind_observed(port, &certs, Duration::from_secs(30), &mut check)?;
     check("bound", None)?;

@@ -27,6 +27,41 @@ fn absent_certs() -> PathBuf {
     std::env::temp_dir().join(format!("sgl-room-missing-certs-{}", std::process::id()))
 }
 
+#[test]
+fn timing_requires_explicit_local_opt_in_and_feature() {
+    // Fail at bind after the actor starts. No port, local trust or shared env mutation required.
+    let certs = absent_certs();
+    let fixture = fixture("F-NORMAL.json");
+    for (flag, fixed) in [
+        (None, false),
+        (Some("0"), false),
+        (Some("1"), true),
+        (Some("1"), false),
+    ] {
+        let mut cmd = sgl_room(&["--certs", certs.to_str().unwrap()]);
+        cmd.env_remove("SGL_S9_TIMING")
+            .env_remove("SGL_QUIC_ISOLATION");
+        if let Some(value) = flag {
+            cmd.env("SGL_S9_TIMING", value);
+        }
+        if fixed {
+            cmd.args(["--fixture", &fixture]);
+        }
+        let output = cmd.output().unwrap();
+        let stdout = stdout_of(&output);
+        assert!(!output.status.success() && stdout.contains("event=room_init "));
+        let lines: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("event=s9_"))
+            .collect();
+        if cfg!(feature = "s9-timing") && flag == Some("1") && !fixed {
+            assert_eq!(lines, ["event=s9_timing version=1"]);
+        } else {
+            assert!(lines.is_empty());
+        }
+    }
+}
+
 fn certs() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local-data/certs/quic")
 }
