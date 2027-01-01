@@ -105,22 +105,32 @@ function pairs(batch) {
 function rates(c) {
   return { ...c, blockedFraction: c.blocked / c.pairs, falsePositiveFraction: c.falsePositive / c.pairs };
 }
+// An independent deduplication run cannot claim either timing metric.
+export function summarizeDedup(csv) {
+  const batches = rows('dedup', csv);
+  const runs = new Set(batches.flat().map(row => row.run_id));
+  check(runs.size === 1, 'Do not mix experiment IDs');
+  const totals = {};
+  const rounds = batches.map((batch, i) => {
+    const count = pairs(batch);
+    for (const [k, v] of Object.entries(count)) totals[k] = (totals[k] ?? 0) + v;
+    return { round: i + 1, ...rates(count) };
+  });
+  return { run_id: [...runs][0], rounds, dedup: rates(totals),
+    valid: totals.applied === totals.pairs && totals.blocked === totals.pairs };
+}
 export function summarize(files) {
   const play = rows('play_latency', files.play_latency);
   const cert = rows('certificate_latency', files.certificate_latency);
-  const dedup = rows('dedup', files.dedup);
-  const runs = new Set([...play, ...cert, ...dedup].flat().map(r => r.run_id));
-  check(runs.size === 1, 'Do not mix experiment IDs');
-  const totals = {};
+  const totals = summarizeDedup(files.dedup);
+  check([...play, ...cert].flat().every(r => r.run_id === totals.run_id), 'Do not mix experiment IDs');
   const rounds = play.map((batch, i) => {
-    const count = pairs(dedup[i]);
-    for (const [k, v] of Object.entries(count)) totals[k] = (totals[k] ?? 0) + v;
-    return { round: i + 1, play: timing(batch, true), certificate: timing(cert[i], false), dedup: rates(count) };
+    const { round, ...dedup } = totals.rounds[i];
+    return { round, play: timing(batch, true), certificate: timing(cert[i], false), dedup };
   });
   const medians = type => Object.fromEntries(['p50_ms', 'p95_ms'].map(k =>
     [k, percentile(rounds.map(round => round[type][k]), 0.5)]));
-  return { run_id: [...runs][0], rounds, play: medians('play'), certificate: medians('certificate'),
-    dedup: rates(totals), valid: totals.applied === totals.pairs && totals.blocked === totals.pairs };
+  return { ...totals, rounds, play: medians('play'), certificate: medians('certificate') };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
