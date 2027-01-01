@@ -6,6 +6,8 @@ mod server;
 mod session;
 pub use chat::ChatWrite;
 pub use server::Server;
+#[cfg(feature = "s9-timing")]
+pub use session::s9_timing_requested;
 pub use session::{ConnectionContext, Handler, Peer, SendError};
 pub use sgl_protocol::ChatFrame;
 #[cfg(test)]
